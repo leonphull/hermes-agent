@@ -68,7 +68,7 @@ import {
   REAP_PROBE_TIMEOUT_MS
 } from './backend-claim'
 import { createBackendConnectionState } from './backend-connection-state'
-import { assertDescriptorStillOwned, forgetFailedDescriptor, forgetStaleConnectionDescriptor, sameGatewayDescriptor } from './backend-descriptor-cache'
+import { assertDescriptorStillOwned, assertNoRecentRefusal, forgetFailedDescriptor, forgetStaleConnectionDescriptor, sameGatewayDescriptor } from './backend-descriptor-cache'
 import { BackendDialClaims } from './backend-dial-claim'
 import { buildDesktopBackendEnv, POSIX_SANE_PATH_ENTRIES, profileBackendParentEnv } from './backend-env'
 import { isNousCloudAgentUrl, isReauthRequiredError, waitForHermesReady } from './backend-health'
@@ -9880,7 +9880,7 @@ async function ensureBackend(
     // the gateway answers (guard rejection, runtime resolution) leaves no trace
     // beyond renderer-side rejections users never see in a bundle.
     logPoolSpawnFailure(`"${key}"`, error)
-    forgetFailedPoolEntry(key, entry)
+    forgetFailedDescriptor(backendPool, key, entry)
     throw error
   })
   backendPool.set(key, entry)
@@ -10030,7 +10030,7 @@ async function ensureRegistryBackend(
       // Same trace rule as the v1 path: a forced-local dial that rejects must
       // still land in desktop.log.
       logPoolSpawnFailure(`"${profileKey}" (forced-local)`, error)
-      forgetFailedPoolEntry(localRoute.poolKey, localEntry)
+      forgetFailedDescriptor(backendPool, localRoute.poolKey, localEntry)
       throw error
     })
     backendPool.set(localRoute.poolKey, localEntry)
@@ -10090,6 +10090,7 @@ async function ensureRegistryBackend(
   }
 
   assertNotPassiveSpawn(passive, key)
+  assertNoRecentRefusal(key)
   const entry = newPoolEntry()
 
   entry.connectionPromise = connectRegistryBackend(
@@ -10101,7 +10102,7 @@ async function ensureRegistryBackend(
     source.kind === 'ssh' ? resolveRegistryEffectiveFingerprint() : null,
     managedUpdateCorrelation
   ).catch(error => {
-    forgetFailedPoolEntry(key, entry)
+    forgetFailedDescriptor(backendPool, key, entry, error)
     throw error
   })
   backendPool.set(key, entry)
@@ -10232,7 +10233,7 @@ async function ensureManagedSshBackendAtKey(source, profile, key, correlationId,
     correlationId,
     tokenPersistenceSource
   ).catch(error => {
-    forgetFailedPoolEntry(key, entry)
+    forgetFailedDescriptor(backendPool, key, entry, error)
     throw error
   })
   backendPool.set(key, entry)
@@ -10704,10 +10705,6 @@ async function stopRegistryConnectionBackends(connectionId) {
 interface PoolEntry { connectionPromise: Promise<any> | null; remoteBaseUrl: string | null }
 function newPoolEntry(): PoolEntry {
   return { connectionPromise: null, remoteBaseUrl: null }
-}
-
-function forgetFailedPoolEntry(poolKey: string, entry: any) {
-  forgetFailedDescriptor(backendPool, poolKey, entry)
 }
 
 function assertPoolEntryStillOwned(poolKey: string, entry: any) {

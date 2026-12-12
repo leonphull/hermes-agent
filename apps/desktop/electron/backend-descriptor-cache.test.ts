@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { assertDescriptorStillOwned, forgetFailedDescriptor, forgetStaleConnectionDescriptor, forgetStaleDescriptor, sameGatewayDescriptor } from './backend-descriptor-cache'
+import { assertDescriptorStillOwned, assertNoRecentRefusal, forgetFailedDescriptor, forgetStaleConnectionDescriptor, forgetStaleDescriptor, recentRefusedDial, REFUSED_DIAL_TTL_MS, rememberRefusedDial, sameGatewayDescriptor } from './backend-descriptor-cache'
 import { backendScopeKey } from './connection-registry'
 import { resolveSharedSshProfileBackend } from './ssh-shared-profile-backend'
 
@@ -126,5 +126,55 @@ describe('retiring a named profile that rides an SSH connection\'s default backe
     expect(await forgetStaleConnectionDescriptor(cache, scope, 'work', { ...shared, gatewayEndpoint: { ...endpoint } })).toBeNull()
     expect(await forgetStaleConnectionDescriptor(cache, scope, 'work')).toBeNull()
     expect(cache.has(scope('default'))).toBe(true)
+  })
+})
+
+describe('refused dial memory', () => {
+  const refusal = Object.assign(new Error("gateway inaccessible: profile 'a' is parked"), { kind: 'gateway-attach-refused' })
+
+  it('replays a fresh refusal instead of dialing the host again', () => {
+    const refused = new Map()
+
+    rememberRefusedDial('ssh:a', refusal, 1_000, refused)
+
+    expect(recentRefusedDial('ssh:a', 1_000 + REFUSED_DIAL_TTL_MS - 1, refused)).toBe(refusal)
+  })
+
+  it('asks the host again once the refusal is older than the TTL, and forgets it', () => {
+    const refused = new Map()
+
+    rememberRefusedDial('ssh:a', refusal, 1_000, refused)
+
+    expect(recentRefusedDial('ssh:a', 1_000 + REFUSED_DIAL_TTL_MS, refused)).toBeNull()
+    expect(refused.size).toBe(0)
+  })
+
+  it('never remembers a transient failure', () => {
+    const refused = new Map()
+
+    rememberRefusedDial('ssh:a', Object.assign(new Error('starting'), { kind: 'gateway-attach-retry' }), 1_000, refused)
+    rememberRefusedDial('ssh:a', new Error('ssh dropped'), 1_000, refused)
+
+    expect(recentRefusedDial('ssh:a', 1_001, refused)).toBeNull()
+  })
+
+  it('keeps the refusal per key', () => {
+    const refused = new Map()
+
+    rememberRefusedDial('ssh:a', refusal, 1_000, refused)
+
+    expect(recentRefusedDial('ssh:b', 1_001, refused)).toBeNull()
+  })
+
+  it('a failed dial that the host refused makes the next dial of that key throw the same error at once', () => {
+    const cache = new Map<string, { connectionPromise: Promise<unknown> | null }>()
+    const entry = { connectionPromise: null }
+
+    cache.set('ssh:parked-profile', entry)
+    forgetFailedDescriptor(cache, 'ssh:parked-profile', entry, refusal)
+
+    expect(cache.has('ssh:parked-profile')).toBe(false)
+    expect(() => assertNoRecentRefusal('ssh:parked-profile')).toThrow(refusal)
+    expect(() => assertNoRecentRefusal('ssh:other-profile')).not.toThrow()
   })
 })

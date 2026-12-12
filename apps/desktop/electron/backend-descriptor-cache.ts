@@ -7,6 +7,8 @@
  * loser of that race can neither evict the winner nor resurrect itself.
  */
 
+import { sshGatewayAttachErrorKind } from '../../shared/src/ssh-gateway-attach-errors'
+
 export interface BackendDescriptorEntry {
   connectionPromise: Promise<unknown> | null
 }
@@ -15,10 +17,71 @@ export interface BackendDescriptorEntry {
 export function forgetFailedDescriptor<TEntry extends BackendDescriptorEntry>(
   cache: Map<string, TEntry>,
   key: string,
-  entry: TEntry
+  entry: TEntry,
+  error?: unknown
 ): void {
+  rememberRefusedDial(key, error)
+
   if (cache.get(key) === entry) {
     cache.delete(key)
+  }
+}
+
+/** How long a refused dial is answered from memory before the host is asked again. */
+export const REFUSED_DIAL_TTL_MS = 120_000
+
+export interface RefusedDial {
+  error: unknown
+  until: number
+}
+
+/** The main process's memory of refusals, by pool key. The helpers take a map so tests own theirs. */
+const refusedDials = new Map<string, RefusedDial>()
+
+/**
+ * Remember a dial the host refused for good (`gateway-attach-refused`: a parked profile, a standalone
+ * host refusal). Dropping the failed entry alone leaves no trace, so every caller that polls the
+ * profile dials again at once; once the refusal is fast, that loop runs as fast as the host answers.
+ * Transient failures (`gateway-attach-retry`, transport errors) are never remembered.
+ */
+export function rememberRefusedDial(
+  key: string,
+  error: unknown,
+  now: number = Date.now(),
+  refused: Map<string, RefusedDial> = refusedDials
+): void {
+  if (sshGatewayAttachErrorKind(error) === 'gateway-attach-refused') {
+    refused.set(key, { error, until: now + REFUSED_DIAL_TTL_MS })
+  }
+}
+
+/** The error to replay for `key` while its refusal is fresh, else null (an expired one is dropped). */
+export function recentRefusedDial(
+  key: string,
+  now: number = Date.now(),
+  refused: Map<string, RefusedDial> = refusedDials
+): unknown {
+  const hit = refused.get(key)
+
+  if (!hit) {
+    return null
+  }
+
+  if (now >= hit.until) {
+    refused.delete(key)
+
+    return null
+  }
+
+  return hit.error
+}
+
+/** Throw the fresh refusal for `key`, if any: the caller answers from memory instead of dialing. */
+export function assertNoRecentRefusal(key: string): void {
+  const refusal = recentRefusedDial(key)
+
+  if (refusal) {
+    throw refusal
   }
 }
 
