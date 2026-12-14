@@ -452,6 +452,16 @@ import {
   profileRouteConnections,
   undialedSshRouteSeeds
 } from './plugin-profile-routes'
+import {
+  highlightOverlayBounds,
+  POINT_AND_CHAT_EXTRA_HEIGHT,
+  quickEntryBoundsNearTarget,
+  type QuickEntryPresentation,
+  sanitizePointAndChatSettings,
+  type ScreenBounds
+} from './point-and-chat'
+import { PointAndChatInspector } from './point-and-chat-inspector'
+import { createPointAndChatOverlay } from './point-and-chat-overlay'
 import { resolvePortalBaseUrl } from './portal-session'
 import { readPreUpdateBackupEnabled } from './pre-update-backup-config'
 import { registerPreparedSubmissions } from './prepared-submissions'
@@ -511,6 +521,8 @@ import {
 import {
   createQuickEntryShortcut,
   createQuickEntrySubmitRelay,
+  parseQuickEntryShortcut,
+  QUICK_ENTRY_WINDOW_HEIGHT,
   quickEntryWindowBounds,
   sanitizeQuickEntrySettings
 } from './quick-entry'
@@ -12579,8 +12591,16 @@ function closeHudWindow() {
 // same authority split as keep-awake. Registration failure is surfaced, never
 // swallowed: a chord another app already owns comes back as `error: 'taken'`.
 const QUICK_ENTRY_CONFIG_PATH = path.join(app.getPath('userData'), 'quick-entry.json')
+const POINT_AND_CHAT_CONFIG_PATH = path.join(app.getPath('userData'), 'point-and-chat.json')
+const pointAndChatInspector = new PointAndChatInspector({ appPath: app.getAppPath() })
 
 let quickEntryWindow: BrowserWindow | null = null
+let quickEntryPainted = false
+let quickEntryRendererReady = false
+let quickEntryPresentation: QuickEntryPresentation | null = null
+let quickEntryOutline: ScreenBounds | null = null
+let pointAndChatOverlay: BrowserWindow | null = null
+let pointAndChatCapture: AbortController | null = null
 
 // Latest state push from the primary renderer (connection + recent sessions),
 // replayed to a quick window that spawns after the push happened.
@@ -12612,10 +12632,7 @@ function quickEntryUrl() {
   return `${pathToFileURL(resolveRendererIndex()).toString()}?win=quick#/`
 }
 
-function spawnQuickEntryWindow() {
-  const cursor = screen.getCursorScreenPoint()
-  const display = screen.getDisplayNearestPoint(cursor)
-  const bounds = quickEntryWindowBounds(display?.workArea)
+function spawnQuickEntryWindow(bounds: ScreenBounds) {
 
   const win = new BrowserWindow({
     ...bounds,
@@ -12672,26 +12689,34 @@ function spawnQuickEntryWindow() {
   // resurrect itself over the app, but its loss belongs in desktop.log.
   installWindowRendererLifecycle(win, { kind: 'quick', callbacks: { log: rememberLog } })
 
-  // Hide on blur. The window must never hold the user's focus captive — losing
-  // focus is the cheapest, least surprising dismiss (matches Spotlight).
+  // Keep the outline and transient AX data tied to the native window, even
+  // when the renderer is disconnected, crashed, or has not loaded yet.
   win.on('blur', () => {
-    if (!win.isDestroyed()) {
-      win.hide()
+    if (quickEntryWindow === win) {
+      hideQuickEntryWindow()
     }
   })
-
+  win.on('hide', () => {
+    if (quickEntryWindow === win) {
+      clearQuickEntryPresentation()
+      win.webContents.send('hermes:quick-entry:hidden')
+    }
+  })
   win.on('closed', () => {
     if (quickEntryWindow === win) {
+      clearQuickEntryPresentation()
       quickEntryWindow = null
+      quickEntryPainted = false
     }
   })
-
-  // Replay the last known gateway state as soon as the page can hear it — a
-  // freshly spawned quick window must not sit "disconnected" when the primary
-  // renderer already reported a live gateway.
-  win.webContents.on('did-finish-load', () => {
-    if (!win.isDestroyed() && quickEntryLastState) {
-      win.webContents.send('hermes:quick-entry:state', quickEntryLastState)
+  win.webContents.on('did-start-loading', () => {
+    if (quickEntryWindow === win) {
+      quickEntryRendererReady = false
+    }
+  })
+  win.webContents.on('render-process-gone', () => {
+    if (quickEntryWindow === win && !win.isDestroyed()) {
+      win.destroy()
     }
   })
 
@@ -12701,71 +12726,151 @@ function spawnQuickEntryWindow() {
   return win
 }
 
-// Move the (already-open) window to the display the cursor is on, so the chord
-// summons it where the user is looking rather than where they last were.
-function repositionQuickEntryWindow(win) {
-  try {
-    const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-    win.setBounds(quickEntryWindowBounds(display?.workArea))
-  } catch (error) {
-    rememberLog(`[quick-entry] reposition failed: ${errorMessage(error)}`)
+function hidePointAndChatOverlay() {
+  if (pointAndChatOverlay && !pointAndChatOverlay.isDestroyed()) {
+    pointAndChatOverlay.destroy()
+  }
+  pointAndChatOverlay = null
+}
+
+function clearQuickEntryPresentation() {
+  quickEntryPresentation = null
+  quickEntryOutline = null
+  hidePointAndChatOverlay()
+}
+
+function showQuickEntryWindow(presentation: QuickEntryPresentation = {}, cursor = screen.getCursorScreenPoint()) {
+  clearQuickEntryPresentation()
+  quickEntryPresentation = presentation
+  const { workArea } = screen.getDisplayNearestPoint(cursor)
+  const base = quickEntryWindowBounds(workArea, Object.keys(presentation).length ? POINT_AND_CHAT_EXTRA_HEIGHT : 0)
+  const target = presentation.pointedContext?.bounds
+  const outline = target ? highlightOverlayBounds(target, workArea) : null
+  const bounds = target && outline
+    ? quickEntryBoundsNearTarget(target, workArea, base)
+    : base
+
+  quickEntryOutline = outline
+
+  const reveal = (win: BrowserWindow) => {
+    if (quickEntryWindow !== win || !quickEntryPresentation || win.isDestroyed()) {
+      return
+    }
+
+    if (quickEntryRendererReady) {
+      win.webContents.send('hermes:quick-entry:shown', quickEntryPresentation)
+    }
+    win.show()
+    win.focus()
+    if (quickEntryOutline) {
+      try {
+        const overlay = createPointAndChatOverlay(quickEntryOutline, () => (
+          pointAndChatOverlay === overlay && !win.isDestroyed() && win.isVisible()
+        ))
+        pointAndChatOverlay = overlay
+      } catch (error) {
+        rememberLog(`[point-and-chat] highlight unavailable: ${errorMessage(error)}`)
+      }
+    }
+  }
+
+  if (!quickEntryWindow || quickEntryWindow.isDestroyed()) {
+    const win = spawnQuickEntryWindow(bounds)
+    quickEntryWindow = win
+    quickEntryPainted = false
+    quickEntryRendererReady = false
+    wireWindowReveal(win, {
+      onRevealFailed: () => win.destroy(),
+      show: () => {
+        quickEntryPainted = true
+        reveal(win)
+      }
+    })
+  } else {
+    quickEntryWindow.setBounds(bounds)
+    if (quickEntryPainted) {
+      reveal(quickEntryWindow)
+    }
   }
 }
 
-function showQuickEntryWindow() {
-  if (!quickEntryWindow || quickEntryWindow.isDestroyed()) {
-    // Reveal the window this call created, not whatever `quickEntryWindow`
-    // points at by the time the event lands.
-    const win = spawnQuickEntryWindow()
-    quickEntryWindow = win
-
-    wireWindowReveal(win, {
-      show: () => {
-        win.show()
-        win.focus()
-      }
-    })
-
-    return
-  }
-
-  repositionQuickEntryWindow(quickEntryWindow)
-  quickEntryWindow.show()
-  quickEntryWindow.focus()
-  // Re-summoned: tell the renderer to clear any stale draft and refocus.
-  quickEntryWindow.webContents.send('hermes:quick-entry:shown')
+function cancelPointAndChatCapture() {
+  pointAndChatCapture?.abort()
+  pointAndChatCapture = null
 }
 
 function hideQuickEntryWindow() {
+  cancelPointAndChatCapture()
+  clearQuickEntryPresentation()
   if (quickEntryWindow && !quickEntryWindow.isDestroyed()) {
     quickEntryWindow.hide()
   }
 }
 
-// The chord toggles: pressing it while the composer is up puts it away, so one
-// gesture does exactly one thing in both directions.
+// Both chords toggle the same composer. Neither takes a snapshot from an
+// already-open Quick Entry window, and a pending hit test can be dismissed.
 function toggleQuickEntryWindow() {
-  if (quickEntryWindow && !quickEntryWindow.isDestroyed() && quickEntryWindow.isVisible()) {
+  if (quickEntryPresentation) {
+    hideQuickEntryWindow()
+  } else {
+    cancelPointAndChatCapture()
+    showQuickEntryWindow()
+  }
+}
+
+async function togglePointAndChat() {
+  if (quickEntryPresentation || pointAndChatCapture) {
     hideQuickEntryWindow()
 
     return
   }
 
-  showQuickEntryWindow()
+  const capture = new AbortController()
+  pointAndChatCapture = capture
+  const cursor = screen.getCursorScreenPoint()
+  const result = await pointAndChatInspector.inspect(cursor, capture.signal)
+  if (capture.signal.aborted) {
+    return
+  }
+
+  pointAndChatCapture = null
+  showQuickEntryWindow(result.ok
+    ? { pointedContext: result.context }
+    : result.code === 'permission-missing'
+      ? { pointAndChatPermissionMissing: true }
+      : { pointAndChatUnavailable: true }, cursor)
 }
 
 const quickEntryShortcut = createQuickEntryShortcut(globalShortcut, toggleQuickEntryWindow)
+const pointAndChatShortcut = createQuickEntryShortcut(globalShortcut, () => void togglePointAndChat())
+
+function readPointAndChatSettings() {
+  try {
+    return sanitizePointAndChatSettings(JSON.parse(fs.readFileSync(POINT_AND_CHAT_CONFIG_PATH, 'utf8')))
+  } catch {
+    return sanitizePointAndChatSettings(undefined)
+  }
+}
+
+function applyPointAndChatSettings(settings: ReturnType<typeof readPointAndChatSettings>) {
+  cancelPointAndChatCapture()
+  if (!settings.enabled && quickEntryPresentation && Object.keys(quickEntryPresentation).length) {
+    hideQuickEntryWindow()
+  }
+
+  const registration = pointAndChatShortcut.apply({ ...settings, enabled: IS_MAC && settings.enabled })
+
+  return { ...registration, enabled: settings.enabled }
+}
 
 function applyQuickEntrySettings(settings) {
   const state = quickEntryShortcut.apply(settings)
 
   if (!settings.enabled) {
-    // Turning the feature off must not leave an orphan always-on-top window.
-    if (quickEntryWindow && !quickEntryWindow.isDestroyed()) {
-      quickEntryWindow.close()
+    // Point and Chat owns its own chord and may still use the same window.
+    if (quickEntryPresentation && !Object.keys(quickEntryPresentation).length) {
+      hideQuickEntryWindow()
     }
-
-    quickEntryWindow = null
   }
 
   if (state.error === 'taken') {
@@ -12779,6 +12884,8 @@ function applyQuickEntrySettings(settings) {
 
 function closeQuickEntryWindow() {
   quickEntryShortcut.dispose()
+  pointAndChatShortcut.dispose()
+  hideQuickEntryWindow()
 
   if (quickEntryWindow && !quickEntryWindow.isDestroyed()) {
     quickEntryWindow.close()
@@ -15912,6 +16019,33 @@ ipcMain.handle('hermes:quick-entry:settings:set', async (_event, patch) => {
   return applyQuickEntrySettings(next)
 })
 
+ipcMain.handle('hermes:point-and-chat:settings:get', () => ({
+  ...pointAndChatShortcut.current(),
+  ...readPointAndChatSettings()
+}))
+
+ipcMain.handle('hermes:point-and-chat:settings:set', (_event, patch) => {
+  const current = readPointAndChatSettings()
+  const parsed = parseQuickEntryShortcut(patch?.shortcut ?? current.shortcut)
+  if (!parsed.ok) {
+    return { ...pointAndChatShortcut.current(), ...current, error: 'invalid' }
+  }
+
+  const next = { enabled: typeof patch?.enabled === 'boolean' ? patch.enabled : current.enabled, shortcut: parsed.accelerator }
+  fs.mkdirSync(path.dirname(POINT_AND_CHAT_CONFIG_PATH), { recursive: true })
+  fs.writeFileSync(POINT_AND_CHAT_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8')
+
+  return applyPointAndChatSettings(next)
+})
+
+ipcMain.handle('hermes:point-and-chat:open-accessibility-settings', async () => {
+  if (IS_MAC) {
+    // Never prompt on boot or when taking a snapshot. This IPC is an explicit user action.
+    await pointAndChatInspector.requestPermission()
+    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+  }
+})
+
 // Quick window → main → PRIMARY renderer. We never submit here: the renderer
 // owns the one prompt-submit path, and forwarding keeps it that way. The
 // payload is `{ target, text }` — target routing (current chat / a picked
@@ -15978,7 +16112,11 @@ ipcMain.on('hermes:quick-entry:ack', (event, payload) => {
 // Primary renderer → main → quick window: gateway connection state + the
 // recent-session list for the target picker. Cached so a quick window spawned
 // AFTER the last push still boots from truth instead of "disconnected".
-ipcMain.on('hermes:quick-entry:state', (_event, payload) => {
+ipcMain.on('hermes:quick-entry:state', (event, payload) => {
+  if (event.sender !== mainWindow?.webContents) {
+    return
+  }
+
   quickEntryLastState = payload ?? null
 
   if (quickEntryWindow && !quickEntryWindow.isDestroyed()) {
@@ -15986,7 +16124,41 @@ ipcMain.on('hermes:quick-entry:state', (_event, payload) => {
   }
 })
 
-ipcMain.on('hermes:quick-entry:dismiss', () => hideQuickEntryWindow())
+ipcMain.on('hermes:quick-entry:ready', event => {
+  if (event.sender !== quickEntryWindow?.webContents || quickEntryRendererReady) {
+    return
+  }
+
+  quickEntryRendererReady = true
+  // Replay only after the renderer has subscribed, including on cold start.
+  if (quickEntryLastState) {
+    event.sender.send('hermes:quick-entry:state', quickEntryLastState)
+  }
+  if (quickEntryPainted && quickEntryPresentation) {
+    event.sender.send('hermes:quick-entry:shown', quickEntryPresentation)
+  }
+})
+
+ipcMain.on('hermes:quick-entry:clear-context', event => {
+  const win = quickEntryWindow
+  if (!win || event.sender !== win.webContents || !quickEntryPresentation?.pointedContext) {
+    return
+  }
+
+  hidePointAndChatOverlay()
+  quickEntryOutline = null
+  delete quickEntryPresentation.pointedContext
+  const bounds = win.getBounds()
+  const height = Math.min(bounds.height, QUICK_ENTRY_WINDOW_HEIGHT)
+  // Shrink the transparent hit area without moving the card's center.
+  win.setBounds({ ...bounds, height, y: bounds.y + Math.floor((bounds.height - height) / 2) })
+})
+
+ipcMain.on('hermes:quick-entry:dismiss', event => {
+  if (event.sender === quickEntryWindow?.webContents) {
+    hideQuickEntryWindow()
+  }
+})
 
 // Disable F12 DevTools: maintained in the main process so a cold launch
 // restores it before any window is shown (applied on ready). The renderer
@@ -17036,6 +17208,7 @@ app.whenReady().then(async () => {
   // it without the renderer visiting Settings. A failed registration is logged
   // here and surfaced in Settings via the IPC state (never silent).
   applyQuickEntrySettings(readQuickEntrySettings())
+  applyPointAndChatSettings(readPointAndChatSettings())
   const bootRenderer = DEV_SERVER ? null : resolveRendererIndexWithMissing()
   const bootRendererUrl = DEV_SERVER || pathToFileURL(bootRenderer!.index).toString()
   installCommandScreenshot({ rendererUrl: bootRendererUrl })

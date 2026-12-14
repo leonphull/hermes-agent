@@ -12,6 +12,7 @@ const sdkVersion = sdk => xcrun(['--sdk', sdk, '--show-sdk-version']).split('.')
 const compareVersions = (a, b) => a.map((n, i) => n - (b[i] ?? 0)).find(d => d !== 0) ?? 0
 const helpers = [
   ['build-command-screenshot-monitor.mjs', 'native/command-screenshot-monitor'],
+  ['build-point-and-chat-inspector.mjs', 'native/point-and-chat-inspector'],
   ['build-hud-modifier-monitor.mjs', 'native/darwin-universal/hud-modifier-monitor']
 ]
 
@@ -32,7 +33,7 @@ function olderInstalledSdk(defaultSdk) {
   return null
 }
 
-test.skipIf(process.platform !== 'darwin')('builds both universal helpers under every SDK selection rung', () => {
+test.skipIf(process.platform !== 'darwin')('builds universal helpers under every SDK selection rung', () => {
   const dir = mkdtempSync(resolve(tmpdir(), 'hermes-sdk-builds-'))
 
   try {

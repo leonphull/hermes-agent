@@ -1761,6 +1761,22 @@ export const esOverrides = {
       captureFailed: 'No se pudo capturar la ventana frontal. No se adjuntó ni se envió nada.',
       contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.'
     },
+    pointAndChat: {
+      title: 'Señalar y chatear',
+      description: 'Captura el elemento bajo el puntero. El contexto de pantalla solo se comparte al enviar y puedes quitarlo antes.',
+      shortcutTitle: 'Atajo para señalar y chatear',
+      shortcutTaken: 'Este atajo ya está en uso. Elige otro.',
+      permissionTitle: 'Permiso de Accesibilidad',
+      permissionMissing: 'El contexto de pantalla necesita el permiso de Accesibilidad de macOS. No se capturó nada.',
+      openAccessibilitySettings: 'Abrir ajustes de Accesibilidad',
+      permissionOpenFailed: 'No se pudieron abrir los ajustes de Accesibilidad. Abre Privacidad y seguridad en Ajustes del Sistema.',
+      unavailable: 'No se capturó contexto de pantalla. Aun así puedes enviar una pregunta.',
+      clearContext: 'Quitar contexto de pantalla',
+      context: 'Contexto de pantalla',
+      redacted: 'Texto protegido oculto',
+      settingsFailed: 'No se pudieron leer o guardar los ajustes de Señalar y chatear.',
+      retry: 'Reintentar'
+    },
     quickEntry: {
       enabledTitle: 'Entrada rápida',
       enabledDesc:

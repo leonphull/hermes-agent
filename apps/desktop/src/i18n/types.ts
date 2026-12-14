@@ -1133,6 +1133,22 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       captureFailed: string
       contextChanged: string
     }
+    pointAndChat: {
+      title: string
+      description: string
+      shortcutTitle: string
+      shortcutTaken: string
+      permissionTitle: string
+      permissionMissing: string
+      openAccessibilitySettings: string
+      permissionOpenFailed: string
+      unavailable: string
+      clearContext: string
+      context: string
+      redacted: string
+      settingsFailed: string
+      retry: string
+    }
     quickEntry: {
       enabledTitle: string
       enabledDesc: string

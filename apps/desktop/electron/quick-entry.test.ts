@@ -341,6 +341,11 @@ describe('createQuickEntryShortcut', () => {
 })
 
 describe('quickEntryWindowBounds', () => {
+  it('reserves extra height for context but still keeps the window inside a short display', () => {
+    expect(quickEntryWindowBounds({ height: 245, width: 800, x: -800, y: 30 }, 56)).toEqual({
+      height: 224, width: 640, x: -720, y: 51
+    })
+  })
   it('centers horizontally and sits below the top edge of the work area', () => {
     const bounds = quickEntryWindowBounds({ height: 1000, width: 1600, x: 0, y: 0 })
 

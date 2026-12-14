@@ -257,6 +257,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     // Main cannot invoke the primary renderer, so it receives this ack (#85590).
     ackSubmit: (correlationId, result) => ipcRenderer.send('hermes:quick-entry:ack', { correlationId, result }),
     dismiss: () => ipcRenderer.send('hermes:quick-entry:dismiss'),
+    ready: () => ipcRenderer.send('hermes:quick-entry:ready'),
+    clearContext: () => ipcRenderer.send('hermes:quick-entry:clear-context'),
     // Primary renderer → main → quick window: gateway connection state + the
     // recent-session options the target picker offers. Main caches the latest
     // payload so a freshly spawned quick window starts from truth.
@@ -277,10 +279,16 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     },
     // Main → quick window: you were just summoned (reset draft + refocus).
     onShown: callback => {
-      const listener = () => callback()
+      const listener = (_event, payload) => callback(payload)
       ipcRenderer.on('hermes:quick-entry:shown', listener)
 
       return () => ipcRenderer.removeListener('hermes:quick-entry:shown', listener)
+    },
+    onHidden: callback => {
+      const listener = () => callback()
+      ipcRenderer.on('hermes:quick-entry:hidden', listener)
+
+      return () => ipcRenderer.removeListener('hermes:quick-entry:hidden', listener)
     },
     // Main → quick window: the outcome of a submit whose relay already timed
     // out. Delivery is now KNOWN — reconcile the unknown state instead of
@@ -292,6 +300,13 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       return () => ipcRenderer.removeListener('hermes:quick-entry:late-result', listener)
     }
   },
+  pointAndChat: process.platform === 'darwin'
+    ? {
+        getSettings: () => ipcRenderer.invoke('hermes:point-and-chat:settings:get'),
+        setSettings: patch => ipcRenderer.invoke('hermes:point-and-chat:settings:set', patch),
+        openAccessibilitySettings: () => ipcRenderer.invoke('hermes:point-and-chat:open-accessibility-settings')
+      }
+    : undefined,
   getBootProgress: () => ipcRenderer.invoke('hermes:boot-progress:get'),
   getConnectionConfig: profile => ipcRenderer.invoke('hermes:connection-config:get', profile),
   saveConnectionConfig: payload => ipcRenderer.invoke('hermes:connection-config:save', payload),

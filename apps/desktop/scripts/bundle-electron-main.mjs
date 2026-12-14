@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { isMain, workspaceTool } from '../../../scripts/build/frontend-common.mjs'
+import { buildPointAndChatInspector } from './build-point-and-chat-inspector.mjs'
 import { environmentDefaultsBanner } from './bundle-env.mjs'
 
 const repoRoot = resolve(import.meta.dirname, '../../..')
@@ -127,9 +128,11 @@ if (isMain(import.meta.url)) {
     source: { type: 'string', default: repoRoot },
     out: { type: 'string' }, stamp: { type: 'string' }, dev: { type: 'boolean' },
   } })
+  const out = values.out || join(values.source, 'apps/desktop/dist')
+  if (values.dev) buildPointAndChatInspector({ source: values.source, distDir: out })
   await bundleElectronMain({
     ...values,
-    out: values.out || join(values.source, 'apps/desktop/dist'),
+    out,
     stamp: values.stamp || join(values.source, 'apps/desktop/build/install-stamp.json'),
   })
 }

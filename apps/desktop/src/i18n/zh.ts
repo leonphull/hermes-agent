@@ -1467,6 +1467,22 @@ export const zhOverrides = {
       captureFailed: '无法截取最前面的窗口。未附加或发送任何内容。',
       contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。'
     },
+    pointAndChat: {
+      title: '指向并对话',
+      description: '获取指针下方的元素。屏幕上下文只会在发送时分享，发送前可以移除。',
+      shortcutTitle: '指向并对话快捷键',
+      shortcutTaken: '此快捷键已被占用，请选择其他快捷键。',
+      permissionTitle: '辅助功能权限',
+      permissionMissing: '获取屏幕上下文需要 macOS 辅助功能权限。未获取任何内容。',
+      openAccessibilitySettings: '打开辅助功能设置',
+      permissionOpenFailed: '无法打开辅助功能设置。请在系统设置中打开“隐私与安全性”。',
+      unavailable: '未获取屏幕上下文。你仍然可以发送问题。',
+      clearContext: '移除屏幕上下文',
+      context: '屏幕上下文',
+      redacted: '受保护的文本已隐藏',
+      settingsFailed: '无法读取或保存“指向并对话”的设置。',
+      retry: '重试'
+    },
     quickEntry: {
       enabledTitle: '快速输入',
       enabledDesc: '用全局快捷键在任何地方唤出一个小输入框，无需打开 Hermes 即可发送提示。',

@@ -9,6 +9,7 @@ import type { GatewayServiceBridge } from '../electron/gateway-service-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
+import type { PointAndChatStatus, QuickEntryPresentation } from '../electron/point-and-chat'
 import type { KeepAwakeMode } from '../electron/power-save'
 import type { PresenceSnapshot } from '../electron/presence'
 import type { UpdateHoldWire } from '../electron/update-hold-types'
@@ -235,12 +236,20 @@ declare global {
         ) => () => void
         // Quick window subscribes to "you were just summoned" so it can reset
         // its draft and re-focus the input on every open.
-        onShown: (callback: () => void) => () => void
+        onShown: (callback: (presentation?: QuickEntryPresentation) => void) => () => void
+        onHidden: (callback: () => void) => () => void
+        ready: () => void
+        clearContext: () => void
         // Quick window subscribes to the outcome of a submit whose relay timed
         // out (delivery is unknown until this arrives).
         onLateResult: (
           callback: (payload: { correlationId: string; result: QuickEntrySubmitResult }) => void
         ) => () => void
+      }
+      pointAndChat?: {
+        getSettings: () => Promise<PointAndChatStatus>
+        setSettings: (patch: { enabled?: boolean; shortcut?: string }) => Promise<PointAndChatStatus>
+        openAccessibilitySettings: () => Promise<void>
       }
       getBootProgress: () => Promise<DesktopBootProgress>
       getConnectionConfig: (profile?: null | string) => Promise<DesktopConnectionConfig>

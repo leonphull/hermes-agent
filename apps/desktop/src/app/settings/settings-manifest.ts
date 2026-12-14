@@ -382,6 +382,18 @@ export const SETTINGS_MANIFEST = {
       keywords: ['quick entry', 'shortcut', 'hotkey', 'keybind', 'chord'],
       available: canUseQuickEntry,
       copy: t => ({ label: t.settings.quickEntry.shortcutTitle, description: t.settings.quickEntry.shortcutDesc })
+    },
+    pointAndChat: {
+      subpage: 'desktop',
+      keywords: ['point and chat', 'accessibility', 'screen context', 'cursor', 'highlight'],
+      available: () => Boolean(window.hermesDesktop?.pointAndChat),
+      copy: t => ({ label: t.settings.pointAndChat.title, description: t.settings.pointAndChat.description })
+    },
+    pointAndChatShortcut: {
+      subpage: 'desktop',
+      keywords: ['point and chat', 'shortcut', 'hotkey', 'keybind', 'option space'],
+      available: () => Boolean(window.hermesDesktop?.pointAndChat),
+      copy: t => ({ label: t.settings.pointAndChat.shortcutTitle, description: t.settings.quickEntry.shortcutDesc })
     }
   },
   keybinds: {

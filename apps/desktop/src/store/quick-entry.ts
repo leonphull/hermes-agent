@@ -17,6 +17,12 @@
 
 import { atom } from 'nanostores'
 
+import {
+  formatPointAndChatPrompt,
+  type PointedContext,
+  type QuickEntryPresentation
+} from '../../electron/point-and-chat'
+
 export interface QuickEntryState {
   enabled: boolean
   /** null before the first read; the settings row shows a skeleton until then. */
@@ -132,6 +138,7 @@ export const QUICK_TARGET_NEW = 'new'
  */
 export interface QuickEntryStatePush {
   connected: boolean
+  locale?: string
   sessions: QuickEntrySessionOption[]
 }
 
@@ -163,6 +170,9 @@ export interface QuickComposerState {
   /** Last pushed gateway truth. False (the initial value) disables submit. */
   connected: boolean
   draft: string
+  pointedContext: PointedContext | null
+  pointAndChatPermissionMissing: boolean
+  pointAndChatUnavailable: boolean
   /** Recent sessions the picker offers, pushed by the primary renderer. */
   sessions: QuickEntrySessionOption[]
   /** True between a send and its acknowledgement. Blocks a double-send. */
@@ -188,9 +198,10 @@ export interface QuickComposerState {
 
 export type QuickComposerEvent =
   | { type: 'blur' }
+  | { type: 'clear-context' }
   | { type: 'dismiss' }
   | { type: 'edit'; draft: string }
-  | { type: 'shown' }
+  | ({ type: 'shown' } & QuickEntryPresentation)
   | { type: 'state'; connected: boolean; sessions: QuickEntrySessionOption[] }
   | { type: 'submit'; submitId?: number }
   | { type: 'submit-error'; message: string; submitId: number }
@@ -230,7 +241,10 @@ export interface QuickComposerTransition {
   state: QuickComposerState
 }
 
+const noScreenContext = { pointAndChatPermissionMissing: false, pointAndChatUnavailable: false, pointedContext: null }
+
 export const initialQuickComposerState: QuickComposerState = {
+  ...noScreenContext,
   // Disconnected until the primary renderer's first push proves otherwise — a
   // capture window that accepts text it can never deliver is a lie.
   connected: false,
@@ -258,9 +272,10 @@ export function quickComposerReducer(state: QuickComposerState, event: QuickComp
       return {
         send: null,
         state: unresolved
-          ? { ...state, error: null, visible: false }
+          ? { ...state, ...noScreenContext, error: null, visible: false }
           : {
               ...state,
+              ...noScreenContext,
               draft: '',
               error: null,
               lastSubmitText: '',
@@ -274,6 +289,10 @@ export function quickComposerReducer(state: QuickComposerState, event: QuickComp
       }
     }
 
+    case 'clear-context': {
+      return { send: null, state: state.pointedContext ? { ...state, pointedContext: null } : state }
+    }
+
     case 'edit': {
       return { send: null, state: { ...state, draft: event.draft } }
     }
@@ -284,13 +303,16 @@ export function quickComposerReducer(state: QuickComposerState, event: QuickComp
       // surface is fresh — except that a failure whose generation lost the
       // window hands its text back rather than dropping it.
       if (state.submitting || state.unknownSubmitId !== null) {
-        return { send: null, state: { ...state, error: null, visible: true } }
+        return { send: null, state: { ...state, ...noScreenContext, error: null, visible: true } }
       }
 
       return {
         send: null,
         state: {
           ...state,
+          pointedContext: event.pointedContext ?? null,
+          pointAndChatPermissionMissing: event.pointAndChatPermissionMissing === true,
+          pointAndChatUnavailable: event.pointAndChatUnavailable === true,
           draft: state.orphanedFailure?.text ?? '',
           error: state.orphanedFailure?.message ?? null,
           lastSubmitText: '',
@@ -341,7 +363,7 @@ export function quickComposerReducer(state: QuickComposerState, event: QuickComp
       }
 
       return {
-        send: { target: state.target, text },
+        send: { target: state.target, text: formatPointAndChatPrompt(text, state.pointedContext) },
         // Wait for main's result before clearing or hiding the capture window (#85590).
         state: {
           ...state,
@@ -366,6 +388,7 @@ export function quickComposerReducer(state: QuickComposerState, event: QuickComp
             send: null,
             state: {
               ...state,
+              ...noScreenContext,
               draft: '',
               error: null,
               lastSubmitText: '',
@@ -413,6 +436,7 @@ export function quickComposerReducer(state: QuickComposerState, event: QuickComp
             send: null,
             state: {
               ...state,
+              ...noScreenContext,
               draft: '',
               error: null,
               lastSubmitText: '',

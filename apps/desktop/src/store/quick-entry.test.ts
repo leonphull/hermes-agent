@@ -47,6 +47,30 @@ const connect: QuickComposerEvent = {
 }
 
 describe('quickComposerReducer', () => {
+  it('only adds the current pointed context to a deliberate submit', () => {
+    const shown = {
+      type: 'shown' as const,
+      pointedContext: {
+        appName: 'TextEdit',
+        bundleId: 'com.apple.TextEdit',
+        pid: 42,
+        windowTitle: 'Draft',
+        role: 'AXTextArea',
+        subrole: '',
+        text: 'Selected sentence',
+        redacted: false,
+        bounds: { x: 8, y: 9, width: 20, height: 30 }
+      }
+    }
+    const edit = { type: 'edit' as const, draft: 'Explain this' }
+    const submit = { type: 'submit' as const, submitId: 1 }
+
+    expect(run([connect, shown, submit]).sent).toEqual([])
+    expect(run([connect, shown, edit, submit]).sent[0].text).toContain('Selected sentence')
+    expect(run([connect, shown, edit, { type: 'clear-context' }, submit]).sent[0].text).toBe('Explain this')
+    expect(run([connect, shown, { type: 'blur' }, { type: 'shown' }, edit, submit]).sent[0].text).toBe('Explain this')
+  })
+
   it('starts visible, empty, DISCONNECTED, and targeting the current chat', () => {
     expect(initialQuickComposerState).toEqual({
       connected: false,
@@ -55,6 +79,9 @@ describe('quickComposerReducer', () => {
       lastSubmitText: '',
       orphanedFailure: null,
       pendingSubmitId: null,
+      pointAndChatPermissionMissing: false,
+      pointAndChatUnavailable: false,
+      pointedContext: null,
       sessions: [],
       submitting: false,
       target: QUICK_TARGET_CURRENT,

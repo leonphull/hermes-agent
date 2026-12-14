@@ -1766,6 +1766,22 @@ export const frOverrides = {
       captureFailed: "Impossible de capturer la fenêtre au premier plan. Rien n'a été joint ni envoyé.",
       contextChanged: "Le brouillon actuel a changé pendant la capture. L'image n'a pas été jointe ni envoyée."
     },
+    pointAndChat: {
+      title: 'Pointer et discuter',
+      description: 'Capturez l’élément sous le pointeur. Le contexte de l’écran est partagé uniquement à l’envoi et vous pouvez le retirer avant.',
+      shortcutTitle: 'Raccourci pour Pointer et discuter',
+      shortcutTaken: 'Ce raccourci est déjà utilisé. Choisissez-en un autre.',
+      permissionTitle: 'Autorisation d’accessibilité',
+      permissionMissing: 'Le contexte de l’écran nécessite l’accès d’accessibilité de macOS. Rien n’a été capturé.',
+      openAccessibilitySettings: 'Ouvrir les réglages d’accessibilité',
+      permissionOpenFailed: 'Impossible d’ouvrir les réglages d’accessibilité. Ouvrez Confidentialité et sécurité dans Réglages Système.',
+      unavailable: 'Aucun contexte de l’écran n’a été capturé. Vous pouvez quand même envoyer une question.',
+      clearContext: 'Retirer le contexte de l’écran',
+      context: 'Contexte de l’écran',
+      redacted: 'Texte protégé masqué',
+      settingsFailed: 'Impossible de lire ou d’enregistrer les réglages de Pointer et discuter.',
+      retry: 'Réessayer'
+    },
     quickEntry: {
       enabledTitle: 'Saisie rapide',
       enabledDesc:

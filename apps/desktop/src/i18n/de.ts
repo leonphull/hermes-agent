@@ -1761,6 +1761,22 @@ export const deOverrides = {
       contextChanged:
         'Der aktuelle Entwurf hat sich während der Aufnahme geändert. Der Screenshot wurde weder angehängt noch gesendet.'
     },
+    pointAndChat: {
+      title: 'Point and Chat',
+      description: 'Erfasst das Element unter dem Mauszeiger. Der Bildschirmkontext wird erst beim Senden geteilt. Du kannst ihn vorher entfernen.',
+      shortcutTitle: 'Tastenkürzel für Point and Chat',
+      shortcutTaken: 'Dieses Tastenkürzel ist bereits belegt. Wähle ein anderes.',
+      permissionTitle: 'Zugriff auf Bedienungshilfen',
+      permissionMissing: 'Bildschirmkontext braucht Zugriff auf die macOS-Bedienungshilfen. Es wurde nichts erfasst.',
+      openAccessibilitySettings: 'Bedienungshilfen öffnen',
+      permissionOpenFailed: 'Die Einstellungen für Bedienungshilfen konnten nicht geöffnet werden. Öffne in den Systemeinstellungen „Datenschutz & Sicherheit“.',
+      unavailable: 'Es wurde kein Bildschirmkontext erfasst. Du kannst trotzdem eine Frage senden.',
+      clearContext: 'Bildschirmkontext entfernen',
+      context: 'Bildschirmkontext',
+      redacted: 'Geschützter Text ausgeblendet',
+      settingsFailed: 'Die Einstellungen für Point and Chat konnten nicht gelesen oder gespeichert werden.',
+      retry: 'Erneut versuchen'
+    },
     quickEntry: {
       enabledTitle: 'Schnelleingabe',
       enabledDesc:

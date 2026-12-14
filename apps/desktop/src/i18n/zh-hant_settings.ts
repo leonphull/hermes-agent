@@ -962,6 +962,22 @@ export const zhHantSettings = {
       captureFailed: '無法擷取最前方的視窗。未附加或傳送任何內容。',
       contextChanged: '截圖期間目前的草稿已變更。截圖未附加或傳送。'
     },
+    pointAndChat: {
+      title: '指向並對話',
+      description: '擷取游標下方的元素。螢幕脈絡只會在送出時分享，送出前可移除。',
+      shortcutTitle: '指向並對話快速鍵',
+      shortcutTaken: '此快速鍵已被使用，請選擇其他快速鍵。',
+      permissionTitle: '輔助使用權限',
+      permissionMissing: '擷取螢幕脈絡需要 macOS 輔助使用權限。未擷取任何內容。',
+      openAccessibilitySettings: '開啟輔助使用設定',
+      permissionOpenFailed: '無法開啟輔助使用設定。請在「系統設定」中開啟「隱私權與安全性」。',
+      unavailable: '未擷取螢幕脈絡。你仍可送出問題。',
+      clearContext: '移除螢幕脈絡',
+      context: '螢幕脈絡',
+      redacted: '受保護的文字已隱藏',
+      settingsFailed: '無法讀取或儲存「指向並對話」設定。',
+      retry: '重試'
+    },
     quickEntry: {
       enabledTitle: '快速輸入',
       enabledDesc: '用全域快速鍵在任何地方喚出一個小輸入框，無需開啟 Hermes 即可送出提示。',

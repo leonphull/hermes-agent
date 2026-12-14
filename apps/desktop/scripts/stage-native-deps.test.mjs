@@ -66,7 +66,7 @@ function makeFakeUnixTerminal(srcRoot) {
 
 // ─── optional native helper tests ───────────────────────────────────
 
-test('a missing Linux HUD toolchain leaves no empty package directories', () => {
+test('an unavailable Linux HUD helper leaves no empty package directories', () => {
   const tmp = fs.mkdtempSync(join(os.tmpdir(), 'hermes-hud-'))
   const warnings = []
   const originalWarn = console.warn
@@ -75,7 +75,8 @@ test('a missing Linux HUD toolchain leaves no empty package directories', () => 
     const distDir = join(tmp, 'dist')
     assert.equal(buildHudModifierMonitor({ source: join(tmp, 'missing-source'), distDir, platform: 'linux', arch: 'x64' }), null)
     assert.equal(existsSync(join(distDir, 'native')), false)
-    assert.match(warnings.join('\n'), /desktop packaging continues/)
+    const nativeLinux = process.platform === 'linux' && process.arch === 'x64'
+    assert.match(warnings.join('\n'), nativeLinux ? /desktop packaging continues/ : /unavailable for this target/)
   } finally {
     console.warn = originalWarn
     fs.rmSync(tmp, { recursive: true, force: true })
@@ -862,9 +863,9 @@ test('a native tree missing a piece this host could stage is incomplete; unfixab
       put('get-windows/main')
       assert.equal(nativeTreeComplete(tmp, 'darwin', process.arch), false) // HUD helper did not build
       put('native/darwin-universal/hud-modifier-monitor')
-      // node-pty's binding without the spawn-helper beside it fails on the first terminal.
-      assert.equal(nativeTreeComplete(tmp, 'darwin', process.arch), false)
       put('node-pty/prebuilds/any-target/spawn-helper')
+      assert.equal(nativeTreeComplete(tmp, 'darwin', process.arch), false) // AX inspector missing
+      put('native/point-and-chat-inspector')
       assert.equal(nativeTreeComplete(tmp, 'darwin', process.arch), true)
       // A locally built binding wins over the prebuild (node-pty's own search order), so its
       // directory must carry the helper too.

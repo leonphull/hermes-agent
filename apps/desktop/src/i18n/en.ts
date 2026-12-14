@@ -1336,6 +1336,22 @@ export const en: Translations = {
       captureFailed: 'Could not capture the frontmost window. Nothing was attached or sent.',
       contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.'
     },
+    pointAndChat: {
+      title: 'Point and Chat',
+      description: 'Capture the element under your pointer. Screen context is only shared when you send, and you can remove it first.',
+      shortcutTitle: 'Point and Chat shortcut',
+      shortcutTaken: 'This shortcut is already in use. Choose another one.',
+      permissionTitle: 'Accessibility permission',
+      permissionMissing: 'Screen context needs macOS Accessibility access. Nothing was captured.',
+      openAccessibilitySettings: 'Open Accessibility settings',
+      permissionOpenFailed: 'Could not open Accessibility settings. Open Privacy & Security in System Settings.',
+      unavailable: 'No screen context was captured. You can still send a prompt.',
+      clearContext: 'Remove screen context',
+      context: 'Screen context',
+      redacted: 'Secure text hidden',
+      settingsFailed: 'Could not read or save Point and Chat settings.',
+      retry: 'Retry'
+    },
     quickEntry: {
       enabledTitle: 'Quick Entry',
       enabledDesc:

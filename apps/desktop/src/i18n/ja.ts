@@ -1171,6 +1171,22 @@ export const jaOverrides = {
       captureFailed: '最前面のウインドウを撮影できませんでした。添付も送信もされていません。',
       contextChanged: '撮影中に現在の下書きが変わりました。画像は添付も送信もされていません。'
     },
+    pointAndChat: {
+      title: 'ポイント＆チャット',
+      description: 'ポインタの下にある要素を取得します。画面の情報は送信時にだけ共有され、送信前に取り除けます。',
+      shortcutTitle: 'ポイント＆チャットのショートカット',
+      shortcutTaken: 'このショートカットは使用中です。別のものを選んでください。',
+      permissionTitle: 'アクセシビリティの許可',
+      permissionMissing: '画面の情報を取得するには、macOSのアクセシビリティの許可が必要です。何も取得されていません。',
+      openAccessibilitySettings: 'アクセシビリティ設定を開く',
+      permissionOpenFailed: 'アクセシビリティ設定を開けませんでした。システム設定で「プライバシーとセキュリティ」を開いてください。',
+      unavailable: '画面の情報は取得できませんでした。質問はそのまま送信できます。',
+      clearContext: '画面の情報を取り除く',
+      context: '画面の情報',
+      redacted: '保護されたテキストは非表示',
+      settingsFailed: 'ポイント＆チャットの設定を読み込み、または保存できませんでした。',
+      retry: '再試行'
+    },
     quickEntry: {
       enabledTitle: 'クイック入力',
       enabledDesc:

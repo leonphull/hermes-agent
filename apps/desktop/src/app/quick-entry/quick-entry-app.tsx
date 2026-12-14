@@ -1,5 +1,7 @@
-import { useEffect, useReducer, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { Button } from '@/components/ui/button'
+import { isRtlLocale, normalizeLocale, resolveTranslations } from '@/i18n'
 import { isSubmitEnter } from '@/lib/ime'
 import {
   initialQuickComposerState,
@@ -7,7 +9,6 @@ import {
   QUICK_TARGET_NEW,
   type QuickComposerEvent,
   quickComposerReducer,
-  type QuickComposerState,
   quickEntryResultEvent
 } from '@/store/quick-entry'
 
@@ -39,28 +40,42 @@ export function QuickEntryApp() {
   const inputRef = useRef<HTMLInputElement>(null)
   const submitIdRef = useRef(0)
 
-  // The reducer returns { send, state }; this wrapper performs the side effect
-  // (hand the payload to the shell, ask to hide) and stores the next state, so
-  // the decision stays pure and testable while the effects stay in one place.
-  const [state, dispatch] = useReducer((current: QuickComposerState, event: QuickComposerEvent) => {
+  const stateRef = useRef(initialQuickComposerState)
+  const [state, setState] = useState(initialQuickComposerState)
+  const [locale, setLocale] = useState(() => normalizeLocale(navigator.language))
+  const [permissionOpenFailed, setPermissionOpenFailed] = useState(false)
+  const [openingPermission, setOpeningPermission] = useState(false)
+
+  // Apply the pure transition in the event handler, not during React's render.
+  // StrictMode may call a React reducer twice, but a send must run only once.
+  const dispatch = useCallback(function dispatch(event: QuickComposerEvent) {
+    const current = stateRef.current
     const { send, state: next } = quickComposerReducer(current, event)
+    stateRef.current = next
+    setState(next)
     const api = window.hermesDesktop?.quickEntry
 
-    if (send) {
-      const submitId = submitIdRef.current
-      void api?.submit(send).then(result => {
-        dispatch(quickEntryResultEvent(result, submitId))
+    if (send && event.type === 'submit') {
+      const submitId = event.submitId ?? 0
+      void api?.submit(send).then(
+        result => {
+          dispatch(quickEntryResultEvent(result, submitId))
 
-        if (!result.ok) {
-          requestAnimationFrame(() => inputRef.current?.focus())
-        }
-      })
-    } else if (!next.visible && current.visible) {
+          if (!result.ok && stateRef.current.visible) {
+            requestAnimationFrame(() => inputRef.current?.focus())
+          }
+        },
+        () => dispatch(quickEntryResultEvent({ code: 'timeout', ok: false }, submitId))
+      )
+    } else if (
+      event.type === 'clear-context' ||
+      (event.type === 'shown' && event.pointedContext && !next.pointedContext)
+    ) {
+      api?.clearContext?.()
+    } else if (event.type !== 'blur' && !next.visible && current.visible) {
       api?.dismiss()
     }
-
-    return next
-  }, initialQuickComposerState)
+  }, [])
 
   // Re-summoned by the chord: the shell reuses the window, so reset the draft
   // and take the keyboard back for a fresh capture. Also adopt gateway-state
@@ -68,12 +83,17 @@ export function QuickEntryApp() {
   useEffect(() => {
     const api = window.hermesDesktop?.quickEntry
 
-    const offShown = api?.onShown(() => {
-      dispatch({ type: 'shown' })
+    const offShown = api?.onShown(presentation => {
+      setPermissionOpenFailed(false)
+      dispatch({ ...presentation, type: 'shown' })
       requestAnimationFrame(() => inputRef.current?.focus())
     })
 
+    const offHidden = api?.onHidden?.(() => dispatch({ type: 'blur' }))
     const offState = api?.onState(payload => {
+      if (payload?.locale) {
+        setLocale(normalizeLocale(payload.locale))
+      }
       dispatch({
         connected: payload?.connected === true,
         sessions: Array.isArray(payload?.sessions) ? payload.sessions : [],
@@ -89,17 +109,46 @@ export function QuickEntryApp() {
       })
     })
 
+    api?.ready?.()
     inputRef.current?.focus()
 
     return () => {
       offShown?.()
+      offHidden?.()
       offState?.()
       offLateResult?.()
     }
-  }, [])
+  }, [dispatch])
+
+  const copy = resolveTranslations(locale).settings.pointAndChat
+  const context = state.pointedContext
+  const snippet = context?.redacted ? copy.redacted : context?.text.replace(/\s+/g, ' ')
+  const contextLabel =
+    context &&
+    [context.appName || context.bundleId, context.windowTitle || context.subrole || context.role, snippet]
+      .filter(Boolean)
+      .join(' · ')
+  const openAccessibilitySettings = async () => {
+    setPermissionOpenFailed(false)
+    setOpeningPermission(true)
+    try {
+      await window.hermesDesktop?.pointAndChat?.openAccessibilitySettings()
+    } catch {
+      setPermissionOpenFailed(true)
+    } finally {
+      setOpeningPermission(false)
+    }
+  }
 
   return (
     <div
+      dir={isRtlLocale(locale) ? 'rtl' : 'ltr'}
+      onKeyDown={event => {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          dispatch({ type: 'dismiss' })
+        }
+      }}
       style={{
         alignItems: 'center',
         background: 'transparent',
@@ -116,17 +165,57 @@ export function QuickEntryApp() {
           border: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.35))',
           borderRadius: 12,
           // Shadow budget is capped by the 12px transparent padding around the
-          // card: extent (offset + blur) beyond 12px gets clipped by the fixed
-          // 640x168 window bounds, slicing the gradient into a hard edge.
+          // card: extent (offset + blur) beyond 12px gets clipped by the native
+          // window bounds, slicing the gradient into a hard edge.
           // 2 + 8 = 10px stays inside the padding and fades out cleanly.
           boxShadow: '0 2px 8px rgba(0,0,0,0.22)',
           display: 'flex',
           flexDirection: 'column',
           gap: 8,
+          maxHeight: '100%',
+          overflowY: 'auto',
           padding: '10px 14px',
           width: '100%'
         }}
       >
+        {context ? (
+          <div className="flex min-w-0 items-center gap-1 self-start rounded-md bg-(--ui-bg-quaternary) ps-2 text-xs text-(--ui-text-secondary) max-w-full">
+            <span className="truncate" dir="auto" title={contextLabel || copy.context}>
+              {contextLabel || copy.context}
+            </span>
+            <Button
+              aria-label={copy.clearContext}
+              onClick={() => {
+                dispatch({ type: 'clear-context' })
+                inputRef.current?.focus()
+              }}
+              size="icon-xs"
+              type="button"
+              variant="ghost"
+            >
+              <span aria-hidden>×</span>
+            </Button>
+          </div>
+        ) : state.pointAndChatPermissionMissing ? (
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-(--ui-text-secondary)">
+            <span role="status">{permissionOpenFailed ? copy.permissionOpenFailed : copy.permissionMissing}</span>
+            {window.hermesDesktop?.pointAndChat && (
+              <Button
+                loading={openingPermission}
+                onClick={() => void openAccessibilitySettings()}
+                size="inline"
+                type="button"
+                variant="textStrong"
+              >
+                {copy.openAccessibilitySettings}
+              </Button>
+            )}
+          </div>
+        ) : state.pointAndChatUnavailable ? (
+          <div className="text-xs text-(--ui-text-secondary)" role="status">
+            {copy.unavailable}
+          </div>
+        ) : null}
         <div style={{ alignItems: 'center', display: 'flex', gap: 10 }}>
           <span
             aria-hidden
@@ -146,20 +235,11 @@ export function QuickEntryApp() {
             autoComplete="off"
             autoCorrect="off"
             disabled={!state.connected}
-            onBlur={event => {
-              // Moving focus to the target picker is not leaving the window.
-              if (!event.relatedTarget) {
-                dispatch({ type: 'blur' })
-              }
-            }}
             onChange={event => dispatch({ draft: event.target.value, type: 'edit' })}
             onKeyDown={event => {
               if (isSubmitEnter(event) && !event.shiftKey) {
                 event.preventDefault()
                 dispatch({ submitId: ++submitIdRef.current, type: 'submit' })
-              } else if (event.key === 'Escape') {
-                event.preventDefault()
-                dispatch({ type: 'dismiss' })
               }
             }}
             placeholder={state.connected ? 'Ask Hermes…' : 'Not connected — open Hermes to reconnect'}
@@ -195,12 +275,6 @@ export function QuickEntryApp() {
             disabled={!state.connected}
             id="quick-entry-target"
             onChange={event => dispatch({ target: event.target.value, type: 'target' })}
-            onKeyDown={event => {
-              if (event.key === 'Escape') {
-                event.preventDefault()
-                dispatch({ type: 'dismiss' })
-              }
-            }}
             style={{
               background: 'transparent',
               border: '1px solid var(--ui-stroke-secondary, rgba(127,127,127,0.35))',
