@@ -138,6 +138,19 @@ export function formatPointAndChatPrompt(
   return `${formatPointAndChatNote(context, mode)}\n\n${mode === 'ask' ? 'User question' : 'User request'}:\n${text}`
 }
 
+const ASIDE_BUNDLE_ID = 'at.studio.AsideBrowser'
+
+function actInstruction(context: PointedContext): string {
+  if (!context.windowId) {
+    return 'No exact window ID was resolved. Do not guess or silently act on another window; ask the user to pick the window again.'
+  }
+  if (context.bundleId === ASIDE_BUNDLE_ID) {
+    return 'Target is Aside Browser. Drive the webpage via Aside first (attachActiveBrowserTab or listBrowserTabs matching the window title, then snapshot(page, { interactive: true }) / annotatedScreenshot(page) and Playwright ref locators for clicks and form inputs). Fall back to computer_use (CuaDriver, device="user", delivery_mode="background") with the handle below only for native OS UI outside the DOM. Bounds are global macOS points, not window-relative click coordinates.'
+  }
+
+  return 'For this request, target the exact window in background mode. Start with computer_use using action="capture", mode="som", device="user", and the app, pid and window_id from the handle. Keep input scoped to that window and use delivery_mode="background". Bounds are global macOS points, not window-relative click coordinates.'
+}
+
 export function formatPointAndChatNote(context: PointedContext, mode: PointAndChatMode): string {
   const screen = {
     app: context.appName || context.bundleId,
@@ -161,9 +174,6 @@ export function formatPointAndChatNote(context: PointedContext, mode: PointAndCh
     window_id: context.windowId ?? null,
     bounds: context.bounds
   }
-  const instruction = context.windowId
-    ? 'For this request, target the exact window in background mode. Start with computer_use using action="capture", mode="som", device="user", and the app, pid and window_id from the handle. Keep input scoped to that window and use delivery_mode="background". Bounds are global macOS points, not window-relative click coordinates.'
-    : 'No exact window ID was resolved. Do not guess or silently act on another window; ask the user to pick the window again.'
 
-  return `${prefix}\n\n${instruction}\nCuaDriver target handle:\n${JSON.stringify(target)}`
+  return `${prefix}\n\n${actInstruction(context)}\nCuaDriver target handle:\n${JSON.stringify(target)}`
 }

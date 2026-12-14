@@ -98,4 +98,19 @@ describe('Point and Chat prompt', () => {
   it('does not send redacted text even if it is present in the input object', () => {
     expect(formatPointAndChatPrompt('What is this?', { ...context, redacted: true })).not.toContain('Closing quote')
   })
+
+  it('routes Aside Browser targets to Aside DOM/snapshot tooling with CuaDriver fallback', () => {
+    const aside = {
+      ...context,
+      appName: 'Aside',
+      bundleId: 'at.studio.AsideBrowser',
+      windowTitle: 'Phullcutz',
+      windowId: 88
+    }
+    const act = formatPointAndChatPrompt('Add product to cart', aside, 'act')
+    expect(act).toContain('Target is Aside Browser')
+    expect(act).toContain('snapshot(page, { interactive: true })')
+    expect(act).toContain('annotatedScreenshot(page)')
+    expect(act).toContain('"window_id":88')
+  })
 })
