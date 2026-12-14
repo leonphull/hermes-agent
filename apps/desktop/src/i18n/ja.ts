@@ -1172,6 +1172,13 @@ export const jaOverrides = {
       contextChanged: '撮影中に現在の下書きが変わりました。画像は添付も送信もされていません。'
     },
     pointAndChat: {
+      pin: 'HUDを固定',
+      openInChat: 'チャットで開く',
+      region: '選択範囲',
+      ask: '質問する',
+      act: '操作する',
+      actTarget: 'CuaDriverでこのウィンドウを操作する',
+      screenPermission: 'スクリーンショットを添付するには、画面収録の許可が必要です。',
       title: 'ポイント＆チャット',
       description: 'ポインタの下にある要素を取得します。画面の情報は送信時にだけ共有され、送信前に取り除けます。',
       shortcutTitle: 'ポイント＆チャットのショートカット',

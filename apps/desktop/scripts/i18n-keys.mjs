@@ -101,7 +101,10 @@ export async function emitDesktopKeys({ source = repoRoot, out, check = false } 
 }
 
 if (isMain(import.meta.url)) {
+  // pnpm forwards the conventional script-argument separator verbatim.
+  const args = process.argv.slice(2)
   const { values } = parseArgs({
+    args: args[0] === '--' ? args.slice(1) : args,
     options: { source: { type: 'string' }, out: { type: 'string' }, check: { type: 'boolean', default: false } }
   })
   const out = await emitDesktopKeys(values)

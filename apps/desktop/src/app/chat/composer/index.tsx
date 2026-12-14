@@ -13,6 +13,7 @@ import {
 import { clipboardMediaDrops } from '@/app/chat/hooks/use-composer-actions'
 import { useTourMarker } from '@/app/chat/tour-marker'
 import { useHudComposerDrag } from '@/app/hud/composer-drag'
+import { HudComposerChrome, usePointedComposer } from '@/app/hud/pointed-context'
 import { ComposerSurfaceBacking } from '@/app/redesign/composer-surface-backing'
 import { composerFloatingStrip, composerInputBacking, composerSurfaceRing } from '@/components/chat/composer-dock'
 import { useSetupChatView } from '@/components/onboarding/first-run/assembly'
@@ -471,6 +472,12 @@ export function ChatBar({
   // focus-bus key, and awaiting-input edge. Main scope = the legacy globals.
   const scope = useComposerScope()
   const attachments = useStore(scope.attachments.$attachments)
+  const pointed = usePointedComposer({
+    enabled: hudMode && scope.target === 'main',
+    loading: Boolean(sessionLoading),
+    onAttachImageBlob,
+    onRemoveAttachment
+  })
   const compacting = useStore(useMemo(() => sessionCompacting(sessionId ?? null), [sessionId]))
   const surfaceId = useComposerSurfaceId()
   const scrollSessionId = sessionId ?? surfaceId
@@ -681,7 +688,7 @@ export function ChatBar({
   const { cardWaiting } = useCardWaitingSubmit(sessionId ?? null, busy, hasComposerPayload)
   const replyPaused = useReplyPaused(activeQueueSessionKey, sessionId)
 
-  const { busyAction, canSteer, canSubmit } = deriveBusySubmitState({
+  const { busyAction, canSteer, canSubmit: canSubmitDraft } = deriveBusySubmitState({
     attachmentCount: attachments.length,
     blockingPrompt,
     busy,
@@ -691,6 +698,8 @@ export function ChatBar({
     hasSteerHandler: !!onSteer,
     isSteerableText
   })
+
+  const canSubmit = canSubmitDraft && !pointed.pending
 
   // Resting / reconnecting / starting placeholder text, re-rolled only on a real
   // conversation change.
@@ -729,6 +738,7 @@ export function ChatBar({
     onSessionCreated: sessionCreated,
     onPromptSent: historySuggest.remember,
     onSubmit,
+    pointed,
     queueCurrentDraft,
     queueEdit,
     queuedPrompts,
@@ -1775,6 +1785,7 @@ export function ChatBar({
                   )}
                   data-slot="composer-fade"
                 >
+                  {hudMode && <HudComposerChrome pointed={pointed} />}
                   {/* Contribution seams: banners above, a row below, inline
                     additions beside the "+" menu and before the controls.
                     All four render nothing until something contributes. */}

@@ -1,7 +1,7 @@
 import '../redesign/portal-hud.css'
 
 import { useStore } from '@nanostores/react'
-import { type CSSProperties, useCallback, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { useViewedInterval } from '@/hooks/use-viewed-interval'
@@ -14,7 +14,8 @@ import { WiredPane } from '../contrib/wiring'
 import { useHudClickThrough } from './click-through'
 import { useHudGameOverlay } from './game-overlay'
 import { useHudGlass } from './glass'
-import { useHudGoto, useReportHudSession } from './handoff'
+import { openHudSessionInChat, useHudGoto, useReportHudSession } from './handoff'
+import { HudControlsProvider } from './pointed-context'
 import { hudResizeDirections, useHudResizeHandle } from './resize-handle'
 import { useHudThreadFocus } from './thread-focus'
 import { useHudTranscriptBand } from './transcript-band'
@@ -203,7 +204,17 @@ export function HudShell() {
   // idle bar steps back to overlay opacity (see styles.css). Detection is
   // main's — the page cannot see other apps' windows.
   const gameUnder = useHudGameOverlay()
-  const held = useHudHeld(gameUnder)
+  const activityHeld = useHudHeld(gameUnder)
+  const [pinned, setPinned] = useState(false)
+  const held = pinned || activityHeld
+  const controls = useMemo(
+    () => ({
+      pinned,
+      togglePin: () => setPinned(value => !value),
+      openInChat: openHudSessionInChat
+    }),
+    [pinned]
+  )
 
   // Clicking away to another APP is the most common way the HUD is let go of,
   // and it fires no focusout: the composer stays document.activeElement while
@@ -330,6 +341,7 @@ export function HudShell() {
       data-hud-game={gameUnder ? '' : undefined}
       data-hud-held={held ? '' : undefined}
       data-hud-input={hudInput}
+      data-hud-pinned={pinned ? '' : undefined}
       data-hud-recent={recent || held ? '' : undefined}
       data-hud-shell
       // Letting go of the composer re-arms the hold, so the transcript steps
@@ -351,7 +363,9 @@ export function HudShell() {
           it paints behind the transcript. */}
       <div aria-hidden data-hud-glass />
 
-      <WiredPane part="chatRoutes" />
+      <HudControlsProvider value={controls}>
+        <WiredPane part="chatRoutes" />
+      </HudControlsProvider>
 
       {/* CanvasTTY-style resize frame. Windows/macOS/X11 get every edge and
           corner; native Wayland gets the right/bottom handles it can honour

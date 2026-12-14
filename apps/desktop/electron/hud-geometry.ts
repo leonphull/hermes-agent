@@ -31,6 +31,21 @@ export function defaultHudBounds(area?: HudWorkArea): {
   }
 }
 
+/** Place the composer below the target, falling back only to the work-area clamp. */
+export function hudBoundsBelowPick(target: HudWorkArea, area: HudWorkArea): HudWorkArea {
+  const width = Math.min(HUD_WIDTH, area.width)
+  const height = Math.min(HUD_HEIGHT, area.height)
+  const x = target.x + (target.width - width) / 2
+  const y = target.y + target.height + 12
+
+  return {
+    width,
+    height,
+    x: Math.round(Math.max(area.x, Math.min(x, area.x + area.width - width))),
+    y: Math.round(Math.max(area.y, Math.min(y, area.y + area.height - height)))
+  }
+}
+
 export interface HudBoundsWindow {
   isDestroyed(): boolean
   isResizable(): boolean

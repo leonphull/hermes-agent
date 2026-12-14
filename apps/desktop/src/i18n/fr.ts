@@ -1767,6 +1767,13 @@ export const frOverrides = {
       contextChanged: "Le brouillon actuel a changé pendant la capture. L'image n'a pas été jointe ni envoyée."
     },
     pointAndChat: {
+      pin: 'Épingler le HUD',
+      openInChat: 'Ouvrir dans le chat',
+      region: 'Zone sélectionnée',
+      ask: 'Demander',
+      act: 'Agir',
+      actTarget: 'Agir sur cette fenêtre avec CuaDriver',
+      screenPermission: 'Autorisez l’enregistrement de l’écran pour joindre une capture.',
       title: 'Pointer et discuter',
       description: 'Capturez l’élément sous le pointeur. Le contexte de l’écran est partagé uniquement à l’envoi et vous pouvez le retirer avant.',
       shortcutTitle: 'Raccourci pour Pointer et discuter',

@@ -33,6 +33,7 @@ export const electronOutputs = Object.freeze({
   main: 'electron-main.mjs',
   preload: 'electron-preload.js',
   previewGuestPreload: 'preview-guest-preload.js',
+  pointAndChatPickPreload: 'point-and-chat-pick-preload.js',
 })
 
 /** Prefix for code-split main chunks emitted alongside electron-main.mjs at dist/ depth. */
@@ -119,6 +120,12 @@ export async function bundleElectronMain({ source, out, stamp, dev = false }) {
     entryPoints: [join(source, 'apps/desktop/electron/preview-guest-preload-entry.ts')],
     format: 'cjs',
     outfile: join(out, electronOutputs.previewGuestPreload),
+  })
+  await build({
+    ...common,
+    entryPoints: [join(source, 'apps/desktop/electron/point-and-chat-pick-preload.ts')],
+    format: 'cjs',
+    outfile: join(out, electronOutputs.pointAndChatPickPreload),
   })
   return { stampClock: bakedStamp }
 }

@@ -122,6 +122,11 @@ export function useHudGoto(navigate: OpenSessionNavigate): void {
 }
 
 /** HUD side: keep main told which session this window is on. */
+export function openHudSessionInChat(): void {
+  requestComposerDraftSync('flush')
+  void window.hermesDesktop?.hud?.openInChat?.($selectedStoredSessionId.get())
+}
+
 export function useReportHudSession(): void {
   const selectedStoredSessionId = useStore($selectedStoredSessionId)
 

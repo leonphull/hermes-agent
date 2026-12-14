@@ -1468,6 +1468,13 @@ export const zhOverrides = {
       contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。'
     },
     pointAndChat: {
+      pin: '固定悬浮窗',
+      openInChat: '在聊天中打开',
+      region: '所选区域',
+      ask: '提问',
+      act: '执行',
+      actTarget: '使用 CuaDriver 操作此窗口',
+      screenPermission: '附加截图需要屏幕录制权限。',
       title: '指向并对话',
       description: '获取指针下方的元素。屏幕上下文只会在发送时分享，发送前可以移除。',
       shortcutTitle: '指向并对话快捷键',

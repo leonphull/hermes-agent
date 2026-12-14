@@ -963,6 +963,13 @@ export const zhHantSettings = {
       contextChanged: '截圖期間目前的草稿已變更。截圖未附加或傳送。'
     },
     pointAndChat: {
+      pin: '釘選浮動視窗',
+      openInChat: '在聊天中開啟',
+      region: '選取區域',
+      ask: '提問',
+      act: '執行',
+      actTarget: '使用 CuaDriver 操作此視窗',
+      screenPermission: '附加螢幕截圖需要螢幕錄製權限。',
       title: '指向並對話',
       description: '擷取游標下方的元素。螢幕脈絡只會在送出時分享，送出前可移除。',
       shortcutTitle: '指向並對話快速鍵',

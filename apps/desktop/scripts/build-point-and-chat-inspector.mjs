@@ -31,7 +31,7 @@ export function buildPointAndChatInspector({
       ...xcrunClangArgv(sdk),
       '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=11.0',
       '-fobjc-arc', '-fblocks', '-O2', '-Wall', '-Wextra',
-      '-framework', 'Cocoa', '-framework', 'ApplicationServices',
+      '-framework', 'Cocoa', '-framework', 'ApplicationServices', '-weak_framework', 'ScreenCaptureKit',
       resolve(source, 'apps/desktop/electron/native/point-and-chat-inspector.m'), '-o', staging,
     ], { stdio: 'inherit', timeout: 120_000 })
     chmodSync(staging, 0o755)

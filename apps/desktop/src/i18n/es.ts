@@ -1762,6 +1762,13 @@ export const esOverrides = {
       contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.'
     },
     pointAndChat: {
+      pin: 'Fijar HUD',
+      openInChat: 'Abrir en el chat',
+      region: 'Área seleccionada',
+      ask: 'Preguntar',
+      act: 'Actuar',
+      actTarget: 'Actuar en esta ventana con CuaDriver',
+      screenPermission: 'Se necesita permiso de grabación de pantalla para adjuntar una captura.',
       title: 'Señalar y chatear',
       description: 'Captura el elemento bajo el puntero. El contexto de pantalla solo se comparte al enviar y puedes quitarlo antes.',
       shortcutTitle: 'Atajo para señalar y chatear',

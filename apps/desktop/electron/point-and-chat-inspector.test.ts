@@ -70,6 +70,27 @@ describe('PointAndChatInspector', () => {
     expect(await inspector.inspect(cursor)).toEqual({ ok: true, context })
   })
 
+  it.skipIf(process.platform === 'win32')('accepts native icon and window IDs and only a bounded JPEG', async () => {
+    const raw = { ...context, windowId: 99, appIcon: 'data:image/png;base64,AA==' }
+    const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+    const appPath = await helper(`case "$1" in
+      --inspect) printf '%s' '${JSON.stringify({ ok: true, context: raw })}' ;;
+      --capture-rect) printf '%s' '${JSON.stringify({ ok: true, jpeg })}' ;;
+    esac`)
+    const inspector = new PointAndChatInspector({ appPath, platform: 'darwin' })
+    expect(await inspector.inspect(cursor)).toEqual({ ok: true, context: raw })
+    expect(await inspector.captureRect(context.bounds)).toEqual({ ok: true, jpeg })
+    expect(await inspector.captureRect({ ...context.bounds, height: 0 })).toEqual(unavailable)
+  })
+
+  it.skipIf(process.platform === 'win32')('returns the permission verdict for a signed crop', async () => {
+    const appPath = await helper(
+      `test "$*" = '--capture-rect -11 500 20 19' && printf '%s' '{"ok":false,"code":"screen-permission"}'`
+    )
+    const inspector = new PointAndChatInspector({ appPath, platform: 'darwin' })
+    expect(await inspector.captureRect(context.bounds)).toEqual({ ok: false, code: 'screen-permission' })
+  })
+
   it.skipIf(process.platform === 'win32').each(['permission-missing', 'no-element'] as const)(
     'reports %s without inventing capture data',
     async code => {

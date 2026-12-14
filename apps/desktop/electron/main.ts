@@ -323,7 +323,7 @@ import { assertNotPassiveSpawn } from './host-backend-singleton'
 import { requestHudClose } from './hud-close'
 import { cursorPointInWindow } from './hud-cursor'
 import { startHudGameOverlayWatch } from './hud-game-overlay'
-import { applyHudResetBounds, defaultHudBounds } from './hud-geometry'
+import { applyHudResetBounds, defaultHudBounds, hudBoundsBelowPick } from './hud-geometry'
 import { registerHudIpc } from './hud-ipc'
 import { installHudModifierTap } from './hud-modifier'
 import { applyHudElectronOverlay, promoteHudOverlay } from './hud-overlay'
@@ -455,6 +455,7 @@ import {
 import {
   highlightOverlayBounds,
   POINT_AND_CHAT_EXTRA_HEIGHT,
+  type PointedPick,
   quickEntryBoundsNearTarget,
   type QuickEntryPresentation,
   sanitizePointAndChatSettings,
@@ -462,6 +463,7 @@ import {
 } from './point-and-chat'
 import { PointAndChatInspector } from './point-and-chat-inspector'
 import { createPointAndChatOverlay } from './point-and-chat-overlay'
+import { createPointAndChatPicker } from './point-and-chat-pick-overlay'
 import { resolvePortalBaseUrl } from './portal-session'
 import { readPreUpdateBackupEnabled } from './pre-update-backup-config'
 import { registerPreparedSubmissions } from './prepared-submissions'
@@ -12354,9 +12356,9 @@ function broadcastHudState(open) {
   }
 }
 
-function spawnHudWindow(sessionId, profile) {
+function spawnHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
   const win = new BrowserWindow({
-    ...hudBounds(),
+    ...(pointedBounds ?? hudBounds()),
     minWidth: 380,
     minHeight: 160,
     title: HUD_WINDOW_TITLE,
@@ -12512,7 +12514,7 @@ function destroyHudWindow(win: BrowserWindow) {
   requestHudClose(win)
 }
 
-function openHudWindow(sessionId, profile) {
+function openHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
   const profileKey = typeof profile === 'string' && profile.trim() ? profile.trim() : null
 
   if (hudWindow && !hudWindow.isDestroyed()) {
@@ -12546,6 +12548,9 @@ function openHudWindow(sessionId, profile) {
       broadcastHudState(true)
     }
 
+    if (pointedBounds) {
+      applyHudResetBounds(hudWindow, pointedBounds)
+    }
     focusWindow(hudWindow)
 
     return hudWindow
@@ -12554,7 +12559,7 @@ function openHudWindow(sessionId, profile) {
   hudRestoreMainWindow = Boolean(mainWindow && !mainWindow.isDestroyed())
   hudSessionId = sessionId || null
   hudProfile = profileKey
-  hudWindow = spawnHudWindow(sessionId, profileKey)
+  hudWindow = spawnHudWindow(sessionId, profileKey, pointedBounds)
   broadcastHudState(true)
   registerHudSnapShortcut()
 
@@ -12600,7 +12605,18 @@ let quickEntryRendererReady = false
 let quickEntryPresentation: QuickEntryPresentation | null = null
 let quickEntryOutline: ScreenBounds | null = null
 let pointAndChatOverlay: BrowserWindow | null = null
-let pointAndChatCapture: AbortController | null = null
+
+function openPointedHud(pick: PointedPick, bounds: ScreenBounds) {
+  const { workArea } = screen.getDisplayMatching(bounds)
+  const win = openHudWindow(null, null, hudBoundsBelowPick(bounds, workArea))
+  hudIpc.offerPointedPick(win, pick)
+}
+
+const pointAndChatPicker = createPointAndChatPicker({
+  inspector: pointAndChatInspector,
+  preloadPath: path.join(APP_ROOT, 'dist', 'point-and-chat-pick-preload.js'),
+  onPick: openPointedHud
+})
 
 // Latest state push from the primary renderer (connection + recent sessions),
 // replayed to a quick window that spawns after the push happened.
@@ -12794,55 +12810,32 @@ function showQuickEntryWindow(presentation: QuickEntryPresentation = {}, cursor 
   }
 }
 
-function cancelPointAndChatCapture() {
-  pointAndChatCapture?.abort()
-  pointAndChatCapture = null
-}
-
 function hideQuickEntryWindow() {
-  cancelPointAndChatCapture()
   clearQuickEntryPresentation()
   if (quickEntryWindow && !quickEntryWindow.isDestroyed()) {
     quickEntryWindow.hide()
   }
 }
 
-// Both chords toggle the same composer. Neither takes a snapshot from an
-// already-open Quick Entry window, and a pending hit test can be dismissed.
+// Pick Mode and Quick Entry never compete for the same gesture or focus.
 function toggleQuickEntryWindow() {
   if (quickEntryPresentation) {
     hideQuickEntryWindow()
   } else {
-    cancelPointAndChatCapture()
+    pointAndChatPicker.cancel()
     showQuickEntryWindow()
   }
 }
 
-async function togglePointAndChat() {
-  if (quickEntryPresentation || pointAndChatCapture) {
+function togglePointAndChat() {
+  if (quickEntryPresentation) {
     hideQuickEntryWindow()
-
-    return
   }
-
-  const capture = new AbortController()
-  pointAndChatCapture = capture
-  const cursor = screen.getCursorScreenPoint()
-  const result = await pointAndChatInspector.inspect(cursor, capture.signal)
-  if (capture.signal.aborted) {
-    return
-  }
-
-  pointAndChatCapture = null
-  showQuickEntryWindow(result.ok
-    ? { pointedContext: result.context }
-    : result.code === 'permission-missing'
-      ? { pointAndChatPermissionMissing: true }
-      : { pointAndChatUnavailable: true }, cursor)
+  pointAndChatPicker.toggle()
 }
 
 const quickEntryShortcut = createQuickEntryShortcut(globalShortcut, toggleQuickEntryWindow)
-const pointAndChatShortcut = createQuickEntryShortcut(globalShortcut, () => void togglePointAndChat())
+const pointAndChatShortcut = createQuickEntryShortcut(globalShortcut, togglePointAndChat)
 
 function readPointAndChatSettings() {
   try {
@@ -12853,10 +12846,7 @@ function readPointAndChatSettings() {
 }
 
 function applyPointAndChatSettings(settings: ReturnType<typeof readPointAndChatSettings>) {
-  cancelPointAndChatCapture()
-  if (!settings.enabled && quickEntryPresentation && Object.keys(quickEntryPresentation).length) {
-    hideQuickEntryWindow()
-  }
+  pointAndChatPicker.cancel()
 
   const registration = pointAndChatShortcut.apply({ ...settings, enabled: IS_MAC && settings.enabled })
 
@@ -12867,7 +12857,6 @@ function applyQuickEntrySettings(settings) {
   const state = quickEntryShortcut.apply(settings)
 
   if (!settings.enabled) {
-    // Point and Chat owns its own chord and may still use the same window.
     if (quickEntryPresentation && !Object.keys(quickEntryPresentation).length) {
       hideQuickEntryWindow()
     }
@@ -12885,6 +12874,7 @@ function applyQuickEntrySettings(settings) {
 function closeQuickEntryWindow() {
   quickEntryShortcut.dispose()
   pointAndChatShortcut.dispose()
+  pointAndChatPicker.cancel()
   hideQuickEntryWindow()
 
   if (quickEntryWindow && !quickEntryWindow.isDestroyed()) {

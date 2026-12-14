@@ -77,6 +77,24 @@ describe('Point and Chat prompt', () => {
     expect(formatPointAndChatPrompt('Unchanged', null)).toBe('Unchanged')
   })
 
+  it('only includes the exact CuaDriver target in Work on it', () => {
+    const picked = { ...context, windowId: 504, appIcon: 'data:image/png;base64,AA==' }
+    const ask = formatPointAndChatPrompt('Explain', picked, 'ask')
+    const act = formatPointAndChatPrompt('Edit', picked, 'act')
+    expect(ask).not.toMatch(/window_id|"pid"|"bounds"|computer_use/)
+    expect(act).toContain('device="user"')
+    expect(act).toContain('background mode')
+    expect(act).not.toContain(picked.appIcon)
+    expect(JSON.parse(act.split('CuaDriver target handle:\n')[1].split('\n')[0])).toEqual({
+      app: picked.bundleId,
+      bundleId: picked.bundleId,
+      pid: picked.pid,
+      window_id: 504,
+      bounds: target
+    })
+    expect(formatPointAndChatPrompt('Edit', context, 'act')).toContain('Do not guess')
+  })
+
   it('does not send redacted text even if it is present in the input object', () => {
     expect(formatPointAndChatPrompt('What is this?', { ...context, redacted: true })).not.toContain('Closing quote')
   })

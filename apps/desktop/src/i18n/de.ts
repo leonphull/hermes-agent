@@ -1762,6 +1762,13 @@ export const deOverrides = {
         'Der aktuelle Entwurf hat sich während der Aufnahme geändert. Der Screenshot wurde weder angehängt noch gesendet.'
     },
     pointAndChat: {
+      pin: 'HUD anheften',
+      openInChat: 'Im Chat öffnen',
+      region: 'Ausgewählter Bereich',
+      ask: 'Fragen',
+      act: 'Bearbeiten',
+      actTarget: 'Dieses Fenster mit CuaDriver bearbeiten',
+      screenPermission: 'Für den Screenshot fehlt die Berechtigung zur Bildschirmaufnahme.',
       title: 'Point and Chat',
       description: 'Erfasst das Element unter dem Mauszeiger. Der Bildschirmkontext wird erst beim Senden geteilt. Du kannst ihn vorher entfernen.',
       shortcutTitle: 'Tastenkürzel für Point and Chat',

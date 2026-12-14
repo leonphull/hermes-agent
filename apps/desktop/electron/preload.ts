@@ -154,6 +154,16 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     },
     open: request => ipcRenderer.invoke('hermes:hud:open', request),
     close: () => ipcRenderer.invoke('hermes:hud:close'),
+    openInChat: sessionId => ipcRenderer.invoke('hermes:hud:openInChat', sessionId),
+    readPointedPick: () => ipcRenderer.invoke('hermes:hud:read-pointed-pick'),
+    ackPointedPick: id => ipcRenderer.invoke('hermes:hud:ack-pointed-pick', id),
+    onPointedPick: callback => {
+      const channel = 'hermes:hud:pointed-pick'
+      const listener = () => callback()
+      ipcRenderer.on(channel, listener)
+
+      return () => ipcRenderer.removeListener(channel, listener)
+    },
     setIgnoreMouse: ignore => ipcRenderer.send('hermes:hud:ignore-mouse', ignore),
     beginMove: () => ipcRenderer.send('hermes:hud:begin-move'),
     endMove: () => ipcRenderer.send('hermes:hud:end-move'),

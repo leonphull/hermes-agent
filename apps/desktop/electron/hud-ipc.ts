@@ -7,6 +7,7 @@ import { type BrowserWindow, ipcMain, screen } from 'electron'
 import { createHudDragSession } from './hud-drag'
 import { normalizeHudResizeBounds } from './hud-geometry'
 import { hudWindowingView, resolveHudWindowing } from './hud-windowing'
+import type { PointedPick } from './point-and-chat'
 import { hudFrostFor, type TranslucencyState } from './translucency'
 
 function hudWindowing() {
@@ -34,6 +35,39 @@ export function registerHudIpc({
   setHudSessionId
 }: HudIpcDeps) {
   const hudDrag = createHudDragSession()
+  const pendingPicks = new WeakMap<BrowserWindow, { id: number; pick: PointedPick }>()
+  let pickId = 0
+  const isHudFrame = (event: Electron.IpcMainInvokeEvent, win: BrowserWindow | null): win is BrowserWindow =>
+    Boolean(
+      win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
+    )
+
+  ipcMain.handle('hermes:hud:read-pointed-pick', event => {
+    const win = getHudWindow()
+    return isHudFrame(event, win) ? (pendingPicks.get(win) ?? null) : null
+  })
+
+  // A read from a HUD that remounts before the reply arrives must not consume
+  // the pick. Acknowledge only from the renderer that accepted that delivery.
+  ipcMain.handle('hermes:hud:ack-pointed-pick', (event, id: unknown) => {
+    const win = getHudWindow()
+    if (isHudFrame(event, win) && pendingPicks.get(win)?.id === id) {
+      pendingPicks.delete(win)
+    }
+  })
+
+  // Use the clicked renderer's exact stored session, not a possibly older
+  // session report from before the last route change.
+  ipcMain.handle('hermes:hud:openInChat', (event, sessionId: unknown) => {
+    const win = getHudWindow()
+    if (!isHudFrame(event, win) || (sessionId !== null && (typeof sessionId !== 'string' || !sessionId))) {
+      return { ok: false }
+    }
+    setHudSessionId(sessionId)
+    closeHudWindow()
+
+    return { ok: true }
+  })
 
   // The renderer needs this before first paint so X11 never installs the
   // Chromium drag region that steals modifier-drag gestures from the WM.
@@ -299,5 +333,11 @@ export function registerHudIpc({
 
   // Main re-applies the frost when the translucency SETTING changes, since the
   // band's own report only fires when the band itself moves.
-  return { applyHudFrost }
+  return {
+    applyHudFrost,
+    offerPointedPick(win: BrowserWindow, pick: PointedPick) {
+      pendingPicks.set(win, { id: ++pickId, pick })
+      win.webContents.send('hermes:hud:pointed-pick')
+    }
+  }
 }

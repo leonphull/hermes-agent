@@ -81,6 +81,11 @@ interface UseComposerSubmitArgs {
   onSteer: ChatBarProps['onSteer']
   onSteerHidden: ChatBarProps['onSteerHidden']
   onSubmit: ChatBarProps['onSubmit']
+  pointed?: {
+    pending: boolean
+    format?: (text: string) => string
+    note?: (text: string) => string | undefined
+  }
   /** A prompt the user typed just left the composer (sent, steered, queued or answering a card). */
   onPromptSent?: (text: string) => void
   /** This composer's own pre-session send was just given its new session's scope. */
@@ -140,6 +145,7 @@ export function useComposerSubmit({
   onSubmit,
   onPromptSent,
   onSessionCreated,
+  pointed,
   queueCurrentDraft,
   queueEdit,
   queuedPrompts,
@@ -156,6 +162,17 @@ export function useComposerSubmit({
   const { t } = useI18n()
   const copy = t.desktop
   const replyPaused = useReplyPaused(activeQueueSessionKey, sessionId)
+  // Freeze pointed context on an explicit composer gesture, never on a queue
+  // drain, plugin/external submit, or an already queued entry being edited.
+  const queuePointedDraft = (id?: string, prompt?: string) => {
+    const text = prompt ?? draftRef.current
+    const formatted = pointed?.format?.(text)
+    if (formatted !== undefined && formatted !== text) {
+      return queueCurrentDraft(id, formatted)
+    }
+
+    return prompt !== undefined ? queueCurrentDraft(id, prompt) : id !== undefined ? queueCurrentDraft(id) : queueCurrentDraft()
+  }
 
   // Shared send primitive: fire onSubmit, and if the gateway rejects (accepted
   // === false) or throws, re-stash the draft so the words survive. Repaint it
@@ -349,7 +366,16 @@ export function useComposerSubmit({
           }
         }
       }),
-    [activeQueueSessionKeyRef, backendTransition, inputDisabled, paneVisible, scope.target, sessionId, sessionLoading, surfaceId]
+    [
+      activeQueueSessionKeyRef,
+      backendTransition,
+      inputDisabled,
+      paneVisible,
+      scope.target,
+      sessionId,
+      sessionLoading,
+      surfaceId
+    ]
   )
 
   // A phone keyboard the user put away stays down after a send, so the reply
@@ -368,7 +394,7 @@ export function useComposerSubmit({
   const queueRetry = (retry: ComposerDraftRetry) => {
     const scope = draftScopeRef.current
 
-    void Promise.resolve(queueCurrentDraft(retry.id)).then(queued => {
+    void Promise.resolve(queuePointedDraft(retry.id)).then(queued => {
       if (!queued) {
         rememberDraftRetry?.(scope, retry)
       }
@@ -386,7 +412,11 @@ export function useComposerSubmit({
   // (use-composer-queue). A slash command still runs at once.
   const sendOrHold = (text: string, sent: ComposerAttachment[], retry?: ComposerDraftRetry) => {
     if (backendTransition !== 'restarting' || isSlashCommandText(text)) {
-      dispatchSubmit(text, sent, undefined, retry && { submission_id: retry.id })
+      const note = pointed?.note?.(text)
+      dispatchSubmit(text, sent, undefined, {
+        ...(retry && { submission_id: retry.id }),
+        ...(note && { agentNote: note })
+      })
 
       return
     }
@@ -403,7 +433,7 @@ export function useComposerSubmit({
   }
 
   const holdForRestart = (text: string, sent: ComposerAttachment[], id?: string) => {
-    const frozen = freezeQueuedDraftText(text, t.composer)
+    const frozen = freezeQueuedDraftText(pointed?.format?.(text) ?? text, t.composer)
 
     return Boolean(
       frozen &&
@@ -460,7 +490,7 @@ export function useComposerSubmit({
       // the gateway's call: it answers `queued` under the compression lock.
       // Unloaded policy (null) must not turn an intended queue into an interrupt.
       if (busyInputMode === 'queue') {
-        queueCurrentDraft()
+        void queuePointedDraft()
       } else if (busyInputMode !== null) {
         steerDraft(busyInputMode)
       }
@@ -469,7 +499,7 @@ export function useComposerSubmit({
       // queue the whole payload for the next turn. Same for a turn parked on
       // an approval/sudo/secret prompt: a steer can't reach the model while
       // the tool batch is blocked, so the message runs as the next turn.
-      queueCurrentDraft()
+      void queuePointedDraft()
     } else {
       // Stop button (the only way to reach here while busy with an empty
       // composer — empty Enter is short-circuited in the keydown handler).
@@ -578,7 +608,7 @@ export function useComposerSubmit({
     if (retry) {
       queueRetry(retry)
     } else {
-      queueCurrentDraft()
+      void queuePointedDraft()
     }
 
     refocusAfterSend(editorHadFocus)
@@ -611,7 +641,7 @@ export function useComposerSubmit({
   }
 
   const submitDraft = () => {
-    if (sessionLoading || (disabled && !replyPaused)) {
+    if (pointed?.pending || sessionLoading || (disabled && !replyPaused)) {
       return
     }
 
@@ -698,7 +728,7 @@ export function useComposerSubmit({
     }
 
     if (busy || replyPaused) {
-      void queueCurrentDraft(undefined, prompt)
+      void queuePointedDraft(undefined, prompt)
     } else {
       sendDraftNow(prompt)
     }
@@ -712,7 +742,7 @@ export function useComposerSubmit({
   // active model request with its displayed context or waits for the current
   // tool boundary. If the turn already ended, queue the words instead.
   const steerDraft = (mode: 'interrupt' | 'steer' = 'interrupt') => {
-    if (sessionLoading) {
+    if (pointed?.pending || sessionLoading) {
       return
     }
 
@@ -734,7 +764,7 @@ export function useComposerSubmit({
 
     // Freeze `@terminal:` chips the same way idle submit / queue enqueue do.
     // Steer used to forward the bare token only (#77078).
-    const frozen = freezeComposerTransportPayload(text)
+    const frozen = freezeComposerTransportPayload(pointed?.format?.(text) ?? text)
 
     if (frozen.missingLabels.length > 0) {
       notify({
@@ -793,7 +823,13 @@ export function useComposerSubmit({
 
   const queueDraft = () => {
     // A paused reply's chat queues like a busy one (see submitDraft).
-    if (sessionLoading || (disabled && !replyPaused) || !(busy || replyPaused) || refusedDuringSetup(draftRef.current)) {
+    if (
+      pointed?.pending ||
+      sessionLoading ||
+      (disabled && !replyPaused) ||
+      !(busy || replyPaused) ||
+      refusedDuringSetup(draftRef.current)
+    ) {
       return
     }
 
@@ -808,7 +844,7 @@ export function useComposerSubmit({
     if (retry) {
       queueRetry(retry)
     } else {
-      queueCurrentDraft()
+      void queuePointedDraft()
     }
 
     refocusAfterSend(editorHadFocus)

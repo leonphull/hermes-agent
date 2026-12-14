@@ -1134,6 +1134,13 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       contextChanged: string
     }
     pointAndChat: {
+      pin: string
+      openInChat: string
+      region: string
+      ask: string
+      act: string
+      actTarget: string
+      screenPermission: string
       title: string
       description: string
       shortcutTitle: string

@@ -1,0 +1,198 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+
+import { build } from 'esbuild'
+
+import { coreAppEnv, createCoreSandbox, launchCoreApp, waitForInteractive, writeProviderHome } from './core/harness'
+import { gate, startScriptedProvider } from './core/provider'
+import { remoteEnv, startRemoteBackend } from './core/remote-helpers'
+import { resolveElectronBinary } from './electron-binary'
+import { _electron, type ElectronApplication, expect, test } from './test'
+
+interface PickerFixture {
+  picker: { toggle(): void }
+  key: (value: 'cancel' | 'confirm') => void
+  crops: { width: number; height: number }[]
+  picks: number
+  focusBefore: number | null
+}
+
+const fixtureBundle = `
+const { app, BrowserWindow, screen } = require('electron');
+const { createPointAndChatPicker } = require('./picker.cjs');
+app.setPath('userData', require('node:path').join(__dirname, 'user-data'));
+app.whenReady().then(async () => {
+  const win = new BrowserWindow({ width: 400, height: 260 });
+  await win.loadURL('data:text/html,<title>Point Fixture</title><p>Disposable target</p>');
+  const fixture = { crops: [], picks: 0, focusBefore: null };
+  fixture.picker = createPointAndChatPicker({
+    preloadPath: require('node:path').join(__dirname, 'preload.cjs'),
+    inspector: {
+      inspect: async point => ({ ok: true, context: {
+        appName: 'Point Fixture', windowTitle: 'Draft', pid: 42, windowId: 7,
+        bounds: { x: point.x - 4, y: point.y - 4, width: 40, height: 28 },
+        role: 'AXStaticText', text: '', redacted: false
+      } }),
+      captureRect: async bounds => {
+        fixture.crops.push(bounds);
+        return { ok: true, jpeg: 'data:image/jpeg;base64,/9j/2Q==' };
+      },
+      listenForKeys: onKey => {
+        fixture.key = onKey;
+        return () => { fixture.key = null; };
+      },
+      haptic: () => {}
+    },
+    onPick: () => { fixture.picks++; }
+  });
+  fixture.focusBefore = BrowserWindow.getFocusedWindow()?.id ?? null;
+  globalThis.pickerFixture = fixture;
+});`
+
+function drivePicker(
+  app: ElectronApplication,
+  action: 'ready' | 'start' | 'cancel' | 'confirm' | 'count' | 'crops' | 'focus'
+) {
+  return app.evaluate(({ BrowserWindow }, step) => {
+    const fixture = (globalThis as typeof globalThis & { pickerFixture?: PickerFixture }).pickerFixture
+    if (!fixture || step === 'ready') {
+      return Boolean(fixture)
+    }
+    if (step === 'start') {
+      return fixture.picker.toggle()
+    }
+    if (step === 'cancel' || step === 'confirm') {
+      return fixture.key(step)
+    }
+    if (step === 'count') {
+      return fixture.picks
+    }
+    if (step === 'crops') {
+      return fixture.crops.map(({ width, height }) => [width, height])
+    }
+    const focused = BrowserWindow.getFocusedWindow()
+    return (focused?.id ?? null) === fixture.focusBefore && !focused?.webContents.getURL().includes('id%3D%22box%22')
+  }, action)
+}
+
+test('macOS Pick Mode paints hover without focusing the panel, cancels and captures click or drag', async () => {
+  test.skip(process.platform !== 'darwin', 'The native picker is macOS-only')
+  const directory = mkdtempSync(join(tmpdir(), 'point-and-chat-electron-'))
+  writeFileSync(join(directory, 'main.cjs'), fixtureBundle)
+  for (const [source, output] of [
+    ['point-and-chat-pick-overlay.ts', 'picker.cjs'],
+    ['point-and-chat-pick-preload.ts', 'preload.cjs']
+  ]) {
+    await build({
+      entryPoints: [resolve('electron', source)],
+      outfile: join(directory, output),
+      platform: 'node',
+      bundle: true,
+      external: ['electron'],
+      format: 'cjs'
+    })
+  }
+  const app = await _electron.launch({
+    executablePath: resolveElectronBinary([resolve('.')]),
+    args: [join(directory, 'main.cjs')]
+  })
+  try {
+    await app.firstWindow()
+    await expect.poll(() => drivePicker(app, 'ready')).toBe(true)
+    const startPick = async () => {
+      const page = app.waitForEvent('window')
+      await drivePicker(app, 'start')
+      return page
+    }
+    const overlay = await startPick()
+    await expect(overlay.locator('#label')).toHaveText('Point Fixture · Draft')
+    await expect(overlay.locator('#box')).toBeVisible()
+    expect(await drivePicker(app, 'focus')).toBe(true)
+    await drivePicker(app, 'cancel')
+    await expect.poll(() => overlay.isClosed()).toBe(true)
+    expect(await drivePicker(app, 'count')).toBe(0)
+
+    const keyboard = await startPick()
+    await expect(keyboard.locator('#box')).toBeVisible()
+    await drivePicker(app, 'confirm')
+    await expect.poll(() => drivePicker(app, 'count')).toBe(1)
+
+    const click = await startPick()
+    await click.locator('body').click({ position: { x: 100, y: 120 } })
+    await expect.poll(() => drivePicker(app, 'count')).toBe(2)
+
+    const drag = await startPick()
+    await drag.mouse.move(160, 170)
+    await drag.mouse.down()
+    await drag.mouse.move(100, 120, { steps: 4 })
+    await expect(drag.locator('#box')).toHaveCSS('width', '60px')
+    await drag.mouse.up()
+    await expect.poll(() => drivePicker(app, 'count')).toBe(3)
+    const crops = await drivePicker(app, 'crops') as number[][]
+    // The global cursor may start on a screen edge. Keyboard confirmation
+    // clips the element there; the anchored click and drag are exact.
+    expect(crops[0][0]).toBeGreaterThan(0)
+    expect(crops[0][1]).toBeGreaterThan(0)
+    expect(crops.slice(1)).toEqual([[40, 28], [60, 50]])
+    console.log('Pick Mode: inactive hover, cancel, keyboard confirm, click, reversed drag and cropped bounds verified')
+  } finally {
+    await app.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+test('Hermes HUD pins across blur and opens the exact live chat', async () => {
+  test.setTimeout(240_000)
+  // Use two disposable homes and a loopback gateway so the smoke does not
+  // depend on the machine's Desktop install, gateway owner or provider.
+  const client = createCoreSandbox('hud-client')
+  const server = createCoreSandbox('hud-server')
+  const provider = await startScriptedProvider()
+  const release = gate()
+  const question = 'Point and Chat HUD smoke'
+  provider.scriptPrompt('hud', question, [{ text: ['HUD reply', ' finished'], holdAfterFirstChunk: release }])
+  writeProviderHome(server.hermesHome, provider.url)
+  writeProviderHome(client.hermesHome, provider.url)
+  let remote: Awaited<ReturnType<typeof startRemoteBackend>> | undefined
+  let live: Awaited<ReturnType<typeof launchCoreApp>> | undefined
+  try {
+    remote = await startRemoteBackend(server)
+    live = await launchCoreApp(coreAppEnv(client, remoteEnv(remote)))
+    const fixture = live
+    await waitForInteractive(fixture.app, fixture.page, 90_000)
+    const next = fixture.app.waitForEvent('window')
+    await fixture.page.evaluate(() => (window as unknown as { hermesDesktop: { hud: { open: () => Promise<unknown> } } }).hermesDesktop.hud.open())
+    const hud = await next
+    const shell = hud.locator('[data-hud-shell]')
+    const input = hud.locator('[data-slot="composer-rich-input"]').first()
+    await expect(input).toBeEditable({ timeout: 45_000 })
+    const freshRoute = await hud.evaluate(() => location.hash)
+    await input.fill(question)
+    await input.press('Enter')
+    await expect.poll(() => hud.evaluate(() => location.hash)).not.toBe(freshRoute)
+    const sessionRoute = await hud.evaluate(() => location.hash)
+    await expect(hud.getByText('HUD reply', { exact: true })).toBeVisible()
+    const pin = hud.getByRole('button', { name: 'Pin HUD' })
+    await pin.click()
+    await expect(pin).toHaveAttribute('aria-pressed', 'true')
+    await hud.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await expect(shell).toHaveAttribute('data-hud-pinned', '')
+    await expect(shell).toHaveAttribute('data-hud-held', '')
+    const closed = hud.waitForEvent('close')
+    await hud.getByRole('button', { name: 'Open in Chat' }).click()
+    await closed
+    await expect.poll(() => fixture.page.evaluate(() => location.hash)).toBe(sessionRoute)
+    release.open()
+    await expect(fixture.page.getByText(question, { exact: true })).toBeVisible()
+    await expect(fixture.page.getByText('HUD reply finished', { exact: true })).toBeVisible()
+    console.log(`Pinned HUD stream resumed in main window: ${sessionRoute}`)
+  } finally {
+    release.open()
+    await live?.app.close().catch(() => undefined)
+    await remote?.kill()
+    await provider.close()
+    client.cleanup()
+    server.cleanup()
+  }
+})

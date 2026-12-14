@@ -584,7 +584,7 @@ export function useComposerActions({
   )
 
   const attachImagePath = useCallback(
-    async (filePath: string, previewSource?: Blob | null) => {
+    async (filePath: string, previewSource?: Blob | null, onAttached?: (id: string) => void) => {
       if (!filePath) {
         return false
       }
@@ -599,6 +599,7 @@ export function useComposerActions({
       }
 
       attachToMain(baseAttachment)
+      onAttached?.(baseAttachment.id)
 
       try {
         // OS drops / clipboard blobs pass their File/Blob so preview never
@@ -658,7 +659,7 @@ export function useComposerActions({
   )
 
   const attachImageBlob = useCallback(
-    async (blob: Blob, isCurrent: () => boolean = () => true) => {
+    async (blob: Blob, isCurrent: () => boolean = () => true, onAttached?: (id: string) => void) => {
       if (blob.size === 0 || !isCurrent()) {
         return false
       }
@@ -687,7 +688,7 @@ export function useComposerActions({
         // Reuse the in-hand blob for the chip preview — do not re-read the
         // just-written temp file as a data URL. A late component unmount must
         // not leak the attach: attach only while still current.
-        return isCurrent() ? attachImagePath(savedPath, blob) : false
+        return isCurrent() ? attachImagePath(savedPath, blob, onAttached) : false
       } catch (err) {
         notifyError(err, copy.imageAttachFailed)
 

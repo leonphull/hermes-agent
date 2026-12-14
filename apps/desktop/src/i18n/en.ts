@@ -1337,6 +1337,13 @@ export const en: Translations = {
       contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.'
     },
     pointAndChat: {
+      pin: 'Pin HUD',
+      openInChat: 'Open in Chat',
+      region: 'Selected region',
+      ask: 'Ask',
+      act: 'Work on it',
+      actTarget: 'Work on this window with CuaDriver',
+      screenPermission: 'Screen Recording permission is needed to attach a screenshot.',
       title: 'Point and Chat',
       description: 'Capture the element under your pointer. Screen context is only shared when you send, and you can remove it first.',
       shortcutTitle: 'Point and Chat shortcut',
