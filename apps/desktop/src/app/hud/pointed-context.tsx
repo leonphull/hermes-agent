@@ -13,6 +13,7 @@ import {
   type PointAndChatMode,
   type PointedPick
 } from '../../../electron/point-and-chat'
+import type { ComposerTarget } from '../chat/composer/focus'
 import type { ChatBarProps } from '../chat/composer/types'
 
 const HudControls = createContext<{
@@ -24,16 +25,19 @@ const HudControls = createContext<{
 export const HudControlsProvider = HudControls.Provider
 
 export function usePointedComposer({
-  enabled,
+  hudMode,
   loading,
   onAttachImageBlob,
-  onRemoveAttachment
+  onRemoveAttachment,
+  target
 }: {
-  enabled: boolean
+  hudMode: boolean
   loading: boolean
   onAttachImageBlob: ChatBarProps['onAttachImageBlob']
   onRemoveAttachment: ChatBarProps['onRemoveAttachment']
+  target: ComposerTarget
 }) {
+  const enabled = hudMode && target === 'main'
   const [pick, setPick] = useState<PointedPick | null>(null)
   const [mode, setMode] = useState<PointAndChatMode>('ask')
   const [staged, setStaged] = useState<PointedPick | null>(null)
@@ -128,13 +132,15 @@ export function usePointedComposer({
   }, [loading, pick, staged])
 
   const canFormat = (text: string) => !isSlashCommandText(text) && Boolean(text.trim())
+  const pending = Boolean(pick?.jpeg && staged !== pick)
 
   return {
     pick,
     mode,
     clear,
     setMode,
-    pending: Boolean(pick?.jpeg && staged !== pick),
+    pending,
+    canSubmit: (draftCanSubmit: boolean) => draftCanSubmit && !pending,
     format: pick?.context
       ? (text: string) => (canFormat(text) ? formatPointAndChatPrompt(text, pick.context, mode) : text)
       : undefined,
@@ -145,10 +151,16 @@ export function usePointedComposer({
   }
 }
 
-export function HudComposerChrome({ pointed }: { pointed: ReturnType<typeof usePointedComposer> }) {
+export function HudComposerChrome({
+  hudMode,
+  pointed
+}: {
+  hudMode: boolean
+  pointed: ReturnType<typeof usePointedComposer>
+}) {
   const hud = useContext(HudControls)
   const { t } = useI18n()
-  if (!hud) {
+  if (!hudMode || !hud) {
     return null
   }
 

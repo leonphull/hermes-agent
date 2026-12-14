@@ -260,6 +260,35 @@ export const initialQuickComposerState: QuickComposerState = {
   visible: true
 }
 
+function showQuickComposer(state: QuickComposerState, event: QuickEntryPresentation): QuickComposerTransition {
+  // Re-summoned. With a submit unresolved the window reconnects to the SAME
+  // generation and shows the text still being delivered. Otherwise the
+  // surface is fresh — except that a failure whose generation lost the
+  // window hands its text back rather than dropping it.
+  if (state.submitting || state.unknownSubmitId !== null) {
+    return { send: null, state: { ...state, ...noScreenContext, error: null, visible: true } }
+  }
+
+  return {
+    send: null,
+    state: {
+      ...state,
+      pointedContext: event.pointedContext ?? null,
+      pointAndChatPermissionMissing: event.pointAndChatPermissionMissing === true,
+      pointAndChatUnavailable: event.pointAndChatUnavailable === true,
+      draft: state.orphanedFailure?.text ?? '',
+      error: state.orphanedFailure?.message ?? null,
+      lastSubmitText: '',
+      orphanedFailure: null,
+      pendingSubmitId: null,
+      submitting: false,
+      target: QUICK_TARGET_CURRENT,
+      unknownSubmitId: null,
+      visible: true
+    }
+  }
+}
+
 export function quickComposerReducer(state: QuickComposerState, event: QuickComposerEvent): QuickComposerTransition {
   switch (event.type) {
     case 'blur':
@@ -298,32 +327,7 @@ export function quickComposerReducer(state: QuickComposerState, event: QuickComp
     }
 
     case 'shown': {
-      // Re-summoned. With a submit unresolved the window reconnects to the SAME
-      // generation and shows the text still being delivered. Otherwise the
-      // surface is fresh — except that a failure whose generation lost the
-      // window hands its text back rather than dropping it.
-      if (state.submitting || state.unknownSubmitId !== null) {
-        return { send: null, state: { ...state, ...noScreenContext, error: null, visible: true } }
-      }
-
-      return {
-        send: null,
-        state: {
-          ...state,
-          pointedContext: event.pointedContext ?? null,
-          pointAndChatPermissionMissing: event.pointAndChatPermissionMissing === true,
-          pointAndChatUnavailable: event.pointAndChatUnavailable === true,
-          draft: state.orphanedFailure?.text ?? '',
-          error: state.orphanedFailure?.message ?? null,
-          lastSubmitText: '',
-          orphanedFailure: null,
-          pendingSubmitId: null,
-          submitting: false,
-          target: QUICK_TARGET_CURRENT,
-          unknownSubmitId: null,
-          visible: true
-        }
-      }
+      return showQuickComposer(state, event)
     }
 
     case 'state': {

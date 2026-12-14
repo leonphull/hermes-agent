@@ -106,6 +106,23 @@ interface UseComposerSubmitArgs {
   takeDraftRetry?: (text: string, attachments: ComposerAttachment[]) => ComposerDraftRetry | undefined
 }
 
+function draftInputBlocked(
+  pointedPending: boolean | undefined,
+  sessionLoading: boolean,
+  disabled: boolean,
+  replyPaused: boolean
+): boolean {
+  return pointedPending === true || sessionLoading || (disabled && !replyPaused)
+}
+
+function pointedSubmitOptions(pointed: UseComposerSubmitArgs['pointed'], text: string, retry?: ComposerDraftRetry) {
+  const note = pointed?.note?.(text)
+  return {
+    ...(retry && { submission_id: retry.id }),
+    ...(note && { agentNote: note })
+  }
+}
+
 /** A typed prompt leaving the composer (not a queued entry's edit being saved back). */
 function notePromptSent(text: string, queueEdit: QueueEditState | null, onPromptSent?: (text: string) => void) {
   if (!queueEdit && text.trim()) {
@@ -412,11 +429,7 @@ export function useComposerSubmit({
   // (use-composer-queue). A slash command still runs at once.
   const sendOrHold = (text: string, sent: ComposerAttachment[], retry?: ComposerDraftRetry) => {
     if (backendTransition !== 'restarting' || isSlashCommandText(text)) {
-      const note = pointed?.note?.(text)
-      dispatchSubmit(text, sent, undefined, {
-        ...(retry && { submission_id: retry.id }),
-        ...(note && { agentNote: note })
-      })
+      dispatchSubmit(text, sent, undefined, pointedSubmitOptions(pointed, text, retry))
 
       return
     }
@@ -641,7 +654,7 @@ export function useComposerSubmit({
   }
 
   const submitDraft = () => {
-    if (pointed?.pending || sessionLoading || (disabled && !replyPaused)) {
+    if (draftInputBlocked(pointed?.pending, sessionLoading, disabled, replyPaused)) {
       return
     }
 
@@ -824,9 +837,7 @@ export function useComposerSubmit({
   const queueDraft = () => {
     // A paused reply's chat queues like a busy one (see submitDraft).
     if (
-      pointed?.pending ||
-      sessionLoading ||
-      (disabled && !replyPaused) ||
+      draftInputBlocked(pointed?.pending, sessionLoading, disabled, replyPaused) ||
       !(busy || replyPaused) ||
       refusedDuringSetup(draftRef.current)
     ) {

@@ -473,10 +473,11 @@ export function ChatBar({
   const scope = useComposerScope()
   const attachments = useStore(scope.attachments.$attachments)
   const pointed = usePointedComposer({
-    enabled: hudMode && scope.target === 'main',
-    loading: Boolean(sessionLoading),
+    hudMode,
+    loading: sessionLoading,
     onAttachImageBlob,
-    onRemoveAttachment
+    onRemoveAttachment,
+    target: scope.target
   })
   const compacting = useStore(useMemo(() => sessionCompacting(sessionId ?? null), [sessionId]))
   const surfaceId = useComposerSurfaceId()
@@ -699,7 +700,7 @@ export function ChatBar({
     isSteerableText
   })
 
-  const canSubmit = canSubmitDraft && !pointed.pending
+  const canSubmit = pointed.canSubmit(canSubmitDraft)
 
   // Resting / reconnecting / starting placeholder text, re-rolled only on a real
   // conversation change.
@@ -1785,7 +1786,7 @@ export function ChatBar({
                   )}
                   data-slot="composer-fade"
                 >
-                  {hudMode && <HudComposerChrome pointed={pointed} />}
+                  <HudComposerChrome hudMode={hudMode} pointed={pointed} />
                   {/* Contribution seams: banners above, a row below, inline
                     additions beside the "+" menu and before the controls.
                     All four render nothing until something contributes. */}

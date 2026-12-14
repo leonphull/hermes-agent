@@ -13,12 +13,13 @@ import { HudComposerChrome, usePointedComposer } from './pointed-context'
 vi.mock('../contrib/wiring', () => ({
   WiredPane: function StubComposer() {
     const pointed = usePointedComposer({
-      enabled: true,
+      hudMode: true,
       loading: false,
       onAttachImageBlob: undefined,
-      onRemoveAttachment: undefined
+      onRemoveAttachment: undefined,
+      target: 'main'
     })
-    return <HudComposerChrome pointed={pointed} />
+    return <HudComposerChrome hudMode pointed={pointed} />
   }
 }))
 
@@ -91,7 +92,7 @@ describe('Pointed HUD', () => {
     })
     bridge()
     const { result } = renderHook(() =>
-      usePointedComposer({ enabled: true, loading: false, onAttachImageBlob, onRemoveAttachment })
+      usePointedComposer({ hudMode: true, loading: false, onAttachImageBlob, onRemoveAttachment, target: 'main' })
     )
     await waitFor(() => expect(onAttachImageBlob).toHaveBeenCalledTimes(1))
     expect(result.current.note?.('Question')).not.toContain('window_id')
@@ -114,14 +115,23 @@ describe('Pointed HUD', () => {
       })
     })
     const { result } = renderHook(() =>
-      usePointedComposer({ enabled: true, loading: false, onAttachImageBlob: attach, onRemoveAttachment: undefined })
+      usePointedComposer({
+        hudMode: true,
+        loading: false,
+        onAttachImageBlob: attach,
+        onRemoveAttachment: undefined,
+        target: 'main'
+      })
     )
     await waitFor(() => expect(result.current.pending).toBe(true))
+    expect(result.current.canSubmit(true)).toBe(false)
     expect(current?.()).toBe(true)
     await act(async () => api.replace({ context: null, jpeg: null, issue: 'accessibility' }))
     expect(current?.()).toBe(false)
     await act(async () => finish(true))
     expect(result.current.pending).toBe(false)
+    expect(result.current.canSubmit(true)).toBe(true)
+    expect(result.current.canSubmit(false)).toBe(false)
     expect(result.current.pick?.issue).toBe('accessibility')
   })
 

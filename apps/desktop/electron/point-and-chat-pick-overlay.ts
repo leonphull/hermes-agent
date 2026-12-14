@@ -2,8 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { BrowserWindow, globalShortcut, ipcMain, type Point, screen } from 'electron'
 
-import { intersectScreenBounds, type PointedPick, type ScreenBounds } from './point-and-chat'
-import type { PointAndChatInspector } from './point-and-chat-inspector'
+import { intersectScreenBounds, type PointedContext, type PointedPick, type ScreenBounds } from './point-and-chat'
+import type { PointAndChatCapture, PointAndChatInspection, PointAndChatInspector } from './point-and-chat-inspector'
 
 const PICK_EVENT = 'hermes:point-and-chat:pick'
 const HOVER_EVENT = 'hermes:point-and-chat:hover'
@@ -33,6 +33,41 @@ interface PickOverlayOptions {
   inspector: Pick<PointAndChatInspector, 'inspect' | 'captureRect' | 'listenForKeys' | 'haptic'>
   preloadPath: string
   onPick: (pick: PointedPick, bounds: ScreenBounds) => void
+}
+
+function resolvePickIssue(
+  hit: PointAndChatInspection,
+  crop: PointAndChatCapture | null,
+  selected: ScreenBounds | null
+): PointedPick['issue'] {
+  if (!hit.ok && hit.code === 'permission-missing') {
+    return 'accessibility'
+  }
+  if (crop && !crop.ok) {
+    return crop.code
+  }
+  if (!selected && hit.ok && hit.context.redacted) {
+    return 'redacted'
+  }
+  if (!hit.ok && !crop?.ok) {
+    return 'unavailable'
+  }
+  return undefined
+}
+
+function resolvePickTarget(
+  context: PointedContext | null,
+  point: Point,
+  area: ScreenBounds,
+  selected: ScreenBounds | null
+) {
+  const target = selected ?? context?.bounds
+  const cropBounds = target && intersectScreenBounds(target, area)
+  const bounds = cropBounds ?? { ...point, width: 1, height: 1 }
+  // An explicit region is a deliberate pixel selection. A point on a
+  // secure/unclassified control must not silently attach those pixels.
+  const captureBounds = selected || !context?.redacted ? cropBounds : null
+  return { bounds, captureBounds }
 }
 
 /** Each pick owns its panels, temporary keyboard hook and in-flight native work. */
@@ -98,26 +133,12 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick }: Pic
           return
         }
         const context = hit.ok ? hit.context : null
-        const target = selected ?? context?.bounds
-        const cropBounds = target && intersectScreenBounds(target, area)
-        const bounds = cropBounds ?? { ...point, width: 1, height: 1 }
-        // An explicit region is a deliberate pixel selection. A point on a
-        // secure/unclassified control must not silently attach those pixels.
-        const crop =
-          cropBounds && (selected || !context?.redacted) ? await inspector.captureRect(cropBounds, life.signal) : null
+        const { bounds, captureBounds } = resolvePickTarget(context, point, area, selected)
+        const crop = captureBounds ? await inspector.captureRect(captureBounds, life.signal) : null
         if (life.signal.aborted) {
           return
         }
-        const issue =
-          !hit.ok && hit.code === 'permission-missing'
-            ? 'accessibility'
-            : crop && !crop.ok
-              ? crop.code
-              : !selected && context?.redacted
-                ? 'redacted'
-                : !context && !crop?.ok
-                  ? 'unavailable'
-                  : undefined
+        const issue = resolvePickIssue(hit, crop, selected)
         inspector.haptic()
         onPick(
           { context: selected && context ? { ...context, bounds } : context, jpeg: crop?.ok ? crop.jpeg : null, issue },

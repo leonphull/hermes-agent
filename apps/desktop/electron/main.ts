@@ -323,7 +323,7 @@ import { assertNotPassiveSpawn } from './host-backend-singleton'
 import { requestHudClose } from './hud-close'
 import { cursorPointInWindow } from './hud-cursor'
 import { startHudGameOverlayWatch } from './hud-game-overlay'
-import { applyHudResetBounds, defaultHudBounds, hudBoundsBelowPick } from './hud-geometry'
+import { applyHudResetBounds, defaultHudBounds } from './hud-geometry'
 import { registerHudIpc } from './hud-ipc'
 import { installHudModifierTap } from './hud-modifier'
 import { applyHudElectronOverlay, promoteHudOverlay } from './hud-overlay'
@@ -452,18 +452,8 @@ import {
   profileRouteConnections,
   undialedSshRouteSeeds
 } from './plugin-profile-routes'
-import {
-  highlightOverlayBounds,
-  POINT_AND_CHAT_EXTRA_HEIGHT,
-  type PointedPick,
-  quickEntryBoundsNearTarget,
-  type QuickEntryPresentation,
-  sanitizePointAndChatSettings,
-  type ScreenBounds
-} from './point-and-chat'
-import { PointAndChatInspector } from './point-and-chat-inspector'
-import { createPointAndChatOverlay } from './point-and-chat-overlay'
-import { createPointAndChatPicker } from './point-and-chat-pick-overlay'
+import type { QuickEntryPresentation, ScreenBounds } from './point-and-chat'
+import { createPointAndChatHost } from './point-and-chat-host'
 import { resolvePortalBaseUrl } from './portal-session'
 import { readPreUpdateBackupEnabled } from './pre-update-backup-config'
 import { registerPreparedSubmissions } from './prepared-submissions'
@@ -520,14 +510,8 @@ import {
   tagRemoteSessionRows,
   uncoveredRegistryConnections, withUncoveredConnections
 } from './profile-session-routing'
-import {
-  createQuickEntryShortcut,
-  createQuickEntrySubmitRelay,
-  parseQuickEntryShortcut,
-  QUICK_ENTRY_WINDOW_HEIGHT,
-  quickEntryWindowBounds,
-  sanitizeQuickEntrySettings
-} from './quick-entry'
+import { createQuickEntrySubmitRelay } from './quick-entry'
+import { createQuickEntrySettings } from './quick-entry-settings'
 import { createQuitFinalization } from './quit-finalization'
 import {
   type ActiveWork,
@@ -12591,54 +12575,33 @@ function closeHudWindow() {
 // PRIMARY renderer, and that renderer submits through the same prompt path the
 // normal composer uses (see store/quick-entry + hooks/use-quick-entry-bridge).
 //
-// Main owns the OS registration and the persisted preference (it must restore
-// the shortcut on a cold launch without the renderer ever visiting Settings),
-// same authority split as keep-awake. Registration failure is surfaced, never
-// swallowed: a chord another app already owns comes back as `error: 'taken'`.
-const QUICK_ENTRY_CONFIG_PATH = path.join(app.getPath('userData'), 'quick-entry.json')
-const POINT_AND_CHAT_CONFIG_PATH = path.join(app.getPath('userData'), 'point-and-chat.json')
-const pointAndChatInspector = new PointAndChatInspector({ appPath: app.getAppPath() })
-
+// Main restores the global shortcut on a cold launch, without a renderer.
+// A chord another app owns is surfaced as `error: 'taken'`.
 let quickEntryWindow: BrowserWindow | null = null
 let quickEntryPainted = false
 let quickEntryRendererReady = false
 let quickEntryPresentation: QuickEntryPresentation | null = null
-let quickEntryOutline: ScreenBounds | null = null
-let pointAndChatOverlay: BrowserWindow | null = null
 
-function openPointedHud(pick: PointedPick, bounds: ScreenBounds) {
-  const { workArea } = screen.getDisplayMatching(bounds)
-  const win = openHudWindow(null, null, hudBoundsBelowPick(bounds, workArea))
-  hudIpc.offerPointedPick(win, pick)
-}
-
-const pointAndChatPicker = createPointAndChatPicker({
-  inspector: pointAndChatInspector,
-  preloadPath: path.join(APP_ROOT, 'dist', 'point-and-chat-pick-preload.js'),
-  onPick: openPointedHud
+const pointAndChatHost = createPointAndChatHost({
+  appRoot: APP_ROOT,
+  isMac: IS_MAC,
+  dismissQuickEntry: () => {
+    if (quickEntryPresentation) {
+      hideQuickEntryWindow()
+    }
+  },
+  getQuickEntryWindow: () => quickEntryWindow,
+  getQuickEntryPresentation: () => quickEntryPresentation,
+  openPointedHud: (pick, bounds) => {
+    const win = openHudWindow(null, null, bounds)
+    hudIpc.offerPointedPick(win, pick)
+  },
+  log: rememberLog
 })
 
 // Latest state push from the primary renderer (connection + recent sessions),
 // replayed to a quick window that spawns after the push happened.
 let quickEntryLastState: object | null = null
-
-function readQuickEntrySettings() {
-  try {
-    return sanitizeQuickEntrySettings(JSON.parse(fs.readFileSync(QUICK_ENTRY_CONFIG_PATH, 'utf8')))
-  } catch {
-    // Missing / unreadable / malformed → shipped defaults (enabled, default chord).
-    return sanitizeQuickEntrySettings(undefined)
-  }
-}
-
-function writeQuickEntrySettings(settings) {
-  try {
-    fs.mkdirSync(path.dirname(QUICK_ENTRY_CONFIG_PATH), { recursive: true })
-    fs.writeFileSync(QUICK_ENTRY_CONFIG_PATH, JSON.stringify(settings, null, 2), 'utf8')
-  } catch (error) {
-    rememberLog(`[quick-entry] write failed: ${errorMessage(error)}`)
-  }
-}
 
 function quickEntryUrl() {
   if (DEV_SERVER) {
@@ -12742,31 +12705,16 @@ function spawnQuickEntryWindow(bounds: ScreenBounds) {
   return win
 }
 
-function hidePointAndChatOverlay() {
-  if (pointAndChatOverlay && !pointAndChatOverlay.isDestroyed()) {
-    pointAndChatOverlay.destroy()
-  }
-  pointAndChatOverlay = null
-}
-
 function clearQuickEntryPresentation() {
   quickEntryPresentation = null
-  quickEntryOutline = null
-  hidePointAndChatOverlay()
+  pointAndChatHost.clearHighlight()
 }
 
 function showQuickEntryWindow(presentation: QuickEntryPresentation = {}, cursor = screen.getCursorScreenPoint()) {
   clearQuickEntryPresentation()
   quickEntryPresentation = presentation
   const { workArea } = screen.getDisplayNearestPoint(cursor)
-  const base = quickEntryWindowBounds(workArea, Object.keys(presentation).length ? POINT_AND_CHAT_EXTRA_HEIGHT : 0)
-  const target = presentation.pointedContext?.bounds
-  const outline = target ? highlightOverlayBounds(target, workArea) : null
-  const bounds = target && outline
-    ? quickEntryBoundsNearTarget(target, workArea, base)
-    : base
-
-  quickEntryOutline = outline
+  const bounds = pointAndChatHost.placeQuickEntry(presentation, workArea)
 
   const reveal = (win: BrowserWindow) => {
     if (quickEntryWindow !== win || !quickEntryPresentation || win.isDestroyed()) {
@@ -12778,16 +12726,7 @@ function showQuickEntryWindow(presentation: QuickEntryPresentation = {}, cursor 
     }
     win.show()
     win.focus()
-    if (quickEntryOutline) {
-      try {
-        const overlay = createPointAndChatOverlay(quickEntryOutline, () => (
-          pointAndChatOverlay === overlay && !win.isDestroyed() && win.isVisible()
-        ))
-        pointAndChatOverlay = overlay
-      } catch (error) {
-        rememberLog(`[point-and-chat] highlight unavailable: ${errorMessage(error)}`)
-      }
-    }
+    pointAndChatHost.showHighlight(win)
   }
 
   if (!quickEntryWindow || quickEntryWindow.isDestroyed()) {
@@ -12822,59 +12761,24 @@ function toggleQuickEntryWindow() {
   if (quickEntryPresentation) {
     hideQuickEntryWindow()
   } else {
-    pointAndChatPicker.cancel()
+    pointAndChatHost.cancelPicker()
     showQuickEntryWindow()
   }
 }
 
-function togglePointAndChat() {
-  if (quickEntryPresentation) {
-    hideQuickEntryWindow()
-  }
-  pointAndChatPicker.toggle()
-}
-
-const quickEntryShortcut = createQuickEntryShortcut(globalShortcut, toggleQuickEntryWindow)
-const pointAndChatShortcut = createQuickEntryShortcut(globalShortcut, togglePointAndChat)
-
-function readPointAndChatSettings() {
-  try {
-    return sanitizePointAndChatSettings(JSON.parse(fs.readFileSync(POINT_AND_CHAT_CONFIG_PATH, 'utf8')))
-  } catch {
-    return sanitizePointAndChatSettings(undefined)
-  }
-}
-
-function applyPointAndChatSettings(settings: ReturnType<typeof readPointAndChatSettings>) {
-  pointAndChatPicker.cancel()
-
-  const registration = pointAndChatShortcut.apply({ ...settings, enabled: IS_MAC && settings.enabled })
-
-  return { ...registration, enabled: settings.enabled }
-}
-
-function applyQuickEntrySettings(settings) {
-  const state = quickEntryShortcut.apply(settings)
-
-  if (!settings.enabled) {
+const quickEntrySettings = createQuickEntrySettings({
+  toggleWindow: toggleQuickEntryWindow,
+  dismissPlainWindow: () => {
     if (quickEntryPresentation && !Object.keys(quickEntryPresentation).length) {
       hideQuickEntryWindow()
     }
-  }
-
-  if (state.error === 'taken') {
-    rememberLog(`[quick-entry] shortcut ${state.shortcut} is already taken by another application`)
-  } else if (state.error === 'invalid') {
-    rememberLog(`[quick-entry] shortcut ${state.shortcut} is not a valid accelerator`)
-  }
-
-  return { ...state, enabled: settings.enabled }
-}
+  },
+  log: rememberLog
+})
 
 function closeQuickEntryWindow() {
-  quickEntryShortcut.dispose()
-  pointAndChatShortcut.dispose()
-  pointAndChatPicker.cancel()
+  quickEntrySettings.dispose()
+  pointAndChatHost.dispose()
   hideQuickEntryWindow()
 
   if (quickEntryWindow && !quickEntryWindow.isDestroyed()) {
@@ -15977,64 +15881,8 @@ function applyKeepAwake(working = isAnyTurnInFlight()) {
 
 ipcMain.on('hermes:keep-awake', (_event, value) => keepAwake.setMode(value))
 
-// Quick Entry: the renderer reads the live registration state on settings mount
-// and writes the preference back. Main is authoritative — it owns the OS
-// accelerator — so both handlers return the state that ACTUALLY resulted,
-// including `registered: false` + `error: 'taken'` when another app owns the
-// chord. See electron/quick-entry.ts + store/quick-entry.
-ipcMain.handle('hermes:quick-entry:settings:get', async () => {
-  const settings = readQuickEntrySettings()
-  const state = quickEntryShortcut.current()
-
-  // Ground truth is what the last apply produced; the shortcut we report is the
-  // live one (a saved-but-rejected chord still shows what the user asked for).
-  return {
-    enabled: settings.enabled,
-    error: state.error,
-    registered: state.registered,
-    shortcut: settings.enabled ? state.shortcut : settings.shortcut
-  }
-})
-
-ipcMain.handle('hermes:quick-entry:settings:set', async (_event, patch) => {
-  const current = readQuickEntrySettings()
-
-  const next = sanitizeQuickEntrySettings({
-    enabled: patch?.enabled === undefined ? current.enabled : patch.enabled === true,
-    shortcut: typeof patch?.shortcut === 'string' && patch.shortcut.trim() ? patch.shortcut : current.shortcut
-  })
-
-  writeQuickEntrySettings(next)
-
-  return applyQuickEntrySettings(next)
-})
-
-ipcMain.handle('hermes:point-and-chat:settings:get', () => ({
-  ...pointAndChatShortcut.current(),
-  ...readPointAndChatSettings()
-}))
-
-ipcMain.handle('hermes:point-and-chat:settings:set', (_event, patch) => {
-  const current = readPointAndChatSettings()
-  const parsed = parseQuickEntryShortcut(patch?.shortcut ?? current.shortcut)
-  if (!parsed.ok) {
-    return { ...pointAndChatShortcut.current(), ...current, error: 'invalid' }
-  }
-
-  const next = { enabled: typeof patch?.enabled === 'boolean' ? patch.enabled : current.enabled, shortcut: parsed.accelerator }
-  fs.mkdirSync(path.dirname(POINT_AND_CHAT_CONFIG_PATH), { recursive: true })
-  fs.writeFileSync(POINT_AND_CHAT_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8')
-
-  return applyPointAndChatSettings(next)
-})
-
-ipcMain.handle('hermes:point-and-chat:open-accessibility-settings', async () => {
-  if (IS_MAC) {
-    // Never prompt on boot or when taking a snapshot. This IPC is an explicit user action.
-    await pointAndChatInspector.requestPermission()
-    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
-  }
-})
+quickEntrySettings.registerIpc()
+pointAndChatHost.registerIpc()
 
 // Quick window → main → PRIMARY renderer. We never submit here: the renderer
 // owns the one prompt-submit path, and forwarding keeps it that way. The
@@ -16127,21 +15975,6 @@ ipcMain.on('hermes:quick-entry:ready', event => {
   if (quickEntryPainted && quickEntryPresentation) {
     event.sender.send('hermes:quick-entry:shown', quickEntryPresentation)
   }
-})
-
-ipcMain.on('hermes:quick-entry:clear-context', event => {
-  const win = quickEntryWindow
-  if (!win || event.sender !== win.webContents || !quickEntryPresentation?.pointedContext) {
-    return
-  }
-
-  hidePointAndChatOverlay()
-  quickEntryOutline = null
-  delete quickEntryPresentation.pointedContext
-  const bounds = win.getBounds()
-  const height = Math.min(bounds.height, QUICK_ENTRY_WINDOW_HEIGHT)
-  // Shrink the transparent hit area without moving the card's center.
-  win.setBounds({ ...bounds, height, y: bounds.y + Math.floor((bounds.height - height) / 2) })
 })
 
 ipcMain.on('hermes:quick-entry:dismiss', event => {
@@ -17197,8 +17030,8 @@ app.whenReady().then(async () => {
   // Quick Entry's global chord — registered on ready so a cold launch restores
   // it without the renderer visiting Settings. A failed registration is logged
   // here and surfaced in Settings via the IPC state (never silent).
-  applyQuickEntrySettings(readQuickEntrySettings())
-  applyPointAndChatSettings(readPointAndChatSettings())
+  quickEntrySettings.restore()
+  pointAndChatHost.restoreSettings()
   const bootRenderer = DEV_SERVER ? null : resolveRendererIndexWithMissing()
   const bootRendererUrl = DEV_SERVER || pathToFileURL(bootRenderer!.index).toString()
   installCommandScreenshot({ rendererUrl: bootRendererUrl })
