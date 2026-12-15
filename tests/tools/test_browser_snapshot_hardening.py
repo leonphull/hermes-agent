@@ -505,3 +505,36 @@ def test_live_element_label_skips_parent_containing_contenteditable_descendant()
     assert "secret draft" not in wrapper_label
     assert "buy now" not in wrapper_label
     assert wrapper_label == "Wrapper Aria"
+
+
+def test_live_element_label_never_exposes_textarea_or_ancestor_textarea_text():
+    page = _FakeCdpPage()
+    captured_fn = {}
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": [_ax_node("3", "textbox", "Comment", backend_id=103)]}
+        if method == "Runtime.callFunctionOn" and "isSecret" in str(params.get("functionDeclaration", "")):
+            captured_fn["decl"] = str(params["functionDeclaration"])
+            return {"result": {"value": ""}}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    session.click_ref("e1")
+    decl = captured_fn["decl"]
+
+    ta_label = _run_js_decl(
+        decl,
+        "{ tagName: 'TEXTAREA', value: 'place order note', innerText: 'place order note', textContent: 'place order note', getAttribute: () => 'Order Note' }",
+    )
+    assert "place order" not in ta_label
+    assert ta_label == "Order Note"
+
+    parent_ta_label = _run_js_decl(
+        decl,
+        "{ tagName: 'DIV', isContentEditable: false, innerText: 'secret textarea buy now', textContent: 'secret textarea buy now', querySelector: (s) => s.includes('textarea') ? {} : null, getAttribute: () => 'Form Section' }",
+    )
+    assert "secret textarea" not in parent_ta_label
+    assert "buy now" not in parent_ta_label
+    assert parent_ta_label == "Form Section"
