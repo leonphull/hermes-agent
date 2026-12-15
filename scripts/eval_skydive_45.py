@@ -136,18 +136,18 @@ class DirectCdpTab:
         while time.monotonic() < deadline:
             try:
                 state = self.eval_js("document.readyState")
-                if state in ("interactive", "complete"):
-                    if state == "complete":
-                        return
-            except Exception:
-                pass
+                if state == "complete":
+                    return
+            except (RuntimeError, OSError, ValueError):
+                time.sleep(0.08)
+                continue
             time.sleep(0.08)
 
     def close(self) -> None:
         try:
             self.ws.close()
-        except Exception:
-            pass
+        except OSError:
+            return
 
 
 class DirectCdpBrowser:
@@ -184,7 +184,7 @@ class DirectCdpBrowser:
                 pages = [t for t in targets if t.get("type") == "page" and t.get("webSocketDebuggerUrl")]
                 if pages:
                     return DirectCdpTab(pages[0]["webSocketDebuggerUrl"], pages[0]["id"])
-            except Exception:
+            except (OSError, ValueError, KeyError):
                 time.sleep(0.15)
         raise RuntimeError("Headless Chromium failed to expose CDP debugger port")
 
@@ -197,8 +197,8 @@ class DirectCdpBrowser:
     def close_tab(self, target_id: str) -> None:
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{self.port}/json/close/{target_id}", timeout=2.0).read()
-        except Exception:
-            pass
+        except OSError:
+            return
 
     def stop(self) -> None:
         if self.proc:
@@ -207,7 +207,8 @@ class DirectCdpBrowser:
                 self.proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
-        subprocess.run(["rm", "-rf", self.user_data_dir], check=False)
+                self.proc.wait(timeout=5)
+        subprocess.run(["rm", "-rf", self.user_data_dir], check=False, timeout=15)
 
 
 def qref(doc: SnapshotDocument, node: CompactAXNode) -> str:
@@ -264,7 +265,7 @@ def run_case(
         entry["notes"] = str(meta.get("notes", ""))
         if "metrics" in meta:
             entry["metrics"] = meta["metrics"]
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- test runner isolates per-case failures into JSON scorecard
         entry["passed"] = False
         entry["error"] = f"{type(exc).__name__}: {exc}"
         entry["traceback"] = traceback.format_exc(limit=5)
@@ -828,6 +829,7 @@ def _load_b1_cua_safety() -> types.ModuleType:
     src = subprocess.check_output(
         ["git", "-C", str(REPO_ROOT), "show", "feat/cua-killswitch-pause:tools/computer_use/cua_safety.py"],
         text=True,
+        timeout=15,
     )
     mod = types.ModuleType("_b1_cua_safety")
     exec(compile(src, "feat/cua-killswitch-pause:tools/computer_use/cua_safety.py", "exec"), mod.__dict__)

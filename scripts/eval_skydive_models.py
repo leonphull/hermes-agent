@@ -96,13 +96,15 @@ class M5RpcClient:
     def close(self) -> None:
         try:
             self.call({"cmd": "quit"})
-        except Exception:
-            pass
-        self.proc.terminate()
+        except (OSError, RuntimeError, ValueError):
+            self.proc.terminate()
+        else:
+            self.proc.terminate()
         try:
             self.proc.wait(timeout=5)
-        except Exception:
+        except subprocess.TimeoutExpired:
             self.proc.kill()
+            self.proc.wait(timeout=5)
 
 
 def probe_model(provider: str, model: str) -> tuple[bool, str, float]:
@@ -130,7 +132,7 @@ def probe_model(provider: str, model: str) -> tuple[bool, str, float]:
         if not final:
             return False, "empty_response", dt
         return True, "ok", dt
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- model availability probe records provider errors into report
         dt = round((time.perf_counter() - t0) * 1000.0, 1)
         return False, f"{type(exc).__name__}: {str(exc)[:200]}", dt
 

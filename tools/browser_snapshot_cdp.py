@@ -14,6 +14,7 @@ from .browser_snapshot_diff import (
     StaleRefError,
     build_ax_snapshot,
     diff_snapshots,
+    match_sensitive_action,
 )
 
 def _quad_center(quad: Sequence[float]) -> tuple[float, float]:
@@ -86,9 +87,16 @@ def _resolved_node(cdp: _Cdp, node: CompactAXNode) -> Iterator[str]:
 
 
 @contextlib.contextmanager
-def _focused_node(cdp: _Cdp, node: CompactAXNode) -> Iterator[str]:
+def _focused_node(cdp: _Cdp, node: CompactAXNode, *, retry_bring_to_front: bool = False) -> Iterator[str]:
     with _resolved_node(cdp, node) as object_id:
         active = _run_on_object(cdp, object_id, _ACTIVE_ELEMENT, return_by_value=False).get("objectId")
+        if not active and retry_bring_to_front:
+            # Freshly navigated or backgrounded Chromium tabs return document.hasFocus() == false
+            # until brought to front; activate once and re-focus before verifying activeElement.
+            with contextlib.suppress(*_CDP_ERRORS):
+                cdp("Page.bringToFront")
+                cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
+            active = _run_on_object(cdp, object_id, _ACTIVE_ELEMENT, return_by_value=False).get("objectId")
         if not active:
             raise StaleRefError(node.ref, "active focus unavailable")
         try:
@@ -282,10 +290,25 @@ class CdpSnapshotSession:
             cdp("Runtime.releaseObject", objectId=hit)
 
     def _click_node(self, cdp: _Cdp, node: CompactAXNode, before: SnapshotDocument) -> tuple[int, int]:
+        if node.role == "option":
+            raise RuntimeError(
+                f"Cannot click_ref on <option> {node.ref!r} ({node.name!r}); "
+                "use select_ref() on its parent combobox/select instead."
+            )
         backend_id = _require_backend_node_id(node)
         with contextlib.suppress(*_CDP_ERRORS):
             cdp("DOM.scrollIntoViewIfNeeded", backendNodeId=backend_id)
-        model = cdp("DOM.getBoxModel", backendNodeId=backend_id).get("model", {})
+        try:
+            model = cdp("DOM.getBoxModel", backendNodeId=backend_id).get("model", {})
+        except _CDP_ERRORS as exc:
+            msg = str(exc).lower()
+            if (
+                "could not compute box model" in msg
+                or "no node with given id" in msg
+                or "node is detached" in msg
+            ):
+                raise StaleRefError(node.ref, "DOM node detached or has no box model") from exc
+            raise
         quad = model.get("content") or model.get("border")
         if not isinstance(quad, Sequence) or len(quad) < 8:
             raise RuntimeError(f"Could not compute bounding box for ref {node.ref!r}.")
@@ -301,9 +324,35 @@ class CdpSnapshotSession:
         cdp("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
         return x, y
 
-    def click_ref(self, ref_id: str, *, interactive_only: bool = True) -> dict[str, Any]:
-        """Click an element by virtual ref and return compact Action-plus-Diff."""
+    def click_ref(
+        self,
+        ref_id: str,
+        *,
+        interactive_only: bool = True,
+        allow_sensitive: bool = False,
+    ) -> dict[str, Any]:
+        """Click an element by virtual ref and return compact Action-plus-Diff.
+
+        High-stakes irreversible actions (checkout, send email, permanently delete, etc.)
+        fail closed with ``requires_confirmation=True`` unless ``allow_sensitive=True``.
+        """
         node, before, cdp = self._resolve_live_ref(ref_id)
+        if not allow_sensitive and (matched := match_sensitive_action(node)) is not None:
+            return {
+                "action": "click",
+                "ref": ref_id,
+                "blocked": True,
+                "requires_confirmation": True,
+                "matched_pattern": matched,
+                "reason": (
+                    f"Sensitive action guard blocked {node.role} {node.name!r} "
+                    f"(matched {matched!r}). Re-call with allow_sensitive=True after confirmation."
+                ),
+                "target": {"ref": node.ref, "role": node.role, "name": node.name},
+                "snapshot_id": before.snapshot_id,
+                "has_changes": False,
+                "navigated": False,
+            }
         x, y = self._click_node(cdp, node, before)
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
@@ -330,7 +379,7 @@ class CdpSnapshotSession:
         cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
         self._confirm_live_ref(node, before, cdp)
         if clear:
-            with _focused_node(cdp, node) as target:
+            with _focused_node(cdp, node, retry_bring_to_front=True) as target:
                 cleared = _run_on_object(cdp, target,
                     "function() { if (!('value' in this)) throw Error('unsupported-control'); "
                     "this.value = ''; this.dispatchEvent(new Event('input', {bubbles:true})); "
@@ -338,7 +387,7 @@ class CdpSnapshotSession:
                 if cleared is not True:
                     raise RuntimeError("Input clear failed; no text inserted")
             self._confirm_live_ref(node, before, cdp)
-        with _focused_node(cdp, node):
+        with _focused_node(cdp, node, retry_bring_to_front=True):
             cdp("Input.insertText", text=str(text))
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
@@ -352,23 +401,47 @@ class CdpSnapshotSession:
         }
 
     def select_ref(self, ref_id: str, value: str, *, interactive_only: bool = True) -> dict[str, Any]:
-        """Select an option on a native ``<select>`` (custom comboboxes are unsupported) by virtual ref and return compact Action-plus-Diff."""
+        """Select an option on a native ``<select>`` by value or unique label and return compact Action-plus-Diff."""
         node, before, cdp = self._resolve_live_ref(ref_id)
+        selected_value = str(value)
         with _resolved_node(cdp, node) as target:
-            result = _run_on_object(cdp, target,
-                "function(val) { if (this.tagName !== 'SELECT') throw Error('unsupported-control: native select required'); "
-                "if (![...this.options].some(o => o.value === val && !o.disabled)) throw Error('option-not-found'); "
-                "this.value = val; this.dispatchEvent(new Event('input', {bubbles:true})); "
-                "this.dispatchEvent(new Event('change', {bubbles:true})); return this.value === val; }",
-                arguments=[{"value": str(value)}])
-            if result.get("value") is not True:
+            result = _run_on_object(
+                cdp,
+                target,
+                "function(val) { "
+                "if (this.tagName !== 'SELECT') throw Error('unsupported-control: native select required'); "
+                "const enabled = [...this.options].filter(o => !o.disabled); "
+                "let match = enabled.find(o => o.value === val); "
+                "if (!match) { "
+                "  const trimmed = String(val).trim(); "
+                "  const byLabel = enabled.filter(o => (o.textContent || '').trim() === trimmed); "
+                "  if (byLabel.length === 1) match = byLabel[0]; "
+                "} "
+                "if (!match) { "
+                "  return {ok: false, reason: 'option-not-found', "
+                "    available: enabled.map(o => o.value + ' (' + (o.textContent || '').trim() + ')')}; "
+                "} "
+                "this.value = match.value; "
+                "this.dispatchEvent(new Event('input', {bubbles:true})); "
+                "this.dispatchEvent(new Event('change', {bubbles:true})); "
+                "return {ok: this.value === match.value, selected: this.value}; }",
+                arguments=[{"value": str(value)}],
+            )
+            payload = result.get("value")
+            if isinstance(payload, dict):
+                if payload.get("ok") is not True:
+                    avail = ", ".join(str(x) for x in payload.get("available") or ())
+                    hint = f" Available options: [{avail}]" if avail else ""
+                    raise RuntimeError(f"Option {value!r} not found for {node.ref!r}.{hint}")
+                selected_value = str(payload.get("selected", selected_value))
+            elif payload is not True:
                 raise RuntimeError("Selection failed")
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
         return {
             "action": "select",
             "ref": ref_id,
-            "value": str(value),
+            "value": selected_value,
             "snapshot_id": after.snapshot_id,
             "diff": diff.format_text(),
             "has_changes": diff.has_changes(),
@@ -393,9 +466,17 @@ def install_snapshot_helpers(helpers: Any, *, cdp_for_target: Optional[Callable[
         """Capture a compact interactive AX snapshot with virtual refs (e1, e2, f1e1...)."""
         return session.snapshot(interactive_only=interactive_only, include_iframes=include_iframes).format_text()
 
-    def click_ref(ref_id: str, interactive_only: bool = True) -> dict[str, Any]:
+    def click_ref(
+        ref_id: str,
+        interactive_only: bool = True,
+        allow_sensitive: bool = False,
+    ) -> dict[str, Any]:
         """Click an element by virtual ref and return compact Action-plus-Diff."""
-        return session.click_ref(ref_id, interactive_only=interactive_only)
+        return session.click_ref(
+            ref_id,
+            interactive_only=interactive_only,
+            allow_sensitive=allow_sensitive,
+        )
 
     def type_ref(ref_id: str, text: str, clear: bool = False, interactive_only: bool = True) -> dict[str, Any]:
         """Type into an element by virtual ref and return compact Action-plus-Diff."""

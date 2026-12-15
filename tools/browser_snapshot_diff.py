@@ -31,10 +31,24 @@ INTERACTIVE_ROLES = frozenset((
     "scrollbar", "searchbox", "slider", "spinbutton", "switch", "tab", "tablist", "textbox", "treeitem",
 ))
 STRUCTURAL_ROLES = frozenset((
-    "alert", "alertdialog", "article", "banner", "columnheader", "complementary", "contentinfo",
+    "alert", "alertdialog", "article", "banner", "cell", "columnheader", "complementary", "contentinfo",
     "dialog", "document", "form", "heading", "iframe", "img", "list", "listitem", "main",
     "navigation", "region", "row", "rowheader", "section", "status", "table", "tabpanel", "toolbar", "tooltip",
 ))
+_TEXT_AGGREGATING_ROLES = frozenset((
+    "alert", "cell", "columnheader", "gridcell", "heading", "listitem", "rowheader", "status", "tooltip",
+))
+SENSITIVE_ACTION_PATTERNS: tuple[str, ...] = (
+    "auschecken",
+    "checkout",
+    "jetzt kaufen",
+    "zahlungspflichtig bestellen",
+    "place order",
+    "send email",
+    "absenden",
+    "permanently delete",
+    "endgültig löschen",
+)
 
 _BOOLEAN_STATE_PROPS: tuple[str, ...] = (
     "focused",
@@ -51,6 +65,17 @@ _TRISTATE_PROPS: tuple[str, ...] = ("checked", "pressed", "invalid")
 
 _WHITESPACE_RE = re.compile(r"\s+")
 _REF_ID_RE = re.compile(r"^(?:f\d+)?e\d+$")
+
+
+def match_sensitive_action(node: CompactAXNode) -> Optional[str]:
+    """Return the matched high-stakes pattern if clicking *node* requires explicit confirmation."""
+    normalized = _WHITESPACE_RE.sub(" ", (node.name or "")).strip().lower()
+    if not normalized:
+        return None
+    for pattern in SENSITIVE_ACTION_PATTERNS:
+        if pattern in normalized:
+            return pattern
+    return None
 
 
 class SnapshotRefError(LookupError):
@@ -181,6 +206,10 @@ class SnapshotDocument:
 
     def ref_ids(self) -> frozenset[str]:
         return frozenset(node.ref for node in self.nodes)
+
+    def qualified_ref(self, ref_id: str) -> str:
+        """Return a snapshot-bound ``snapshot_id:ref`` identifier for fail-closed actions."""
+        return f"{self.snapshot_id}:{ref_id}"
 
     def format_text(self) -> str:
         header = (
@@ -377,6 +406,35 @@ def _compute_depths(raw_nodes: Sequence[Mapping[str, Any]]) -> dict[str, int]:
     return depths
 
 
+def _descendant_static_text(
+    node_id: str,
+    nodes_by_id: Mapping[str, Mapping[str, Any]],
+    *,
+    max_depth: int = 4,
+) -> str:
+    parts: list[str] = []
+    stack: list[tuple[str, int]] = [(node_id, 0)]
+    seen: set[str] = set()
+    while stack:
+        nid, depth = stack.pop()
+        if nid in seen or depth > max_depth:
+            continue
+        seen.add(nid)
+        raw = nodes_by_id.get(nid)
+        if raw is None or raw.get("ignored") is True:
+            continue
+        role = _ax_field(raw, "role").lower()
+        if depth > 0 and role in {"statictext", "inlinetextbox"}:
+            txt = _ax_field(raw, "name")
+            if txt:
+                parts.append(txt)
+            continue
+        for child in reversed(raw.get("childIds") or ()):
+            if child:
+                stack.append((str(child), depth + 1))
+    return _clean_text(" ".join(parts))
+
+
 def _collect_frame_nodes(
     raw_nodes: Sequence[Mapping[str, Any]],
     *,
@@ -387,12 +445,21 @@ def _collect_frame_nodes(
     frame_counters: dict[str, int],
 ) -> list[CompactAXNode]:
     depths = _compute_depths(raw_nodes)
+    nodes_by_id = (
+        {str(raw.get("nodeId")): raw for raw in raw_nodes if raw.get("nodeId")}
+        if not interactive_only
+        else {}
+    )
     collected: list[CompactAXNode] = []
     for raw in raw_nodes:
         if raw.get("ignored") is True:
             continue
         role = _ax_field(raw, "role").lower()
         name = _ax_field(raw, "name")
+        if not interactive_only and not name and role in _TEXT_AGGREGATING_ROLES:
+            nid = str(raw.get("nodeId") or "")
+            if nid:
+                name = _descendant_static_text(nid, nodes_by_id)
         value = _ax_field(raw, "value")
         states = _extract_states(raw)
         if not _should_keep_node(role, name, value, states, interactive_only=interactive_only):

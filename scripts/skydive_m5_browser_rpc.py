@@ -103,50 +103,54 @@ def main() -> int:
     tab = browser.start()
     try:
         print(json.dumps({"ready": True, "tasks": TASKS}), flush=True)
+        def _snap_payload(res: dict[str, Any] | None = None) -> dict[str, Any]:
+            doc = tab.session.snapshot(interactive_only=True)
+            out: dict[str, Any] = {"ok": True, "snapshot_id": doc.snapshot_id, "snapshot": doc.format_text()}
+            if res is not None:
+                out["result"] = res
+            return out
+
+        def _handle_reset(r: dict[str, Any]) -> dict[str, Any]:
+            tab.goto(f"{sandbox.base_url}{TASKS[r['task_id']]['path']}", wait_ms=200)
+            return _snap_payload()
+
+        def _handle_verify(r: dict[str, Any]) -> dict[str, Any]:
+            ok, detail = verify_task(tab, r["task_id"])
+            return {"ok": True, "passed": ok, "detail": detail}
+
+        handlers = {
+            "reset_task": _handle_reset,
+            "snapshot": lambda _r: _snap_payload(),
+            "click_ref": lambda r: _snap_payload(tab.session.click_ref(str(r["ref"]))),
+            "type_ref": lambda r: _snap_payload(
+                tab.session.type_ref(str(r["ref"]), str(r.get("text", "")), clear=bool(r.get("clear", False)))
+            ),
+            "select_ref": lambda r: _snap_payload(tab.session.select_ref(str(r["ref"]), str(r.get("value", "")))),
+            "verify": _handle_verify,
+        }
+
         for line in sys.stdin:
             line = line.strip()
             if not line:
                 continue
             req = json.loads(line)
             cmd = req.get("cmd")
+            if cmd == "quit":
+                print(json.dumps({"ok": True}), flush=True)
+                break
             try:
-                if cmd == "quit":
-                    print(json.dumps({"ok": True}), flush=True)
-                    break
-                elif cmd == "reset_task":
-                    tid = req["task_id"]
-                    tab.goto(f"{sandbox.base_url}{TASKS[tid]['path']}", wait_ms=200)
-                    doc = tab.session.snapshot(interactive_only=True)
-                    print(json.dumps({"ok": True, "snapshot_id": doc.snapshot_id, "snapshot": doc.format_text()}), flush=True)
-                elif cmd == "snapshot":
-                    doc = tab.session.snapshot(interactive_only=True)
-                    print(json.dumps({"ok": True, "snapshot_id": doc.snapshot_id, "snapshot": doc.format_text()}), flush=True)
-                elif cmd == "click_ref":
-                    res = tab.session.click_ref(str(req["ref"]))
-                    doc = tab.session.snapshot(interactive_only=True)
-                    print(json.dumps({"ok": True, "result": res, "snapshot_id": doc.snapshot_id, "snapshot": doc.format_text()}), flush=True)
-                elif cmd == "type_ref":
-                    res = tab.session.type_ref(str(req["ref"]), str(req.get("text", "")), clear=bool(req.get("clear", False)))
-                    doc = tab.session.snapshot(interactive_only=True)
-                    print(json.dumps({"ok": True, "result": res, "snapshot_id": doc.snapshot_id, "snapshot": doc.format_text()}), flush=True)
-                elif cmd == "select_ref":
-                    res = tab.session.select_ref(str(req["ref"]), str(req.get("value", "")))
-                    doc = tab.session.snapshot(interactive_only=True)
-                    print(json.dumps({"ok": True, "result": res, "snapshot_id": doc.snapshot_id, "snapshot": doc.format_text()}), flush=True)
-                elif cmd == "verify":
-                    ok, detail = verify_task(tab, req["task_id"])
-                    print(json.dumps({"ok": True, "passed": ok, "detail": detail}), flush=True)
-                else:
-                    print(json.dumps({"ok": False, "error": f"unknown cmd {cmd}"}), flush=True)
-            except Exception as exc:
+                handler = handlers.get(str(cmd))
+                resp = handler(req) if handler else {"ok": False, "error": f"unknown cmd {cmd}"}
+                print(json.dumps(resp), flush=True)
+            except Exception as exc:  # health: allow BLE001 -- JSON-RPC boundary returns structured errors to client
                 doc_text = ""
                 snap_id = ""
                 try:
                     doc = tab.session.snapshot(interactive_only=True)
                     doc_text = doc.format_text()
                     snap_id = doc.snapshot_id
-                except Exception:
-                    pass
+                except (RuntimeError, OSError, LookupError):
+                    doc_text = ""
                 print(
                     json.dumps(
                         {

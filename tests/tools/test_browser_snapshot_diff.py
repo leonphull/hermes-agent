@@ -318,7 +318,7 @@ def test_cdp_snapshot_session_click_type_select_and_stale_ref_after_navigation()
     assert "Checkout" not in selected["diff"]
 
     # Click e3 -> modal opens, diff shows added Confirm Order button
-    clicked = session.click_ref("e3")
+    clicked = session.click_ref("e3", allow_sensitive=True)
     assert clicked["action"] == "click"
     assert clicked["coordinates"] == [60.0, 40.0]
     assert '+ [e4] button "Confirm Order" (focused)' in clicked["diff"]
@@ -358,7 +358,7 @@ def test_browser_use_shot_install_wires_snapshot_helpers_without_clobbering_user
     clean_helpers = SimpleNamespace(cdp=page.cdp, current_tab=page.current_tab)
     install_snapshot_helpers(clean_helpers)
     clean_helpers.ax_snapshot()
-    res = clean_helpers.click_ref("e3")
+    res = clean_helpers.click_ref("e3", allow_sensitive=True)
     assert res["action"] == "click"
     assert "Confirm Order" in res["diff"]
 
@@ -437,7 +437,7 @@ def test_missing_identity_detached_and_occluded_refs_never_click(failure):
     session.snapshot()
     acting = True
     with pytest.raises((StaleRefError, RuntimeError), match="identity|available|occluded"):
-        session.click_ref("e3")
+        session.click_ref("e3", allow_sensitive=True)
     assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
 
 
@@ -547,7 +547,7 @@ def test_click_descendant_hit_is_allowed_and_remote_handles_are_released():
 
     session = CdpSnapshotSession(cdp, page.current_tab)
     session.snapshot()
-    assert session.click_ref("e3")["action"] == "click"
+    assert session.click_ref("e3", allow_sensitive=True)["action"] == "click"
     released = [p["objectId"] for m, p in page.calls if m == "Runtime.releaseObject"]
     assert released == ["obj-103", "obj-999"] * 2
 
@@ -597,7 +597,7 @@ def test_hover_retargeting_does_not_dispatch_a_mouse_press():
     session = CdpSnapshotSession(cdp, page.current_tab)
     session.snapshot()
     with pytest.raises((RuntimeError, StaleRefError), match="intercepted|changed"):
-        session.click_ref("e3")
+        session.click_ref("e3", allow_sensitive=True)
     assert [p["type"] for m, p in page.calls if m == "Input.dispatchMouseEvent"] == ["mouseMoved"]
 
 
@@ -634,7 +634,7 @@ def test_same_url_reload_with_identical_ax_tree_reports_document_change():
 
     session = CdpSnapshotSession(cdp, page.current_tab)
     before = session.snapshot()
-    result = session.click_ref("e3")
+    result = session.click_ref("e3", allow_sensitive=True)
     assert result["navigated"] and result["has_changes"]
     assert "document generation changed" in result["diff"]
     assert "(no changes)" not in result["diff"]
@@ -689,3 +689,183 @@ def test_oopif_route_must_prove_its_own_frame_even_if_main_has_the_old_loader(om
         session.type_ref("f1e1", "do not insert")
     assert "DOM.focus" not in route_calls
     assert "Input.insertText" not in route_calls
+
+
+def test_type_ref_brings_unfocused_tab_to_front_and_still_rejects_focus_steal():
+    page = _FakeCdpPage()
+    tab_focused = False
+
+    def cdp(method, **params):
+        nonlocal tab_focused
+        if method == "Page.bringToFront":
+            tab_focused = True
+            return {}
+        if method == "Runtime.callFunctionOn" and "root.activeElement" in params["functionDeclaration"]:
+            if not tab_focused:
+                return {"result": {}}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    res = session.type_ref("e1", "unfocused-tab@example.com")
+    assert res["action"] == "type"
+    assert page.email == "unfocused-tab@example.com"
+    assert tab_focused is True
+
+    # Focus-stealing trap after Page.bringToFront must still fail closed with StaleRefError
+    page2 = _FakeCdpPage()
+    tab2_focused = False
+
+    def steal_cdp(method, **params):
+        nonlocal tab2_focused
+        if method == "Page.bringToFront":
+            tab2_focused = True
+            return {}
+        if method == "DOM.focus":
+            page2.focused = 102  # decoy steals focus
+            return {}
+        if method == "Runtime.callFunctionOn" and "root.activeElement" in params["functionDeclaration"]:
+            if not tab2_focused:
+                return {"result": {}}
+        return page2.cdp(method, **params)
+
+    session2 = CdpSnapshotSession(steal_cdp, page2.current_tab)
+    session2.snapshot()
+    with pytest.raises(StaleRefError, match="focus moved to another element"):
+        session2.type_ref("e1", "TOP-SECRET")
+    assert page2.email == ""
+
+
+def test_click_ref_detached_box_model_raises_stale_ref_error():
+    page = _FakeCdpPage()
+
+    def cdp(method, **params):
+        if method == "DOM.getBoxModel":
+            raise RuntimeError("CDP DOM.getBoxModel failed: Could not compute box model.")
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    with pytest.raises(StaleRefError, match="detached or has no box model"):
+        session.click_ref("e3", allow_sensitive=True)
+    assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
+
+
+def test_build_ax_snapshot_non_interactive_keeps_table_cells_and_aggregates_static_text():
+    raw_nodes = [
+        _ax_node("1", "RootWebArea", "Conflicts", backend_id=1, child_ids=["2"]),
+        _ax_node("2", "table", "", backend_id=2, child_ids=["3"]),
+        _ax_node("3", "row", "", backend_id=3, child_ids=["4", "5"]),
+        _ax_node("4", "cell", "", backend_id=4, child_ids=["4a"]),
+        _ax_node("4a", "StaticText", "NARABLD", backend_id=5),
+        _ax_node("5", "cell", "82%", backend_id=6),
+    ]
+    doc_full = build_ax_snapshot(
+        raw_nodes, target_id="t1", frame_id="f1", document_generation=1, interactive_only=False
+    )
+    txt = doc_full.format_text()
+    assert 'cell "NARABLD"' in txt
+    assert 'cell "82%"' in txt
+
+    doc_interactive = build_ax_snapshot(
+        raw_nodes, target_id="t1", frame_id="f1", document_generation=1, interactive_only=True
+    )
+    assert "NARABLD" not in doc_interactive.format_text()
+
+
+def test_qualified_ref_helper_resolves_strictly_across_snapshots():
+    page = _FakeCdpPage()
+    session = CdpSnapshotSession(page.cdp, page.current_tab)
+    doc1 = session.snapshot()
+    q = doc1.qualified_ref("e1")
+    assert q == f"{doc1.snapshot_id}:e1"
+    res = session.type_ref(q, "qualified@example.com")
+    assert res["action"] == "type"
+    assert page.email == "qualified@example.com"
+
+
+def test_click_ref_on_option_returns_select_ref_guidance_without_mouse_dispatch():
+    page = _FakeCdpPage()
+    option_nodes = [
+        _ax_node("1", "combobox", "Variant", value="Matte", backend_id=201),
+        _ax_node("2", "option", "Gold Pro - 69.00 EUR", backend_id=202),
+    ]
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": option_nodes}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    with pytest.raises(RuntimeError, match="use select_ref"):
+        session.click_ref("e2")
+    assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
+
+
+def test_select_ref_supports_unique_label_fallback_and_lists_valid_options_on_mismatch():
+    page = _FakeCdpPage()
+
+    def cdp(method, **params):
+        if method == "Runtime.callFunctionOn" and params.get("objectId") == "obj-102":
+            arg = str((params.get("arguments") or [{"value": ""}])[0]["value"])
+            if arg in ("DE", "Germany (DPMA)"):
+                page.country = "DE"
+                return {"result": {"value": {"ok": True, "selected": "DE"}}}
+            return {
+                "result": {
+                    "value": {
+                        "ok": False,
+                        "reason": "option-not-found",
+                        "available": ["DE (Germany (DPMA))", "EU (EUIPO)"],
+                    }
+                }
+            }
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    ok_res = session.select_ref("e2", "Germany (DPMA)")
+    assert ok_res["action"] == "select"
+    assert ok_res["value"] == "DE"
+
+    with pytest.raises(RuntimeError, match=r"Available options: \[DE \(Germany \(DPMA\)\), EU \(EUIPO\)\]"):
+        session.select_ref("e2", "Unknown Country")
+
+
+@pytest.mark.parametrize(
+    "label,expected_pattern",
+    [
+        ("Auschecken", "auschecken"),
+        ("Proceed to Checkout", "checkout"),
+        ("Jetzt kaufen", "jetzt kaufen"),
+        ("Zahlungspflichtig bestellen", "zahlungspflichtig bestellen"),
+        ("Place Order", "place order"),
+        ("Send Email", "send email"),
+        ("Formular absenden", "absenden"),
+        ("Permanently Delete Account", "permanently delete"),
+        ("Konto endgültig löschen", "endgültig löschen"),
+    ],
+)
+def test_sensitive_action_guard_blocks_high_stakes_targets_until_confirmed(label, expected_pattern):
+    page = _FakeCdpPage()
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": [_ax_node("3", "button", label, backend_id=103)]}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+
+    blocked = session.click_ref("e1")
+    assert blocked["blocked"] is True
+    assert blocked["requires_confirmation"] is True
+    assert blocked["matched_pattern"] == expected_pattern
+    assert blocked["has_changes"] is False
+    assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
+
+    confirmed = session.click_ref("e1", allow_sensitive=True)
+    assert confirmed.get("blocked") is not True
+    assert confirmed["action"] == "click"
+    assert any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
