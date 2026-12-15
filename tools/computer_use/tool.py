@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
 from hermes_dir_acl import make_user_dir
 
 from agent.image_eviction_policy import image_dimensions_from_bytes
+from tools.orbit_safety_gate import check_mutation_allowed, desktop_confirmation
 from tools.computer_use.backend import ActionResult, CaptureResult, ComputerUseBackend, UIElement
 from tools.computer_use.cua_backend_parse import _positive_int
 
@@ -307,6 +308,13 @@ def _shutdown_backend_atexit() -> None:
         _stop_backend(backend, call_lock, lambda e: logger.debug("cua-driver atexit teardown failed: %s", e))
 
 # ── Dispatch ────────────────────────────────────────────────────────────────
+def _orbit_action_refusal(action: str) -> str | None:
+    spec = _ACTIONS.get(action)
+    if spec and spec.destructive and (blocked := check_mutation_allowed()):
+        return json.dumps(blocked)
+    return None
+
+
 def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     """Main entry point (tools.registry): a JSON string (text-only) or a dict marked `_multimodal`. Order: hard
     blocks (_reject_unsafe) -> approval scopes (destructive action, then 'bring_to_front' — persistent focus is a
@@ -314,6 +322,8 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     action = (args.get("action") or "").strip().lower()
     if not action:
         return json.dumps({"error": "missing `action`"})
+    if refused := _orbit_action_refusal(action):
+        return refused
     session_id = str(kwargs.get("session_id") or "")  # approval-state / daemon-mode isolation key
     # Bot Desktop lease: while a human drives the screen every action, capture included, is refused.
     from bots.desktop import lease as _bd_lease
@@ -349,7 +359,7 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
                 if configured_backend_name() == DEFAULT_BACKEND else {})
         return json.dumps({"error": f"computer_use backend unavailable: {e}", **hint})
     try:
-        with call:
+        with call, desktop_confirmation(args.get("confirmation_id")):
             # Re-check under the dispatch lock: approval, backend start-up and lock waits above can take
             # seconds, and a human may have taken over meanwhile. A result produced after such a flip is
             # discarded too — it may picture what they typed.
@@ -368,6 +378,8 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
                         "A human took over this desktop while the action ran; its result was discarded. "
                         "Tell the user what you need and re-capture once they hand back.")
             _fence()  # input actions never receive fence=; refuse before the device op starts
+            if refused := _orbit_action_refusal(action):
+                return refused
             result = _dispatch(backend, action, args, fence=_fence, session_id=session_id or None)
             _fence()
             return result
@@ -568,6 +580,8 @@ def _present(**fields: Any) -> dict[str, Any]:
     return {k: v for k, v in fields.items() if v}  # only the truthy optional fields, in the given order
 
 def _action_payload(res: ActionResult) -> dict[str, Any]:
+    if res.meta.get("requires_confirmation") or res.meta.get("blocked_by") == "ask_mode_read_only":
+        return {"action": res.action, **res.meta}
     # cua-driver's structured verdict fields only when returned (None = old driver). ok is transport success;
     # effect/escalation are the semantic verdict.
     return {"ok": res.ok, "action": res.action, **_present(message=res.message),

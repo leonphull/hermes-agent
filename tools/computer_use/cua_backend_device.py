@@ -128,7 +128,9 @@ class _DeviceCuaSession(_CuaDriverSession):
             return refusal
         if not self._started:
             self.start()
-        started = (self._capture_generation, self._local_fence())
+        started = self._safety_stamp()
+        if refusal := self._authorize_input(name, args, started):
+            return refusal
         try:
             result = self._call_tool_via_cli(name, args, timeout)
         except Exception:
@@ -137,6 +139,7 @@ class _DeviceCuaSession(_CuaDriverSession):
             raise
         if name == "start_session" and result.get("isError") is not True and isinstance(args.get("session"), str):
             self._declared_session_id = args["session"]
+        self._remember_desktop_targets(name, args, result, started)
         self._update_capture_guard_from_result(name, result, started)
         return result
 

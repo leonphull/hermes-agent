@@ -20,7 +20,10 @@ from typing import Any, Dict, List, Optional
 from hermes_cli._subprocess_compat import windows_hide_flags
 from tools.computer_use import cua_backend_driver as _driver
 from tools.computer_use.cua_backend_parse import _extract_tool_result, _mcp_field, _tool_envelope
-from tools.computer_use.cua_safety import read_local_fence, record_pointer_motion, valid_capture
+from tools.computer_use.cua_observation import (
+    DesktopCapture, authorize_desktop_input, capture_desktop_targets, valid_capture,
+)
+from tools.computer_use.cua_safety import check_execution_allowed, read_local_fence, record_pointer_motion
 
 logger = logging.getLogger("tools.computer_use.cua_backend")
 
@@ -271,6 +274,7 @@ class _CuaDriverSession:
     _uses_local_fence = True
     _capture_generation = 0
     _fresh_fence_generation = ""
+    _desktop_capture: DesktopCapture | None = None
     _paused = False
     _locked = False
     _capture_required = False
@@ -459,8 +463,8 @@ class _CuaDriverSession:
             raise RuntimeError("cua-driver session is not initialized")
         if name not in self._INPUT_ACTION_TOOLS:
             return _extract_tool_result(await session.call_tool(name, args))
-        if started != self._safety_stamp():
-            return _guard_refusal(name, "fresh_capture_required", "The safety fence changed before input was sent.")
+        if (refusal := self._authorize_input(name, args, started)) is not None:
+            return refusal
         if self._uses_local_fence and name in {"click", "double_click", "drag", "scroll"}:
             screen_global = args.get("window_id") is None
             if name == "drag":
@@ -482,6 +486,8 @@ class _CuaDriverSession:
 
     async def _run_guarded_input(self, session: Any, name: str, args: dict[str, Any],
                                  started: _SafetyStamp) -> dict[str, Any]:
+        if started != self._safety_stamp() or check_execution_allowed(local=False):
+            return _guard_refusal(name, "fresh_capture_required", "The safety policy changed before input was sent.")
         shutdown = self._shutdown_event
         receipt = _InputReceipt()
         token = _INPUT_RECEIPT.set(receipt)
@@ -494,7 +500,7 @@ class _CuaDriverSession:
                 # Electron publishes fence changes across processes; the generation also catches
                 # a pause followed by resume between polls, including while a result is arriving.
                 await asyncio.wait((request,), timeout=0.05)
-                if started != self._safety_stamp():
+                if started != self._safety_stamp() or check_execution_allowed(local=False):
                     return await self._abort_input(session, name, receipt, request, shutdown)
                 if request.done():
                     return _extract_tool_result(request.result())
@@ -675,7 +681,7 @@ class _CuaDriverSession:
         self._capture_generation += 1
         self._paused = True
         self._capture_required = True
-        self._capture_required_reason = reason
+        self._capture_required_reason = "keyboard_takeover" if reason == "user_input" else reason
 
     def resume(self) -> None:
         """Clear local pause while keeping the fresh-capture requirement armed."""
@@ -717,10 +723,34 @@ class _CuaDriverSession:
     def capture_required(self) -> bool:
         return bool(getattr(self, "_capture_required", False))
 
+    def _remember_desktop_targets(self, name: str, args: dict[str, Any], result: dict[str, Any],
+                                  started: _SafetyStamp) -> None:
+        if name in self._CAPTURE_TOOLS:
+            self._desktop_capture = None
+            if name == "get_window_state" and started == self._safety_stamp() and valid_capture(result):
+                self._desktop_capture = capture_desktop_targets(args, result)
+
+    def _authorize_input(self, name: str, args: dict[str, Any], started: _SafetyStamp) -> dict[str, Any] | None:
+        if name not in self._INPUT_ACTION_TOOLS:
+            return None
+        if refusal := self._check_input_guard(name):
+            return refusal
+        if started != self._safety_stamp():
+            return _guard_refusal(name, "fresh_capture_required", "The safety fence changed before input was sent.")
+        if blocked := authorize_desktop_input(name, args, self._desktop_capture, started):
+            message = "Desktop input requires verified human approval for this exact action."
+            return _tool_envelope(message, [], {**blocked, "message": message, "operation": name}, True, [])
+        if started != self._safety_stamp():
+            return _guard_refusal(name, "fresh_capture_required", "The safety fence changed before input was sent.")
+        return None
+
     def _check_input_guard(self, name: str) -> Optional[dict[str, Any]]:
         """Refuse input actions while locked/paused or until a fresh capture runs."""
         if name not in self._INPUT_ACTION_TOOLS:
             return None
+        if blocked := check_execution_allowed(local=False):
+            message = "Orbit Ask mode does not allow desktop input."
+            return _tool_envelope(message, [], {**blocked, "message": message, "operation": name}, True, [])
         state, generation = self._local_fence()
         if state != "active":
             return _guard_refusal(name, "cua_paused" if state == "paused" else "cua_locked",
@@ -808,6 +838,7 @@ class _CuaDriverSession:
                 logger.warning("cua-driver MCP transport failed on %s (%s); "
                                "falling back to CLI transport", name, e)
                 cli_res = self._call_tool_via_cli(name, args, timeout)
+                self._remember_desktop_targets(name, args, cli_res, started)
                 self._update_capture_guard_from_result(name, cli_res, started)
                 return cli_res
             if not self._is_closed_session_error(e):
@@ -831,5 +862,6 @@ class _CuaDriverSession:
                     result = self._bridge.run(self._call_tool_async(name, args, started), timeout=timeout)
         elif name == "end_session" and ok and declared_id == self._declared_session_id:
             self._declared_session_id = None
+        self._remember_desktop_targets(name, args, result, started)
         self._update_capture_guard_from_result(name, result, started)
         return result

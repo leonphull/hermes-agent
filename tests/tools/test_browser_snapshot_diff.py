@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from tools.orbit_safety_gate import record_human_approval
 from tools.browser_snapshot_cdp import CdpSnapshotSession, install_snapshot_helpers
 from tools.browser_snapshot_diff import (
     RefNotFoundError,
@@ -222,6 +223,13 @@ def test_action_plus_diff_reports_only_added_removed_changed_and_focus():
     assert noop.format_text() == "(no changes)"
 
 
+def _approve_checkout(session):
+    blocked = session.click_ref("e3")
+    confirmation_id = blocked["confirmation_id"]
+    assert record_human_approval(confirmation_id)
+    return confirmation_id
+
+
 class _FakeCdpPage:
     """Minimal in-memory CDP server simulating AX tree, DOM box/focus, input, and navigation."""
 
@@ -318,7 +326,7 @@ def test_cdp_snapshot_session_click_type_select_and_stale_ref_after_navigation()
     assert "Checkout" not in selected["diff"]
 
     # Click e3 -> modal opens, diff shows added Confirm Order button
-    clicked = session.click_ref("e3", allow_sensitive=True)
+    clicked = session.click_ref("e3", confirmation_id=_approve_checkout(session))
     assert clicked["action"] == "click"
     assert clicked["coordinates"] == [60.0, 40.0]
     assert '+ [e4] button "Confirm Order" (focused)' in clicked["diff"]
@@ -358,7 +366,7 @@ def test_browser_use_shot_install_wires_snapshot_helpers_without_clobbering_user
     clean_helpers = SimpleNamespace(cdp=page.cdp, current_tab=page.current_tab)
     install_snapshot_helpers(clean_helpers)
     clean_helpers.ax_snapshot()
-    res = clean_helpers.click_ref("e3", allow_sensitive=True)
+    res = clean_helpers.click_ref("e3", confirmation_id=_approve_checkout(clean_helpers.snapshot_session))
     assert res["action"] == "click"
     assert "Confirm Order" in res["diff"]
 
@@ -437,7 +445,7 @@ def test_missing_identity_detached_and_occluded_refs_never_click(failure):
     session.snapshot()
     acting = True
     with pytest.raises((StaleRefError, RuntimeError), match="identity|available|occluded"):
-        session.click_ref("e3", allow_sensitive=True)
+        session.click_ref("e3", confirmation_id=_approve_checkout(session))
     assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
 
 
@@ -547,9 +555,10 @@ def test_click_descendant_hit_is_allowed_and_remote_handles_are_released():
 
     session = CdpSnapshotSession(cdp, page.current_tab)
     session.snapshot()
-    assert session.click_ref("e3", allow_sensitive=True)["action"] == "click"
+    assert session.click_ref("e3", confirmation_id=_approve_checkout(session))["action"] == "click"
     released = [p["objectId"] for m, p in page.calls if m == "Runtime.releaseObject"]
-    assert released == ["obj-103", "obj-999"] * 2
+    assert released.count("obj-999") == 2
+    assert sorted(released) == sorted(f"obj-{p['backendNodeId']}" for m, p in page.calls if m == "DOM.resolveNode")
 
 
 def test_deleted_ordinal_is_retired_even_if_it_returns_after_a_gap():
@@ -597,7 +606,7 @@ def test_hover_retargeting_does_not_dispatch_a_mouse_press():
     session = CdpSnapshotSession(cdp, page.current_tab)
     session.snapshot()
     with pytest.raises((RuntimeError, StaleRefError), match="intercepted|changed"):
-        session.click_ref("e3", allow_sensitive=True)
+        session.click_ref("e3", confirmation_id=_approve_checkout(session))
     assert [p["type"] for m, p in page.calls if m == "Input.dispatchMouseEvent"] == ["mouseMoved"]
 
 
@@ -634,7 +643,7 @@ def test_same_url_reload_with_identical_ax_tree_reports_document_change():
 
     session = CdpSnapshotSession(cdp, page.current_tab)
     before = session.snapshot()
-    result = session.click_ref("e3", allow_sensitive=True)
+    result = session.click_ref("e3", confirmation_id=_approve_checkout(session))
     assert result["navigated"] and result["has_changes"]
     assert "document generation changed" in result["diff"]
     assert "(no changes)" not in result["diff"]

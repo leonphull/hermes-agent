@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from tests.tools.test_browser_snapshot_diff import _FakeCdpPage, _ax_node
+from tests.tools.test_browser_snapshot_diff import _FakeCdpPage, _approve_checkout, _ax_node
+from tools.orbit_safety_gate import record_human_approval
 from tools.browser_snapshot_cdp import CdpSnapshotSession, record_pointer_motion
 from tools.browser_snapshot_diff import StaleRefError, build_ax_snapshot, match_sensitive_action
 
@@ -67,7 +68,7 @@ def test_click_ref_detached_box_model_raises_stale_ref_error():
     session = CdpSnapshotSession(cdp, page.current_tab)
     session.snapshot()
     with pytest.raises(StaleRefError, match="detached or has no box model"):
-        session.click_ref("e3", allow_sensitive=True)
+        session.click_ref("e3", confirmation_id=_approve_checkout(session))
     assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
 
 
@@ -208,13 +209,14 @@ def test_sensitive_action_guard_blocks_high_stakes_targets_until_confirmed(label
     assert blocked["has_changes"] is False
     assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
 
-    confirmed = session.click_ref("e1", allow_sensitive=True)
+    assert record_human_approval(blocked["confirmation_id"])
+    confirmed = session.click_ref("e1", confirmation_id=blocked["confirmation_id"])
     assert confirmed.get("blocked") is not True
     assert confirmed["action"] == "click"
     assert any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
 
 
-def test_advisory_sensitive_guard_rechecks_live_dom_label_after_hover():
+def test_sensitive_guard_rechecks_live_dom_label_after_hover():
     page = _FakeCdpPage()
     hovered = {"done": False}
 
@@ -231,7 +233,6 @@ def test_advisory_sensitive_guard_rechecks_live_dom_label_after_hover():
     session.snapshot()
     blocked = session.click_ref("e1")
     assert blocked["blocked"] is True
-    assert blocked["advisory"] is True
     assert blocked["requires_confirmation"] is True
     assert blocked["matched_pattern"] == "jetzt kaufen"
     assert not any(m == "Input.dispatchMouseEvent" and p.get("type") == "mousePressed" for m, p in page.calls)
@@ -612,7 +613,7 @@ def test_ref_actions_publish_best_effort_screen_cursor(monkeypatch, tmp_path, ac
     session = CdpSnapshotSession(cdp, page.current_tab, pointer_home=home)
     session.snapshot()
     if action == "click":
-        assert session.click_ref("e3", allow_sensitive=True)["coordinates"] == [60, 40]
+        assert session.click_ref("e3", confirmation_id=_approve_checkout(session))["coordinates"] == [60, 40]
         press, release = [i for i, (method, p) in enumerate(events)
                           if method == "Input.dispatchMouseEvent" and p["type"] != "mouseMoved"]
         assert events[press - 1][0] == "DOM.getNodeForLocation"
