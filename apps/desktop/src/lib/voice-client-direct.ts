@@ -369,6 +369,11 @@ function xaiSttForm(audio: Blob, stt: DirectSttConfig): FormData {
  */
 export async function transcribeAudioClientDirect(audio: Blob, owner?: ResolvedOwner): Promise<null | string> {
   const config = await (owner ? fetchVoiceClientConfigFor(owner) : fetchVoiceClientConfig())
+  return transcribeAudioWithConfig(audio, config)
+}
+
+/** Execute the already resolved owner config without re-reading ambient routing. */
+export async function transcribeAudioWithConfig(audio: Blob, config: null | VoiceClientConfig): Promise<null | string> {
   const stt = config?.stt
 
   if (!stt || stt.mode !== 'direct') {

@@ -1,4 +1,4 @@
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, render, renderHook } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,6 +9,7 @@ import { useComposerVoice } from './use-composer-voice'
 
 const mocks = vi.hoisted(() => ({
   conversationEnabled: [] as boolean[],
+  conversationOptions: null as null | { onSubmit: (text: string) => Promise<void>; onUserSpeech?: () => void; externalSpeech?: boolean; pendingResponse: () => unknown },
   dictate: vi.fn(),
   endConversation: vi.fn(async () => undefined)
 }))
@@ -26,7 +27,9 @@ vi.mock('./use-voice-recorder', () => ({
 }))
 
 vi.mock('./use-voice-conversation', () => ({
-  useVoiceConversation: ({ enabled }: { enabled: boolean }) => {
+  useVoiceConversation: (options: { enabled: boolean; onSubmit: (text: string) => Promise<void>; onUserSpeech?: () => void; externalSpeech?: boolean; pendingResponse: () => unknown }) => {
+    const { enabled } = options
+    mocks.conversationOptions = options
     mocks.conversationEnabled.push(enabled)
 
     return { end: mocks.endConversation, start: vi.fn(), status: 'idle' }
@@ -144,6 +147,28 @@ afterEach(() => {
 })
 
 describe('composer voice shortcuts', () => {
+  it('routes HUD capture through the final-transcript pipeline and cancels at speech onset', async () => {
+    const dispatchHudTranscript = vi.fn(async () => ({
+      route: 'session.redirect' as const, text: 'Change direction', modality: 'voice' as const, discardedQueuedActions: true
+    }))
+    const onSubmit = vi.fn(async () => true)
+    const { result } = renderHook(() => useComposerVoice({
+      hudMode: true, dispatchHudTranscript, busy: true, clearDraft: vi.fn(), disabled: false,
+      focusInput: vi.fn(), insertText: vi.fn(), onSubmit, onTranscribeAudio: vi.fn(),
+      sessionId: 'owner-runtime', sessionKey: 'owner-stored', target: 'main'
+    }))
+    expect(mocks.conversationOptions?.externalSpeech).toBe(true)
+    expect(mocks.conversationOptions?.pendingResponse()).toBeNull()
+    act(() => mocks.conversationOptions?.onUserSpeech?.())
+    expect(result.current.hudPipeline.getState().phase).toBe('listening')
+    await act(async () => { await mocks.conversationOptions?.onSubmit('Change direction') })
+    expect(dispatchHudTranscript).toHaveBeenCalledWith({
+      text: 'Change direction', isFinal: true, source: 'whisper-clip'
+    })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(result.current.hudPipeline.getState().phase).toBe('thinking')
+  })
+
   it('dictates only on the active visible target and ignores a disabled target', async () => {
     renderComposers(
       <>

@@ -985,6 +985,16 @@ export const zhHantSettings = {
       settingsFailed: '無法讀取或儲存「指向並對話」設定。',
       retry: '重試'
     },
+    hudVoice: {
+      listening: '聆聽中',
+      thinking: '思考中',
+      speaking: '朗讀中',
+      stopSpeaking: '停止朗讀',
+      dismissCard: '關閉',
+      cardDraft: '草稿',
+      cardQuestion: '問題',
+      cardSummary: '摘要'
+    },
     quickEntry: {
       enabledTitle: '快速輸入',
       enabledDesc: '用全域快速鍵在任何地方喚出一個小輸入框，無需開啟 Hermes 即可送出提示。',

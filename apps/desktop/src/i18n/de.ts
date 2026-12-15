@@ -1784,6 +1784,16 @@ export const deOverrides = {
       settingsFailed: 'Die Einstellungen für Point and Chat konnten nicht gelesen oder gespeichert werden.',
       retry: 'Erneut versuchen'
     },
+    hudVoice: {
+      listening: 'Hört zu',
+      thinking: 'Denkt nach',
+      speaking: 'Spricht',
+      stopSpeaking: 'Sprechen stoppen',
+      dismissCard: 'Schließen',
+      cardDraft: 'Entwurf',
+      cardQuestion: 'Frage',
+      cardSummary: 'Zusammenfassung'
+    },
     quickEntry: {
       enabledTitle: 'Schnelleingabe',
       enabledDesc:

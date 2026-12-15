@@ -14,6 +14,9 @@ import { clipboardMediaDrops } from '@/app/chat/hooks/use-composer-actions'
 import { useTourMarker } from '@/app/chat/tour-marker'
 import { useHudComposerDrag } from '@/app/hud/composer-drag'
 import { HudComposerChrome, usePointedComposer } from '@/app/hud/pointed-context'
+import { hudBusyInputMode, useHudInput } from '@/app/hud/use-hud-input'
+import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
+import { resolveHudVoiceStop } from '@/app/hud/voice-indicator'
 import { ComposerSurfaceBacking } from '@/app/redesign/composer-surface-backing'
 import { composerFloatingStrip, composerInputBacking, composerSurfaceRing } from '@/components/chat/composer-dock'
 import { useSetupChatView } from '@/components/onboarding/first-run/assembly'
@@ -443,7 +446,7 @@ export function ChatBar({
   onPickFolders,
   onPickImages,
   onRemoveAttachment,
-  onSteer,
+  onSteer: onSteerProp,
   onSteerHidden,
   onStartVoiceChat,
   onSubmit: onSubmitProp,
@@ -466,7 +469,8 @@ export function ChatBar({
   })
 
   // Voice-stop interception + contributed middleware wrap every send.
-  const { onSubmit, voiceStopRef } = useMiddlewareSubmit(onSubmitProp)
+  const { onSubmit: middlewareSubmit, voiceStopRef } = useMiddlewareSubmit(onSubmitProp)
+  const hudBargeInRef = useRef<() => void>(() => {})
 
   // Which live composer this instance IS (main | tile) — its attachment set,
   // focus-bus key, and awaiting-input edge. Main scope = the legacy globals.
@@ -496,6 +500,11 @@ export function ChatBar({
   const awaitingInput = useStore(scope.$awaitingInput)
   const blockingPrompt = useStore(useMemo(() => sessionBlockingPrompt(sessionId ?? null), [sessionId]))
   const activeQueueSessionKey = useComposerQueueScopeKey(queueSessionKey, sessionId, freshDraftKey)
+  const hudInput = useHudInput({
+    enabled: hudMode, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
+    onBargeIn: () => hudBargeInRef.current()
+  })
+  const { submit: onSubmit, steer: onSteer } = hudInput
   const guidedChat = useSetupChatView()
   const statusDrawer = useStatusDrawer(activeQueueSessionKey, { compact: compactSheet.enabled, setupChat: guidedChat })
   const { codingDrawerId, collapsed: statusDrawerCollapsed, statusDrawerId, toggle: toggleStatusDrawer } = statusDrawer
@@ -715,7 +724,7 @@ export function ChatBar({
   // The submit engine — the orchestration seam where draft + queue meet. Owns
   // the submit decision tree, the send-with-restore primitive, and steer.
   const { queueDraft, steerDraft, submitDraft } = useComposerSubmit({
-    busyInputMode,
+    busyInputMode: hudBusyInputMode(hudMode, busyInputMode),
     activeQueueSessionKey,
     activeQueueSessionKeyRef,
     attachments,
@@ -1418,8 +1427,12 @@ export function ChatBar({
     stopAndSend,
     voiceActivityState,
     voiceConversationActive,
-    voiceStatus
+    voiceStatus,
+    hudVoicePhase,
+    hudPipeline
   } = useComposerVoice({
+    hudMode,
+    dispatchHudTranscript: event => hudInput.dispatch(event, { voiceTurn: true }).then(result => result.decision),
     busy,
     clearDraft,
     disabled: composerControlsDisabled,
@@ -1436,6 +1449,12 @@ export function ChatBar({
     // silent take sends only what the person already typed — never `submitDraft()` on an empty
     // draft, which mid-run cancels the turn and idle drains the queue.
     onTranscriptAndSend: text => {
+      if (hudMode) {
+        void hudPipeline.pushTranscript({ text, isFinal: true, source: 'whisper-clip' }).catch(error =>
+          reportHudVoiceError(error)
+        )
+        return
+      }
       const spoken = text.trim()
 
       if (spoken) {
@@ -1457,6 +1476,8 @@ export function ChatBar({
     sessionHandoff: newSessionDraftAnnouncedFor(activeQueueSessionKey),
     target: scope.target
   })
+
+  hudBargeInRef.current = () => hudPipeline.bargeIn('typing')
 
   // Global Esc-to-cancel when the chat (not the composer input) has focus. A recording
   // dictation owns Escape first; otherwise this is the Stop-button halt (parks the queue).
@@ -1786,7 +1807,15 @@ export function ChatBar({
                   )}
                   data-slot="composer-fade"
                 >
-                  <HudComposerChrome hudMode={hudMode} pointed={pointed} />
+                  <HudComposerChrome
+                    hudMode={hudMode}
+                    onStopVoice={() => {
+                      hudPipeline.bargeIn('escape')
+                      resolveHudVoiceStop(voiceConversationActive, voiceStatus, endConversation, cancelDictation)?.()
+                    }}
+                    pointed={pointed}
+                    voicePhase={hudVoicePhase}
+                  />
                   {/* Contribution seams: banners above, a row below, inline
                     additions beside the "+" menu and before the controls.
                     All four render nothing until something contributes. */}
