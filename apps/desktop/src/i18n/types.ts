@@ -1148,6 +1148,21 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       thisDevice: string
       thisMac: string
       grantPermission: string
+      permissionGuide: {
+        appEntryLabel: string
+        openSystemSettings: string
+        revealInFinder: string
+        revealApp: string
+        done: string
+        stepMacOpen: string
+        stepMacToggle: string
+        stepMacDrag: string
+        stepMacScreenRestart: string
+        stepWinOpen: string
+        stepWinToggle: string
+        stepLinuxGrant: string
+        stepReturn: string
+      }
       screen: string
       accessibility: string
       microphone: string

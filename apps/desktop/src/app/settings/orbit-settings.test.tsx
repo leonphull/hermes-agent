@@ -145,7 +145,7 @@ it.each([
   await screen.findByText('Not granted')
   expect(screen.getByText(heading)).toBeTruthy()
   expect(screen.getByPlaceholderText(placeholder)).toBeTruthy()
-  expect(screen.queryAllByRole('button', { name: TRANSLATIONS.en.settings.orbit.grantPermission })).toHaveLength(platform === 'darwin' ? 2 : platform === 'win32' ? 1 : 0)
+  expect(screen.queryAllByRole('button', { name: TRANSLATIONS.en.settings.orbit.grantPermission })).toHaveLength(2)
 })
 
 it('triggers one-click permission grant on darwin and refreshes on window focus', async () => {
@@ -175,4 +175,32 @@ it('triggers one-click permission grant on darwin and refreshes on window focus'
   await waitFor(() => expect(requestPermission).toHaveBeenCalledWith('microphone'))
   window.dispatchEvent(new Event('focus'))
   await waitFor(() => expect(getPermissions.mock.calls.length).toBeGreaterThanOrEqual(2))
+})
+
+it('shows exact app name and reveal button in guided permission dialog', async () => {
+  const revealApp = vi.fn(async () => true)
+  const requestPermission = vi.fn(async () => ({
+    accessibility: 'denied' as const,
+    microphone: 'granted' as const,
+    screen: 'denied' as const
+  }))
+  vi.stubGlobal('hermesDesktop', {
+    platform: 'darwin',
+    pointAndChat: {
+      getAppIdentity: vi.fn(async () => ({ appName: 'Electron', appPath: '/tmp/Electron.app', platform: 'darwin' as const })),
+      getPermissions: vi.fn(async () => ({ accessibility: 'denied', microphone: 'granted', screen: 'denied' })),
+      getSettings: vi.fn(async () => initial),
+      openAccessibilitySettings: vi.fn(async () => undefined),
+      requestPermission,
+      revealApp,
+      setSettings: vi.fn(async (patch: Partial<typeof initial>) => ({ ...initial, ...patch }))
+    }
+  })
+  render(<OrbitSettings />)
+  const grantButtons = await screen.findAllByRole('button', { name: 'Grant' })
+  fireEvent.click(grantButtons[0])
+  await waitFor(() => expect(requestPermission).toHaveBeenCalledWith('screen'))
+  expect(await screen.findByText('Electron')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Reveal in Finder' }))
+  await waitFor(() => expect(revealApp).toHaveBeenCalledOnce())
 })

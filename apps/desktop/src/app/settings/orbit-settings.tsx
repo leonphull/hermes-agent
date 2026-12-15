@@ -23,6 +23,7 @@ import type {
   PointAndChatStatus
 } from '../../../electron/point-and-chat'
 
+import { OrbitPermissionDialog, type OrbitPermissionKey } from './orbit-permission-dialog'
 import { ListRow, Pill, SettingsContent, SettingsSection, ToggleRow } from './primitives'
 import { SettingsCard, SettingsGroup, SettingsOverview } from './settings-card'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
@@ -97,18 +98,12 @@ function OrbitSelect<Value extends string>({
   )
 }
 
-function canRequestPermission(platform: NodeJS.Platform | undefined, key: keyof OrbitPermissions): boolean {
-  if (platform === 'darwin') {
-    return true
-  }
-  return platform === 'win32' && key === 'microphone'
-}
-
 function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: NodeJS.Platform }) {
   const { t } = useI18n()
   const copy = t.settings.orbit
   const [values, setValues] = useState<OrbitPermissions | null>(null)
-  const [requesting, setRequesting] = useState<keyof OrbitPermissions | null>(null)
+  const [requesting, setRequesting] = useState<OrbitPermissionKey | null>(null)
+  const [guideKey, setGuideKey] = useState<OrbitPermissionKey | null>(null)
 
   const refresh = useCallback(async () => {
     try {
@@ -135,7 +130,8 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
     }
   }, [refresh])
 
-  const request = async (key: keyof OrbitPermissions) => {
+  const request = async (key: OrbitPermissionKey) => {
+    setGuideKey(key)
     setRequesting(key)
     try {
       if (api.requestPermission) {
@@ -145,43 +141,52 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
         await refresh()
       }
     } catch {
-      // System settings handoff failure stays quiet; live status remains visible.
+      // System settings handoff failure stays quiet; the guided dialog stays open.
     } finally {
       setRequesting(null)
     }
   }
 
   return (
-    <OrbitGroup icon={Monitor} title={platform === 'darwin' ? copy.thisMac : copy.thisDevice}>
-      {permissions.map(key => {
-        const status = values?.[key] ?? 'unknown'
-        const showGrant = status !== 'granted' && canRequestPermission(platform, key)
-        return (
-          <ListRow
-            action={
-              <div className="flex flex-wrap items-center gap-2">
-                <Pill tone={status === 'granted' ? 'success' : status === 'denied' || status === 'restricted' ? 'warn' : 'muted'}>
-                  {copy.permissionStatus[status]}
-                </Pill>
-                {showGrant && (
-                  <Button
-                    loading={requesting === key}
-                    onClick={() => void request(key)}
-                    size="sm"
-                    variant="outline"
-                  >
-                    {copy.grantPermission}
-                  </Button>
-                )}
-              </div>
-            }
-            id={settingElementId(ids[key])}
-            key={key}
-            title={copy[key]}
-          />
-        )
-      })}
-    </OrbitGroup>
+    <>
+      <OrbitGroup icon={Monitor} title={platform === 'darwin' ? copy.thisMac : copy.thisDevice}>
+        {permissions.map(key => {
+          const status = values?.[key] ?? 'unknown'
+          return (
+            <ListRow
+              action={
+                <div className="flex flex-wrap items-center gap-2">
+                  <Pill tone={status === 'granted' ? 'success' : status === 'denied' || status === 'restricted' ? 'warn' : 'muted'}>
+                    {copy.permissionStatus[status]}
+                  </Pill>
+                  {status !== 'granted' && (
+                    <Button
+                      loading={requesting === key}
+                      onClick={() => void request(key)}
+                      size="sm"
+                      variant="outline"
+                    >
+                      {copy.grantPermission}
+                    </Button>
+                  )}
+                </div>
+              }
+              id={settingElementId(ids[key])}
+              key={key}
+              title={copy[key]}
+            />
+          )
+        })}
+      </OrbitGroup>
+      <OrbitPermissionDialog
+        api={api}
+        onOpenChange={open => { if (!open) { setGuideKey(null) } }}
+        onPermissionsChange={setValues}
+        permission={guideKey}
+        platform={platform}
+        status={guideKey ? (values?.[guideKey] ?? 'unknown') : 'unknown'}
+      />
+    </>
   )
 }
 

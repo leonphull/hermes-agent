@@ -984,6 +984,10 @@ export const zhHantSettings = {
       thisDevice: '此裝置',
       thisMac: '這部 Mac',
       grantPermission: '授權',
+      permissionGuide: {
+        appEntryLabel: '系統清單中的應用程式名稱', openSystemSettings: '打開系統設定', revealInFinder: '在 Finder 中顯示', revealApp: '顯示應用程式位置', done: '完成', stepMacOpen: '點擊「打開系統設定」進入隱私權與安全性。',
+        stepMacToggle: '開啟 {app} 右側的開關。', stepMacDrag: '清單中未顯示？點擊「在 Finder 中顯示」，在設定中按 + 並拖入 {app}。', stepMacScreenRestart: '若 macOS 提示，請重新啟動一次 {app} 以永久套用。', stepWinOpen: '打開 Windows 隱私權設定。', stepWinToggle: '允許桌面應用程式存取 {app} 所需權限。', stepLinuxGrant: '出現提示時允許 {app} 的桌面入口網站或 PipeWire 權限。', stepReturn: '返回此視窗，狀態會自動更新。'
+      },
       screen: '螢幕錄製',
       accessibility: '輔助使用',
       microphone: '麥克風',

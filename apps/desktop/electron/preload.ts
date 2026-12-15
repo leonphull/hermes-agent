@@ -329,6 +329,8 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     getPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:get'),
     requestPermission: (permission: 'accessibility' | 'microphone' | 'screen') =>
       ipcRenderer.invoke('hermes:point-and-chat:permissions:request', permission),
+    getAppIdentity: () => ipcRenderer.invoke('hermes:point-and-chat:app-identity'),
+    revealApp: () => ipcRenderer.invoke('hermes:point-and-chat:reveal-app'),
     getSettings: () => ipcRenderer.invoke('hermes:point-and-chat:settings:get'),
     setSettings: patch => ipcRenderer.invoke('hermes:point-and-chat:settings:set', patch),
     openAccessibilitySettings: () => ipcRenderer.invoke('hermes:point-and-chat:open-accessibility-settings')

@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { app, type BrowserWindow, globalShortcut, ipcMain, shell, systemPreferences } from 'electron'
+import { app, type BrowserWindow, desktopCapturer, globalShortcut, ipcMain, shell, systemPreferences } from 'electron'
 
 import { errorMessage } from './hardening'
 import { linuxOzoneBackend } from './hud-windowing'
@@ -47,29 +47,68 @@ type OrbitPermissionKey = keyof OrbitPermissions
 
 const ORBIT_PERMISSION_KEYS = new Set<OrbitPermissionKey>(['accessibility', 'microphone', 'screen'])
 
+export interface OrbitAppIdentity {
+  appName: string
+  appPath: string
+  platform: NodeJS.Platform
+}
+
+export function resolveOrbitAppTarget(execPath: string, platform: NodeJS.Platform): OrbitAppIdentity {
+  if (platform === 'darwin') {
+    const marker = '.app/Contents/MacOS/'
+    const idx = execPath.indexOf(marker)
+    if (idx > 0) {
+      const bundlePath = execPath.slice(0, idx + 4)
+      return { appName: path.basename(bundlePath, '.app'), appPath: bundlePath, platform }
+    }
+  }
+  const base = path.basename(execPath).replace(/\.exe$/i, '') || 'Hermes'
+  return { appName: base, appPath: execPath, platform }
+}
+
+async function requestMacPermission(inspector: PointAndChatInspector, permission: OrbitPermissionKey): Promise<void> {
+  if (permission === 'microphone') {
+    if (systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') {
+      await systemPreferences.askForMediaAccess('microphone')
+    } else {
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone')
+    }
+    return
+  }
+  if (permission === 'screen') {
+    // Trigger macOS screen capture registration for the host app so it appears in Privacy -> Screen Recording.
+    try {
+      await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } })
+    } catch {
+      // Expected when denied; macOS still registers the app entry for System Settings.
+    }
+    await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    return
+  }
+  // Prompt on the host app process itself so macOS lists the running app bundle in Accessibility.
+  try {
+    systemPreferences.isTrustedAccessibilityClient?.(true)
+  } catch {
+    // Ignore when unavailable in test environments.
+  }
+  await inspector.requestPermission()
+  await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+}
+
 async function requestOrbitPermission(
   platform: NodeJS.Platform,
   inspector: PointAndChatInspector,
   permission: OrbitPermissionKey
 ): Promise<OrbitPermissions> {
   if (platform === 'darwin') {
-    if (permission === 'microphone') {
-      if (systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') {
-        await systemPreferences.askForMediaAccess('microphone')
-      } else {
-        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone')
-      }
-    } else if (permission === 'screen') {
-      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
-    } else {
-      await inspector.requestPermission()
-      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
-    }
+    await requestMacPermission(inspector, permission)
   } else if (platform === 'win32') {
     if (permission === 'microphone') {
       await shell.openExternal('ms-settings:privacy-microphone')
     } else if (permission === 'accessibility') {
       await shell.openExternal('ms-settings:easeofaccess')
+    } else {
+      await shell.openExternal('ms-settings:privacy')
     }
   }
   return getOrbitPermissions(platform, inspector)
@@ -77,9 +116,18 @@ async function requestOrbitPermission(
 
 async function getOrbitPermissions(platform: NodeJS.Platform, inspector: PointAndChatInspector): Promise<OrbitPermissions> {
   if (platform === 'darwin') {
-    const trusted = await inspector.check()
+    const helperTrusted = await inspector.check()
+    const hostTrusted = typeof systemPreferences.isTrustedAccessibilityClient === 'function'
+      ? systemPreferences.isTrustedAccessibilityClient(false)
+      : null
+    const accessibility =
+      helperTrusted === true || hostTrusted === true
+        ? 'granted'
+        : helperTrusted === false || hostTrusted === false
+          ? 'denied'
+          : 'unknown'
     return {
-      accessibility: trusted === null ? 'unknown' : trusted ? 'granted' : 'denied',
+      accessibility,
       microphone: systemPreferences.getMediaAccessStatus('microphone'),
       screen: systemPreferences.getMediaAccessStatus('screen')
     }
@@ -179,6 +227,23 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
         return UNKNOWN_PERMISSIONS
       }
       return requestOrbitPermission(platform, inspector, permission as OrbitPermissionKey)
+    })
+    ipcMain.handle('hermes:point-and-chat:app-identity', event => {
+      if (!isPointAndChatSender(event)) {
+        return { appName: 'Hermes', appPath: '', platform }
+      }
+      return resolveOrbitAppTarget(process.execPath, platform)
+    })
+    ipcMain.handle('hermes:point-and-chat:reveal-app', event => {
+      if (!isPointAndChatSender(event)) {
+        return false
+      }
+      const { appPath } = resolveOrbitAppTarget(process.execPath, platform)
+      if (!appPath) {
+        return false
+      }
+      shell.showItemInFolder(appPath)
+      return true
     })
     ipcMain.handle('hermes:point-and-chat:settings:get', event => {
       if (!isPointAndChatSender(event)) {

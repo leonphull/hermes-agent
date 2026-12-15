@@ -266,6 +266,8 @@ declare global {
       pointAndChat?: {
         getPermissions: () => Promise<OrbitPermissions>
         requestPermission?: (permission: keyof OrbitPermissions) => Promise<OrbitPermissions>
+        getAppIdentity?: () => Promise<{ appName: string; appPath: string; platform: NodeJS.Platform }>
+        revealApp?: () => Promise<boolean>
         getSettings: () => Promise<PointAndChatStatus>
         setSettings: (patch: { cursorSpeed?: CursorSpeed; enabled?: boolean; shortcut?: string }) => Promise<PointAndChatStatus>
         openAccessibilitySettings: () => Promise<void>
