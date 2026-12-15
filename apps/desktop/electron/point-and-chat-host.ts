@@ -1,13 +1,14 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { app, type BrowserWindow, globalShortcut, ipcMain, shell } from 'electron'
+import { app, type BrowserWindow, globalShortcut, ipcMain, shell, systemPreferences } from 'electron'
 
 import { errorMessage } from './hardening'
 import {
   CURSOR_SPEED_MS,
   highlightOverlayBounds,
   isCursorSpeed,
+  type OrbitPermissions,
   POINT_AND_CHAT_EXTRA_HEIGHT,
   type PointAndChatSettings,
   type PointedPick,
@@ -47,18 +48,16 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
   let browserPointerWatch: fs.FSWatcher | undefined
   let lastAgentCursor: { x: number; y: number } | null = null
 
+  const isPointAndChatSender = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent) =>
+    [options.getMainWindow(), options.getHudWindow?.()].some(
+      win =>
+        win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
+    )
+
   const annotations = createAnnotationOverlay({
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-annotation-preload.js'),
     getCursorTransitionMs: () => CURSOR_SPEED_MS[cursorSpeed],
-    isAllowedSender: event =>
-      [options.getMainWindow(), options.getHudWindow?.()].some(win =>
-        Boolean(
-          win &&
-          !win.isDestroyed() &&
-          event.sender === win.webContents &&
-          event.senderFrame === win.webContents.mainFrame
-        )
-      )
+    isAllowedSender: isPointAndChatSender
   })
 
   const getExcludeWindowIds = (): number[] => {
@@ -108,6 +107,18 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
   }
 
   function registerIpc() {
+    ipcMain.handle('hermes:point-and-chat:permissions:get', async (event): Promise<OrbitPermissions> => {
+      if (!options.isMac || !isPointAndChatSender(event)) {
+        return { accessibility: 'unknown', microphone: 'unknown', screen: 'unknown' }
+      }
+
+      const trusted = await inspector.check()
+      return {
+        accessibility: trusted === null ? 'unknown' : trusted ? 'granted' : 'denied',
+        microphone: systemPreferences.getMediaAccessStatus('microphone'),
+        screen: systemPreferences.getMediaAccessStatus('screen')
+      }
+    })
     ipcMain.handle('hermes:point-and-chat:settings:get', () => ({ ...shortcut.current(), ...readSettings() }))
     ipcMain.handle('hermes:point-and-chat:settings:set', (event, patch) => {
       const current = readSettings()
@@ -117,12 +128,9 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
         return { ...shortcut.current(), ...current, error: 'invalid' }
       }
 
-      // Speed changes from the dock must come from the actual HUD main frame.
-      if (speed !== undefined) {
-        const hud = options.getHudWindow?.()
-        if (!hud || hud.isDestroyed() || event.sender !== hud.webContents || event.senderFrame !== hud.webContents.mainFrame) {
-          return { ...shortcut.current(), ...current, error: 'invalid' }
-        }
+      // Cursor controls live in Settings and the HUD, never in guest or overlay frames.
+      if (speed !== undefined && !isPointAndChatSender(event)) {
+        return { ...shortcut.current(), ...current, error: 'invalid' }
       }
       const next: PointAndChatSettings = {
         cursorSpeed: speed ?? current.cursorSpeed,
@@ -199,8 +207,16 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
           }
           const { seq, expiresAt, x, y, clicking } = JSON.parse(fs.readFileSync(path.join(hermesHome, file), 'utf8'))
           const now = Date.now()
-          if (typeof seq === 'string' && seq && seq !== lastSeq && typeof expiresAt === 'number' &&
-            expiresAt > now && expiresAt <= now + 250 && Number.isFinite(x) && Number.isFinite(y)) {
+          if (
+            typeof seq === 'string' &&
+            seq &&
+            seq !== lastSeq &&
+            typeof expiresAt === 'number' &&
+            expiresAt > now &&
+            expiresAt <= now + 250 &&
+            Number.isFinite(x) &&
+            Number.isFinite(y)
+          ) {
             lastSeq = seq
             emitAgentCursor({ x, y, clicking: clicking === true })
           }

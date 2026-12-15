@@ -1761,6 +1761,37 @@ export const esOverrides = {
       captureFailed: 'No se pudo capturar la ventana frontal. No se adjuntó ni se envió nada.',
       contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: 'Atajos',
+      openShortcut: 'Abrir Orbit / Señalar y chatear',
+      stopShortcut: 'Detener Orbit',
+      speedVoice: 'Velocidad y voz',
+      voiceSpeed: 'Velocidad de voz / modelo',
+      ultrafast: 'Ultrarrápida',
+      replyMode: 'Modo de respuesta',
+      replyModes: {
+        auto: 'Automático',
+        'text-only': 'Solo texto',
+        'speech-and-text': 'Voz y texto'
+      },
+      micSensitivity: 'Sensibilidad del micrófono',
+      sensitivities: {
+        standard: 'Estándar',
+        whisper: 'Susurro'
+      },
+      thisMac: 'Este Mac',
+      screen: 'Grabación de pantalla',
+      accessibility: 'Accesibilidad',
+      microphone: 'Micrófono',
+      permissionStatus: {
+        granted: 'Concedido',
+        denied: 'No concedido',
+        restricted: 'Restringido',
+        'not-determined': 'No solicitado',
+        unknown: 'Desconocido'
+      }
+    },
     pointAndChat: {
       cursorSpeed: 'Velocidad del cursor',
       cursorSpeedDeliberate: 'Pausada',
@@ -1775,7 +1806,7 @@ export const esOverrides = {
       voiceOrb: 'Orbe de voz',
       chatMode: 'Chat',
       orbMode: 'Voz',
-      switchProfile: 'Cambiar perfil',
+      switchProfile: 'Cambiar de agente',
       agentWorking: 'Trabajando',
       region: 'Área seleccionada',
       ask: 'Preguntar',

@@ -326,6 +326,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   },
   pointAndChat: process.platform === 'darwin'
     ? {
+        getPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:get'),
         getSettings: () => ipcRenderer.invoke('hermes:point-and-chat:settings:get'),
         setSettings: patch => ipcRenderer.invoke('hermes:point-and-chat:settings:set', patch),
         openAccessibilitySettings: () => ipcRenderer.invoke('hermes:point-and-chat:open-accessibility-settings')

@@ -71,7 +71,12 @@ function decodeOr<T>(raw: null | string, fallback: T, codec: Codec<T>): T {
   }
 }
 
-export function persistentAtom<T>(key: string, fallback: T, codec: Codec<T> = Codecs.json<T>()): WritableAtom<T> {
+export function persistentAtom<T>(
+  key: string,
+  fallback: T,
+  codec: Codec<T> = Codecs.json<T>(),
+  { syncWindows = isSharedPreferenceKey(key) } = {}
+): WritableAtom<T> {
   const $value = atom<T>(decodeOr(readKey(key), fallback, codec))
 
   // Persist CHANGES only — never the creation-time value. nanostores'
@@ -99,8 +104,8 @@ export function persistentAtom<T>(key: string, fallback: T, codec: Codec<T> = Co
     writeKey(key, codec.encode(value))
   })
 
-  // Machine-level preferences follow changes made elsewhere live (#145213).
-  if (isSharedPreferenceKey(key) && typeof window !== 'undefined') {
+  // Sharing across local windows need not share the value with browsers on another device.
+  if (syncWindows && typeof window !== 'undefined') {
     window.addEventListener('storage', event => {
       if (event.key !== key) {
         return

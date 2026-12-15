@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { $orbitMicSensitivity, orbitMicThresholdMultiplier } from '@/app/hud/orbit-prefs'
 import { createSharedMic } from '@/lib/voice-shared-mic'
 
 import { type MicRecorderErrorCopy, type MicRecording, useMicRecorder } from './use-mic-recorder'
@@ -543,4 +544,36 @@ describe('a capture the OS ends under a take', () => {
     expect(mic.failed).toBe(true)
     mic.release()
   })
+})
+
+it('detects a quiet voice below Standard threshold after switching the live take to Whisper', async () => {
+  const { result } = renderHook(() => useMicRecorder(copy))
+  const onSpeechStart = vi.fn()
+  const onSilence = vi.fn()
+  $orbitMicSensitivity.set('standard')
+  try {
+    await act(async () => {
+      await result.current.handle.start({
+        silenceLevel: () => 0.075 * orbitMicThresholdMultiplier($orbitMicSensitivity.get()),
+        silenceMs: 260,
+        onSilence,
+        onSpeechStart
+      })
+    })
+    act(() => meter.onLevel?.(0.05, 40_000))
+    expect(onSpeechStart).not.toHaveBeenCalled()
+
+    $orbitMicSensitivity.set('whisper')
+    act(() => meter.onLevel?.(0.02, 40_010))
+    expect(onSpeechStart).not.toHaveBeenCalled()
+    act(() => meter.onLevel?.(0.05, 40_020))
+    expect(onSpeechStart).toHaveBeenCalledOnce()
+    act(() => {
+      meter.onLevel?.(0, 40_030)
+      meter.onLevel?.(0, 40_300)
+    })
+    expect(onSilence).toHaveBeenCalledOnce()
+  } finally {
+    $orbitMicSensitivity.set('standard')
+  }
 })

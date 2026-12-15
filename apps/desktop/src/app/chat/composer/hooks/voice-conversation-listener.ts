@@ -212,6 +212,7 @@ export interface HandsFreeVoiceIngress {
   admitFinal: (text: string, awaitingConfirmation: boolean) => string | Promise<string>
   runLocalCommand: (text: string) => boolean | Promise<boolean>
   silencePauseMs: () => number
+  speechThresholdMultiplier?: () => number
   speaks: () => boolean
 }
 

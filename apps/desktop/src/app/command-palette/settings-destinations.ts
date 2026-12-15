@@ -16,6 +16,7 @@ import {
 import { SECTIONS } from '../settings/constants'
 import { redesignSettingsLabels, type RedesignSettingsSection } from '../settings/redesign-navigation'
 import type { RedesignNavigationCopy } from '../settings/redesign-navigation-copy'
+import { hasOrbitSettings } from '../settings/settings-manifest'
 
 /** Standalone Settings destinations, the ones that are not config sections. */
 type SettingsDestinationKey =
@@ -165,6 +166,17 @@ export function settingsDestinationItems({
         tab
       }
     }),
+    ...(hasOrbitSettings()
+      ? [
+          {
+            icon: codiconIcon('compass'),
+            id: `${idPrefix}-orbit`,
+            keywords: ['settings', 'orbit', 'point and chat'],
+            label: redesignLabels.orbit,
+            tab: 'orbit'
+          }
+        ]
+      : []),
     ...DESTINATIONS.filter(entry => portal || !entry.portalOnly).map(entry => {
       const classic = t.settings.nav[entry.key]
       const redesign = REDESIGN_SECTIONS[entry.key]

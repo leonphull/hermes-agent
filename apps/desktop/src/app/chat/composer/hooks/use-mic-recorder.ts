@@ -16,7 +16,8 @@ export interface MicRecorderOptions {
   /** The level meter died (AudioContext device/renderer error). Recording
    *  goes on, but silence detection and `heardSpeech` are blind from here. */
   onMeterFailure?: () => void
-  silenceLevel?: number
+  /** A callback can change the local activity gate during an open take. */
+  silenceLevel?: number | (() => number)
   /** Quiet (ms) after speech that ends the take; a function is re-read every
    *  frame, so an adaptive hold can follow the live transcript. */
   silenceMs?: number | (() => number)
@@ -304,7 +305,8 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
         return
       }
 
-      const speechThreshold = options.silenceLevel ?? 0
+      const speechThreshold =
+        typeof options.silenceLevel === 'function' ? options.silenceLevel() : (options.silenceLevel ?? 0)
 
       if (speechThreshold > 0 && options.onSilence && !silenceTriggeredRef.current) {
         if (normalized >= speechThreshold) {

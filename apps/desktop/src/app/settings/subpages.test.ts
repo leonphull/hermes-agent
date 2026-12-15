@@ -109,7 +109,7 @@ describe('settings subpage routing', () => {
   })
 
   it('makes every manifest row a routed, translated palette hit on a real page', () => {
-    const manifestViews: SettingsView[] = [...views, 'system']
+    const manifestViews: SettingsView[] = [...views, 'orbit', 'system']
 
     for (const viewKey of Object.keys(SETTINGS_MANIFEST) as ManifestViewKey[]) {
       const view = manifestView(viewKey)

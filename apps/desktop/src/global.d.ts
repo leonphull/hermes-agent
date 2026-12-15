@@ -10,7 +10,13 @@ import type { OrbitNotchMode } from '../electron/hud-geometry'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
-import type { CursorSpeed, PointAndChatStatus, PointedPick, QuickEntryPresentation } from '../electron/point-and-chat'
+import type {
+  CursorSpeed,
+  OrbitPermissions,
+  PointAndChatStatus,
+  PointedPick,
+  QuickEntryPresentation
+} from '../electron/point-and-chat'
 import type { AnnotationShowPayload } from '../electron/point-and-chat-annotation-overlay'
 import type { KeepAwakeMode } from '../electron/power-save'
 import type { PresenceSnapshot } from '../electron/presence'
@@ -257,6 +263,7 @@ declare global {
         ) => () => void
       }
       pointAndChat?: {
+        getPermissions: () => Promise<OrbitPermissions>
         getSettings: () => Promise<PointAndChatStatus>
         setSettings: (patch: { cursorSpeed?: CursorSpeed; enabled?: boolean; shortcut?: string }) => Promise<PointAndChatStatus>
         openAccessibilitySettings: () => Promise<void>

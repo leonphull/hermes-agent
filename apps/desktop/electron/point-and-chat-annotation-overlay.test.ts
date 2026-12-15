@@ -125,6 +125,7 @@ vi.mock('electron', () => {
     app: { getPath: () => '/unused', getAppPath: () => '/unused' },
     globalShortcut: { register: () => true, unregister: () => {} },
     shell: {},
+    systemPreferences: { getMediaAccessStatus: (kind: string) => (kind === 'screen' ? 'granted' : 'not-determined') },
     ipcMain: {
       on: () => {},
       handle: (channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => {
@@ -149,6 +150,7 @@ import {
   sanitizeAnnotationPayload
 } from './point-and-chat-annotation-overlay'
 import { createPointAndChatHost } from './point-and-chat-host'
+import { PointAndChatInspector } from './point-and-chat-inspector'
 
 describe('Annotation overlay sanitization & projection', () => {
   it('validates circles, rings, arrows, rects, captions, and validates ttlMs', () => {
@@ -285,6 +287,48 @@ describe('createAnnotationOverlay IPC and lifecycle', () => {
       error: 'unauthorized'
     })
     host.dispose()
+  })
+
+  it('reads real permission adapter verdicts only for trusted renderer frames without requesting access', async () => {
+    const main = new BrowserWindow({ x: 0, y: 0, width: 10, height: 10 })
+    const host = createPointAndChatHost(
+      {
+        appRoot: '/unused',
+        isMac: true,
+        dismissQuickEntry: () => {},
+        getMainWindow: () => main,
+        getQuickEntryWindow: () => null,
+        getQuickEntryPresentation: () => null,
+        openPointedHud: () => {},
+        log: () => {}
+      },
+      '/unused'
+    )
+    const check = vi.spyOn(PointAndChatInspector.prototype, 'check').mockResolvedValue(false)
+    const request = vi.spyOn(PointAndChatInspector.prototype, 'requestPermission')
+    try {
+      host.registerIpc()
+      const status = state.handlers.get('hermes:point-and-chat:permissions:get')!
+      const event = { sender: main.webContents, senderFrame: main.webContents.mainFrame }
+      await expect(status({ ...event, senderFrame: {} })).resolves.toEqual({
+        accessibility: 'unknown',
+        microphone: 'unknown',
+        screen: 'unknown'
+      })
+      expect(check).not.toHaveBeenCalled()
+      await expect(status(event)).resolves.toEqual({
+        accessibility: 'denied',
+        microphone: 'not-determined',
+        screen: 'granted'
+      })
+      check.mockResolvedValue(null)
+      await expect(status(event)).resolves.toMatchObject({ accessibility: 'unknown' })
+      expect(request).not.toHaveBeenCalled()
+    } finally {
+      request.mockRestore()
+      check.mockRestore()
+      host.dispose()
+    }
   })
 
   it('creates click-through non-activating panels, validates senders/schemas, and auto-clears on ttl', () => {

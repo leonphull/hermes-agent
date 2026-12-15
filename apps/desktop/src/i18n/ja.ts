@@ -1171,6 +1171,37 @@ export const jaOverrides = {
       captureFailed: '最前面のウインドウを撮影できませんでした。添付も送信もされていません。',
       contextChanged: '撮影中に現在の下書きが変わりました。画像は添付も送信もされていません。'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: 'ショートカット',
+      openShortcut: 'Orbit / ポイント＆チャットを開く',
+      stopShortcut: 'Orbit を停止',
+      speedVoice: '速度と音声',
+      voiceSpeed: '音声 / モデルの速度',
+      ultrafast: '超高速',
+      replyMode: '応答モード',
+      replyModes: {
+        auto: '自動',
+        'text-only': 'テキストのみ',
+        'speech-and-text': '音声とテキスト'
+      },
+      micSensitivity: 'マイクの感度',
+      sensitivities: {
+        standard: '標準',
+        whisper: 'ささやき'
+      },
+      thisMac: 'この Mac',
+      screen: '画面収録',
+      accessibility: 'アクセシビリティ',
+      microphone: 'マイク',
+      permissionStatus: {
+        granted: '許可済み',
+        denied: '未許可',
+        restricted: '制限あり',
+        'not-determined': '未リクエスト',
+        unknown: '不明'
+      }
+    },
     pointAndChat: {
       cursorSpeed: 'カーソル速度',
       cursorSpeedDeliberate: 'ゆっくり',
@@ -1185,7 +1216,7 @@ export const jaOverrides = {
       voiceOrb: '音声オーブ',
       chatMode: 'チャット',
       orbMode: '音声',
-      switchProfile: 'プロファイルを切替',
+      switchProfile: 'エージェントを切り替える',
       agentWorking: '作業中',
       region: '選択範囲',
       ask: '質問する',

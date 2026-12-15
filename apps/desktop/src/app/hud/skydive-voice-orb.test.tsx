@@ -79,7 +79,7 @@ describe('SkydiveVoiceOrb', () => {
     expect(screen.queryByRole('combobox')).toBeNull()
   })
 
-  it('keeps profile and cursor speed in the settings popover', async () => {
+  it('keeps the agent switcher and cursor speed in the settings popover', async () => {
     $activeProfile.set('default')
     $profiles.set([
       {
@@ -124,7 +124,7 @@ describe('SkydiveVoiceOrb', () => {
     fireEvent.click(settings)
     expect(settings.getAttribute('aria-expanded')).toBe('true')
     expect(onToggle).not.toHaveBeenCalled()
-    const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Switch profile' })
+    const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Switch agent' })
     const speed = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Cursor speed' })
     await waitFor(() => expect(speed.disabled).toBe(false))
     fireEvent.change(speed, { target: { value: 'fast' } })

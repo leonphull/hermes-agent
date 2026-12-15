@@ -1336,6 +1336,37 @@ export const en: Translations = {
       captureFailed: 'Could not capture the frontmost window. Nothing was attached or sent.',
       contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: 'Shortcuts',
+      openShortcut: 'Open Orbit / Point and Chat',
+      stopShortcut: 'Stop Orbit',
+      speedVoice: 'Speed & Voice',
+      voiceSpeed: 'Voice / Model speed',
+      ultrafast: 'Ultrafast',
+      replyMode: 'Reply mode',
+      replyModes: {
+        auto: 'Auto',
+        'text-only': 'Text only',
+        'speech-and-text': 'Voice and text'
+      },
+      micSensitivity: 'Mic sensitivity',
+      sensitivities: {
+        standard: 'Standard',
+        whisper: 'Whisper'
+      },
+      thisMac: 'This Mac',
+      screen: 'Screen Recording',
+      accessibility: 'Accessibility',
+      microphone: 'Microphone',
+      permissionStatus: {
+        granted: 'Granted',
+        denied: 'Not granted',
+        restricted: 'Restricted',
+        'not-determined': 'Not requested',
+        unknown: 'Unknown'
+      }
+    },
     pointAndChat: {
       cursorSpeed: 'Cursor speed',
       cursorSpeedDeliberate: 'Deliberate',
@@ -1350,7 +1381,7 @@ export const en: Translations = {
       voiceOrb: 'Voice orb',
       chatMode: 'Chat',
       orbMode: 'Voice',
-      switchProfile: 'Switch profile',
+      switchProfile: 'Switch agent',
       agentWorking: 'Working',
       region: 'Selected region',
       ask: 'Ask',

@@ -19,6 +19,18 @@ export function movedSettingsTabRedirect(search: string): null | string {
     return `/settings?${params}`
   }
 
+  const setting = params.get('setting')
+  if (
+    params.get('tab') === 'config:advanced' &&
+    (setting === 'advanced.point-and-chat' || setting === 'advanced.point-and-chat-shortcut')
+  ) {
+    params.set('tab', 'orbit')
+    params.delete('page')
+    params.set('setting', setting === 'advanced.point-and-chat' ? 'orbit.point-and-chat' : 'orbit.open-shortcut')
+
+    return `/settings?${params}`
+  }
+
   const moved = MOVED_TO_CAPABILITIES[params.get('tab') ?? '']
 
   if (moved === undefined) {

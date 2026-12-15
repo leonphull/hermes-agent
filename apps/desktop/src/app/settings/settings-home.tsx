@@ -3,7 +3,7 @@ import { type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 
 import { Button } from '@/components/ui/button'
-import { Codicon } from '@/components/ui/codicon'
+import { Codicon, codiconIcon } from '@/components/ui/codicon'
 import { useI18n } from '@/i18n'
 import { DOCS_URL } from '@/lib/docs'
 import { openExternalLink } from '@/lib/external-link'
@@ -44,6 +44,7 @@ import { redesignSettingsLabels } from './redesign-navigation'
 import { redesignNavigationCopy } from './redesign-navigation-copy'
 import { SettingsGroup } from './settings-card'
 import { type SettingsHomeRowId, useSettingsHomeCopy } from './settings-home-copy'
+import { hasOrbitSettings } from './settings-manifest'
 
 /** The one-time "these settings apply to every agent" note stays dismissed across launches. */
 export const $settingsHomeBannerDismissed = persistentAtom(
@@ -55,9 +56,9 @@ export const $settingsHomeBannerDismissed = persistentAtom(
 type Edge = 'first' | 'last' | 'only'
 
 interface HomeRow {
-  id: SettingsHomeRowId
+  id: SettingsHomeRowId | 'orbit'
   label: string
-  description: string
+  description?: string
   icon: IconComponent
   onSelect: () => void
   external?: boolean
@@ -93,7 +94,7 @@ function SettingsHomeRow({ description, edge, external, icon: Icon, label, onSel
       <Icon aria-hidden className="settings-home-row-icon" />
       <span className="global-settings-link-row-text">
         <span className="global-settings-link-row-title">{label}</span>
-        <span className="global-settings-link-row-description">{description}</span>
+        {description && <span className="global-settings-link-row-description">{description}</span>}
       </span>
       {external ? (
         <ExternalLink aria-hidden className="settings-home-row-trailing" />
@@ -236,7 +237,17 @@ export function SettingsHome() {
           description: copy.rows.keybinds,
           icon: Keyboard,
           onSelect: () => openTab('keybinds')
-        }
+        },
+        ...(hasOrbitSettings()
+          ? [
+              {
+                id: 'orbit' as const,
+                label: labels.orbit,
+                icon: codiconIcon('compass'),
+                onSelect: () => openTab('orbit')
+              }
+            ]
+          : [])
       ]
     },
     {

@@ -35,6 +35,8 @@ export interface SettingDefinition {
 
 // A control whose only effect is in the native app. The redesign (`portal`) leaves a dead one out of
 // the Webapp, on the page and in search alike; classic keeps every row it has always drawn.
+export const hasOrbitSettings = () => typeof window !== 'undefined' && Boolean(window.hermesDesktop?.pointAndChat)
+
 const nativeControl = (works: () => boolean) => (portal: boolean) => !portal || works()
 
 export const NATIVE_CONTROL_OFFERED = {
@@ -382,18 +384,59 @@ export const SETTINGS_MANIFEST = {
       keywords: ['quick entry', 'shortcut', 'hotkey', 'keybind', 'chord'],
       available: canUseQuickEntry,
       copy: t => ({ label: t.settings.quickEntry.shortcutTitle, description: t.settings.quickEntry.shortcutDesc })
-    },
+    }
+  },
+  orbit: {
     pointAndChat: {
-      subpage: 'desktop',
-      keywords: ['point and chat', 'accessibility', 'screen context', 'cursor', 'highlight'],
-      available: () => Boolean(window.hermesDesktop?.pointAndChat),
-      copy: t => ({ label: t.settings.pointAndChat.title, description: t.settings.pointAndChat.description })
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'point and chat', 'screen context', 'cursor', 'highlight'],
+      copy: t => ({ label: t.settings.pointAndChat.title })
     },
-    pointAndChatShortcut: {
-      subpage: 'desktop',
-      keywords: ['point and chat', 'shortcut', 'hotkey', 'keybind', 'option space'],
-      available: () => Boolean(window.hermesDesktop?.pointAndChat),
-      copy: t => ({ label: t.settings.pointAndChat.shortcutTitle, description: t.settings.quickEntry.shortcutDesc })
+    openShortcut: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'point and chat', 'shortcut', 'hotkey', 'keybind', 'option space'],
+      copy: t => ({ label: t.settings.orbit.openShortcut })
+    },
+    stopShortcut: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'stop', 'shortcut', 'escape', 'esc'],
+      copy: t => ({ label: t.settings.orbit.stopShortcut })
+    },
+    voiceSpeed: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'voice', 'model', 'speed', 'endpointing'],
+      copy: t => ({ label: t.settings.orbit.voiceSpeed })
+    },
+    cursorSpeed: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'cursor', 'speed', 'animation'],
+      copy: t => ({ label: t.settings.pointAndChat.cursorSpeed })
+    },
+    replyMode: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'reply', 'speech', 'tts'],
+      copy: t => ({ label: t.settings.orbit.replyMode })
+    },
+    micSensitivity: {
+      available: hasOrbitSettings,
+      extraKeywords: t => [t.settings.orbit.sensitivities.whisper],
+      keywords: ['orbit', 'mic', 'sensitivity', 'whisper', 'voice activity', 'vad'],
+      copy: t => ({ label: t.settings.orbit.micSensitivity })
+    },
+    screen: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'permission', 'screen recording'],
+      copy: t => ({ label: t.settings.orbit.screen })
+    },
+    accessibility: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'permission', 'accessibility'],
+      copy: t => ({ label: t.settings.orbit.accessibility })
+    },
+    microphone: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'permission', 'microphone'],
+      copy: t => ({ label: t.settings.orbit.microphone })
     }
   },
   keybinds: {

@@ -784,7 +784,7 @@ export function useVoiceConversation({
       // desktop's tuned 1.25 s.
       await handle.start({
         mic,
-        silenceLevel: 0.075,
+        silenceLevel: () => 0.075 * (handsFree?.speechThresholdMultiplier?.() ?? 1),
         silenceMs: take.holdMs,
         idleSilenceMs: stopPendingRef.current ? STOP_FOLLOW_UP_MS : IDLE_LISTEN_MS,
         onSpeechStart: () => {

@@ -753,6 +753,37 @@ export const arSettings = {
       captureFailed: 'تعذّر التقاط النافذة الأمامية. لم يُرفق أو يُرسل أي شيء.',
       contextChanged: 'تغيّرت المسودة الحالية أثناء الالتقاط. لم تُرفق اللقطة أو تُرسل.'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: 'الاختصارات',
+      openShortcut: 'فتح Orbit / الإشارة والمحادثة',
+      stopShortcut: 'إيقاف Orbit',
+      speedVoice: 'السرعة والصوت',
+      voiceSpeed: 'سرعة الصوت / النموذج',
+      ultrafast: 'فائقة السرعة',
+      replyMode: 'وضع الرد',
+      replyModes: {
+        auto: 'تلقائي',
+        'text-only': 'نص فقط',
+        'speech-and-text': 'صوت ونص'
+      },
+      micSensitivity: 'حساسية الميكروفون',
+      sensitivities: {
+        standard: 'قياسية',
+        whisper: 'همس'
+      },
+      thisMac: 'جهاز Mac هذا',
+      screen: 'تسجيل الشاشة',
+      accessibility: 'تسهيلات الاستخدام',
+      microphone: 'الميكروفون',
+      permissionStatus: {
+        granted: 'ممنوح',
+        denied: 'غير ممنوح',
+        restricted: 'مقيّد',
+        'not-determined': 'لم يُطلب',
+        unknown: 'غير معروف'
+      }
+    },
     pointAndChat: {
       cursorSpeed: 'سرعة المؤشر',
       cursorSpeedDeliberate: 'متأنية',
@@ -767,7 +798,7 @@ export const arSettings = {
       voiceOrb: 'كرة الصوت',
       chatMode: 'محادثة',
       orbMode: 'صوت',
-      switchProfile: 'تبديل الملف الشخصي',
+      switchProfile: 'تبديل الوكيل',
       agentWorking: 'قيد العمل',
       region: 'المنطقة المحددة',
       ask: 'اسأل',

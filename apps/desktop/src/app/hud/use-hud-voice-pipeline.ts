@@ -14,7 +14,15 @@ import type { ChatBarProps } from '../chat/composer/types'
 import { createFastVoicePipeline, type FastVoicePipeline, type HudDisplayCard, type HudVoicePhase } from './fast-voice-pipeline'
 import { evaluateOrbitAddressing, type OrbitAddressingOptions } from './orbit-addressing-gate'
 import { parseOrbitCommand } from './orbit-commands'
-import { $orbitClearCards, $orbitReplyMode, $orbitSpeechPaused, $orbitSpeedMode, orbitSpeaksReplies } from './orbit-prefs'
+import {
+  $orbitClearCards,
+  $orbitMicSensitivity,
+  $orbitReplyMode,
+  $orbitSpeechPaused,
+  $orbitSpeedMode,
+  orbitMicThresholdMultiplier,
+  orbitSpeaksReplies
+} from './orbit-prefs'
 import { deriveHudVoicePhase } from './voice-indicator'
 import type { HudVoiceSteerDecision, TranscriptEvent } from './voice-steer'
 
@@ -214,6 +222,7 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
       ? pipeline.pushTranscript({ text, isFinal: true }).then(() => true)
       : false,
     silencePauseMs: pipeline.silencePauseMs,
+    speechThresholdMultiplier: () => orbitMicThresholdMultiplier($orbitMicSensitivity.get()),
     speaks: () => orbitSpeaksReplies(true)
   } : undefined, [admitFinal, enabled, pipeline])
   return { admitFinal, card, handsFree, pipeline, phase, transcribe }

@@ -962,6 +962,37 @@ export const zhHantSettings = {
       captureFailed: '無法擷取最前方的視窗。未附加或傳送任何內容。',
       contextChanged: '截圖期間目前的草稿已變更。截圖未附加或傳送。'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: '快速鍵',
+      openShortcut: '開啟 Orbit / 指點聊天',
+      stopShortcut: '停止 Orbit',
+      speedVoice: '速度與語音',
+      voiceSpeed: '語音 / 模型速度',
+      ultrafast: '極速',
+      replyMode: '回覆模式',
+      replyModes: {
+        auto: '自動',
+        'text-only': '僅文字',
+        'speech-and-text': '語音和文字'
+      },
+      micSensitivity: '麥克風靈敏度',
+      sensitivities: {
+        standard: '標準',
+        whisper: '耳語'
+      },
+      thisMac: '這部 Mac',
+      screen: '螢幕錄製',
+      accessibility: '輔助使用',
+      microphone: '麥克風',
+      permissionStatus: {
+        granted: '已授權',
+        denied: '未授權',
+        restricted: '受限制',
+        'not-determined': '未要求',
+        unknown: '未知'
+      }
+    },
     pointAndChat: {
       cursorSpeed: '游標速度',
       cursorSpeedDeliberate: '緩慢',
@@ -976,7 +1007,7 @@ export const zhHantSettings = {
       voiceOrb: '語音懸浮球',
       chatMode: '聊天',
       orbMode: '語音',
-      switchProfile: '切換設定檔',
+      switchProfile: '切換代理程式',
       agentWorking: '執行中',
       region: '選取區域',
       ask: '提問',

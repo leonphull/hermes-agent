@@ -1467,6 +1467,37 @@ export const zhOverrides = {
       captureFailed: '无法截取最前面的窗口。未附加或发送任何内容。',
       contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: '快捷键',
+      openShortcut: '打开 Orbit / 指点聊天',
+      stopShortcut: '停止 Orbit',
+      speedVoice: '速度与语音',
+      voiceSpeed: '语音 / 模型速度',
+      ultrafast: '极速',
+      replyMode: '回复模式',
+      replyModes: {
+        auto: '自动',
+        'text-only': '仅文字',
+        'speech-and-text': '语音和文字'
+      },
+      micSensitivity: '麦克风灵敏度',
+      sensitivities: {
+        standard: '标准',
+        whisper: '耳语'
+      },
+      thisMac: '这台 Mac',
+      screen: '屏幕录制',
+      accessibility: '辅助功能',
+      microphone: '麦克风',
+      permissionStatus: {
+        granted: '已授权',
+        denied: '未授权',
+        restricted: '受限',
+        'not-determined': '未请求',
+        unknown: '未知'
+      }
+    },
     pointAndChat: {
       cursorSpeed: '光标速度',
       cursorSpeedDeliberate: '缓慢',
@@ -1481,7 +1512,7 @@ export const zhOverrides = {
       voiceOrb: '语音悬浮球',
       chatMode: '聊天',
       orbMode: '语音',
-      switchProfile: '切换配置',
+      switchProfile: '切换智能体',
       agentWorking: '运行中',
       region: '所选区域',
       ask: '提问',

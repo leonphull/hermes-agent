@@ -57,6 +57,12 @@ export const CURSOR_SPEED_MS = { deliberate: 480, balanced: 260, fast: 90 } as c
 export type CursorSpeed = keyof typeof CURSOR_SPEED_MS
 export type PointAndChatSettings = QuickEntrySettings & { cursorSpeed: CursorSpeed }
 export type PointAndChatStatus = PointAndChatSettings & QuickEntryRegistration
+export type OrbitPermissionStatus = 'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown'
+export interface OrbitPermissions {
+  accessibility: OrbitPermissionStatus
+  microphone: OrbitPermissionStatus
+  screen: OrbitPermissionStatus
+}
 
 export function isCursorSpeed(value: unknown): value is CursorSpeed {
   return value === 'deliberate' || value === 'balanced' || value === 'fast'

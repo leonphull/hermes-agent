@@ -1766,6 +1766,37 @@ export const frOverrides = {
       captureFailed: "Impossible de capturer la fenêtre au premier plan. Rien n'a été joint ni envoyé.",
       contextChanged: "Le brouillon actuel a changé pendant la capture. L'image n'a pas été jointe ni envoyée."
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: 'Raccourcis',
+      openShortcut: 'Ouvrir Orbit / Pointer et discuter',
+      stopShortcut: 'Arrêter Orbit',
+      speedVoice: 'Vitesse et voix',
+      voiceSpeed: 'Vitesse de la voix / du modèle',
+      ultrafast: 'Ultra rapide',
+      replyMode: 'Mode de réponse',
+      replyModes: {
+        auto: 'Auto',
+        'text-only': 'Texte uniquement',
+        'speech-and-text': 'Voix et texte'
+      },
+      micSensitivity: 'Sensibilité du micro',
+      sensitivities: {
+        standard: 'Standard',
+        whisper: 'Chuchotement'
+      },
+      thisMac: 'Ce Mac',
+      screen: 'Enregistrement de l’écran',
+      accessibility: 'Accessibilité',
+      microphone: 'Microphone',
+      permissionStatus: {
+        granted: 'Accordé',
+        denied: 'Non accordé',
+        restricted: 'Restreint',
+        'not-determined': 'Non demandé',
+        unknown: 'Inconnu'
+      }
+    },
     pointAndChat: {
       cursorSpeed: 'Vitesse du curseur',
       cursorSpeedDeliberate: 'Lente',
@@ -1780,7 +1811,7 @@ export const frOverrides = {
       voiceOrb: 'Orbe vocal',
       chatMode: 'Chat',
       orbMode: 'Voix',
-      switchProfile: 'Changer de profil',
+      switchProfile: 'Changer d’agent',
       agentWorking: 'En cours',
       region: 'Zone sélectionnée',
       ask: 'Demander',

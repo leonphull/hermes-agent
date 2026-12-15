@@ -1761,6 +1761,37 @@ export const deOverrides = {
       contextChanged:
         'Der aktuelle Entwurf hat sich während der Aufnahme geändert. Der Screenshot wurde weder angehängt noch gesendet.'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: 'Tastenkürzel',
+      openShortcut: 'Orbit / Zeigen und Chat öffnen',
+      stopShortcut: 'Orbit stoppen',
+      speedVoice: 'Tempo & Sprache',
+      voiceSpeed: 'Sprach- / Modelltempo',
+      ultrafast: 'Ultraschnell',
+      replyMode: 'Antwortmodus',
+      replyModes: {
+        auto: 'Automatisch',
+        'text-only': 'Nur Text',
+        'speech-and-text': 'Sprache und Text'
+      },
+      micSensitivity: 'Mikrofonempfindlichkeit',
+      sensitivities: {
+        standard: 'Standard',
+        whisper: 'Flüstern'
+      },
+      thisMac: 'Dieser Mac',
+      screen: 'Bildschirmaufnahme',
+      accessibility: 'Bedienungshilfen',
+      microphone: 'Mikrofon',
+      permissionStatus: {
+        granted: 'Erlaubt',
+        denied: 'Nicht erlaubt',
+        restricted: 'Eingeschränkt',
+        'not-determined': 'Nicht angefragt',
+        unknown: 'Unbekannt'
+      }
+    },
     pointAndChat: {
       cursorSpeed: 'Zeigergeschwindigkeit',
       cursorSpeedDeliberate: 'Langsam',
@@ -1775,7 +1806,7 @@ export const deOverrides = {
       voiceOrb: 'Voice-Orb',
       chatMode: 'Chat',
       orbMode: 'Voice',
-      switchProfile: 'Profil wechseln',
+      switchProfile: 'Agent wechseln',
       agentWorking: 'Aktiv',
       region: 'Ausgewählter Bereich',
       ask: 'Fragen',

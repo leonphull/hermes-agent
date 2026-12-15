@@ -68,6 +68,7 @@ import { KeybindSettings } from './keybind-settings'
 import { KEYS_VIEWS, KeysSettings, type KeysView } from './keys-settings'
 import { movedSettingsTabRedirect } from './moved-tabs'
 import { NotificationsSettings } from './notifications-settings'
+import { OrbitSettings } from './orbit-settings'
 import { SettingsPageHeaderActionsHost, SettingsPageHeaderSlot } from './page-header-slot'
 import {
   PAGE_SCOPED_PARAMS,
@@ -82,6 +83,7 @@ import { redesignSettingsLabels, settingsNavigationPresentation } from './redesi
 import { redesignNavigationCopy } from './redesign-navigation-copy'
 import { SessionsSettings } from './sessions-settings'
 import { SettingsHome } from './settings-home'
+import { hasOrbitSettings } from './settings-manifest'
 import { SettingsSubpageHeader } from './subpage-navigation'
 import { resolveSettingsSubpage, settingsSubpageIcon, settingsSubpages } from './subpages'
 import { SystemSettings } from './system'
@@ -100,6 +102,7 @@ const SETTINGS_VIEWS: readonly SettingsViewId[] = [
   // so saved `?tab=connections` deep links still resolve (redirected below).
   'connections',
   'keybinds',
+  'orbit',
   'keys',
   'vault',
   'notifications',
@@ -121,7 +124,8 @@ const SUBPAGE_VIEWS: Partial<Record<SettingsViewId, ComponentType<{ subpage?: st
   connections: GatewaySettings,
   gateway: GatewaySettings,
   keybinds: KeybindSettings,
-  notifications: NotificationsSettings
+  notifications: NotificationsSettings,
+  orbit: OrbitSettings
 }
 
 // Redesign-only Settings pages whose content the Command Center used to own.
@@ -492,6 +496,8 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
   useEffect(() => {
     if (activeView === 'web-access' && !webAccessAvailable) {
       setActiveView('gateway')
+    } else if (activeView === 'orbit' && !hasOrbitSettings()) {
+      setActiveView('config:advanced')
     }
   }, [activeView, setActiveView, webAccessAvailable])
 
@@ -636,6 +642,17 @@ export function SettingsView({ onClose, onConfigSaved, onMainModelChanged, statu
             label: t.settings.nav.keybinds,
             onSelect: () => setActiveView('keybinds')
           },
+          ...(hasOrbitSettings()
+            ? [
+                {
+                  active: activeView === 'orbit',
+                  icon: codiconIcon('compass'),
+                  id: 'orbit',
+                  label: t.settings.orbit.title,
+                  onSelect: () => setActiveView('orbit')
+                }
+              ]
+            : []),
           {
             active: activeView === 'keys',
             children: [

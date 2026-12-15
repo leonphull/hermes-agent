@@ -1133,6 +1133,24 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       captureFailed: string
       contextChanged: string
     }
+    orbit: {
+      title: string
+      shortcuts: string
+      openShortcut: string
+      stopShortcut: string
+      speedVoice: string
+      voiceSpeed: string
+      ultrafast: string
+      replyMode: string
+      replyModes: Record<'auto' | 'text-only' | 'speech-and-text', string>
+      micSensitivity: string
+      sensitivities: Record<'standard' | 'whisper', string>
+      thisMac: string
+      screen: string
+      accessibility: string
+      microphone: string
+      permissionStatus: Record<'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown', string>
+    }
     pointAndChat: {
       cursorSpeed: string
       cursorSpeedDeliberate: string

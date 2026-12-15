@@ -1149,6 +1149,37 @@ export const ruOverrides = {
       captureFailed: 'Не удалось снять переднее окно. Ничего не прикреплено и не отправлено.',
       contextChanged: 'Текущий черновик изменился во время съёмки. Снимок не прикреплён и не отправлен.'
     },
+    orbit: {
+      title: 'Hermes Orbit',
+      shortcuts: 'Сочетания клавиш',
+      openShortcut: 'Открыть Orbit / Навести и спросить',
+      stopShortcut: 'Остановить Orbit',
+      speedVoice: 'Скорость и голос',
+      voiceSpeed: 'Скорость голоса / модели',
+      ultrafast: 'Сверхбыстро',
+      replyMode: 'Режим ответа',
+      replyModes: {
+        auto: 'Авто',
+        'text-only': 'Только текст',
+        'speech-and-text': 'Голос и текст'
+      },
+      micSensitivity: 'Чувствительность микрофона',
+      sensitivities: {
+        standard: 'Стандартная',
+        whisper: 'Шёпот'
+      },
+      thisMac: 'Этот Mac',
+      screen: 'Запись экрана',
+      accessibility: 'Универсальный доступ',
+      microphone: 'Микрофон',
+      permissionStatus: {
+        granted: 'Разрешено',
+        denied: 'Не разрешено',
+        restricted: 'Ограничено',
+        'not-determined': 'Не запрошено',
+        unknown: 'Неизвестно'
+      }
+    },
     pointAndChat: {
       cursorSpeed: 'Скорость курсора',
       cursorSpeedDeliberate: 'Медленная',
@@ -1163,7 +1194,7 @@ export const ruOverrides = {
       voiceOrb: 'Голосовой орб',
       chatMode: 'Чат',
       orbMode: 'Голос',
-      switchProfile: 'Сменить профиль',
+      switchProfile: 'Сменить агента',
       agentWorking: 'В работе',
       region: 'Выбранная область',
       ask: 'Спросить',
