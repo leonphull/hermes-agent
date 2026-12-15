@@ -3,8 +3,8 @@
 Under profile multiplexing, awaiting MCP discovery sequentially across 30+ profiles before
 ``runner.start()`` blocks the default profile (and session relay) for minutes
 (``gateway_starting:deadline``). This module partitions discovery into:
-  1. **Canonical ``default`` profile first** — awaited before ``runner.start()`` so Alfred /
-     the default profile becomes ready immediately.
+  1. **Canonical ``default`` profile first** — awaited before ``runner.start()`` so the
+     default profile becomes ready immediately.
   2. **Secondary profiles in the background** — started after ``runner.start()`` inside a
      concurrency-bounded, shutdown-cancellable task, each under its own ``_profile_runtime_scope``.
 """
@@ -33,7 +33,7 @@ def partition_multiplex_profiles(
     items = list(profiles)
     if not items:
         return [], []
-    # Always prioritize canonical "default" (Alfred) whenever it exists in the multiplex list;
+    # Always prioritize canonical "default" whenever it exists in the multiplex list;
     # only fall back to primary_name (or first entry) when "default" is not in the set.
     has_default = any(name == "default" for name, _ in items)
     wanted = "default" if has_default else ((primary_name or "").strip() or items[0][0])

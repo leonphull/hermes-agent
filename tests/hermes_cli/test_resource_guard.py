@@ -24,14 +24,14 @@ def test_swap_over_80_percent_blocks_new_run_with_offload_hint():
         max_swap_pct=80.0,
         requested_workers=6,
         max_workers=3,
-        offload_host="mac-mini-m5-pro-schnitt",
+        offload_host="build-host.local",
         load_1m=4.0,
         swap_pct=85.5,
     )
     assert res.allowed is False
     assert any("swap" in r for r in res.reasons)
     msg = format_throttle_message(res)
-    assert "mac-mini-m5-pro-schnitt" in msg
+    assert "build-host.local" in msg
     assert "85.5%" in msg
 
 

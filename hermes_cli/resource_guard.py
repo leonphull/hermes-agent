@@ -7,7 +7,7 @@ Hermes gateway and mobile connection:
   * Re-checks load and swap immediately AFTER acquiring a concurrency slot.
   * Cross-process file-lock slot limiter in a canonical user-level directory
     (``<hermes_home>/locks/test-slots``), hard-capped at max 2 concurrent runs per host.
-  * Worker capping (2-3 workers under the guard) and optional remote offload guidance (e.g. M5).
+  * Worker capping (2-3 workers under the guard) and optional remote offload guidance (e.g. a dedicated build host).
 """
 
 from __future__ import annotations

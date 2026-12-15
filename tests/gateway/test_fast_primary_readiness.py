@@ -24,7 +24,7 @@ def test_partition_multiplex_profiles_always_puts_canonical_default_first(tmp_pa
         ("default", tmp_path / "default"),
         ("beta", tmp_path / "beta"),
     ]
-    # Even if launched by a named profile, canonical "default" (Alfred) is always primary.
+    # Even if launched by a named profile, canonical "default" is always primary.
     primary, secondary = partition_multiplex_profiles(profiles, primary_name="alpha")
     assert [p[0] for p in primary] == ["default"]
     assert [p[0] for p in secondary] == ["alpha", "beta"]
