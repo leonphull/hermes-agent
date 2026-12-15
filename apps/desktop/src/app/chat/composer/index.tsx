@@ -507,6 +507,8 @@ export function ChatBar({
   const activeQueueSessionKey = useComposerQueueScopeKey(queueSessionKey, sessionId, freshDraftKey)
   const hudInput = useHudInput({
     enabled: hudMode, agentNames, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
+    // A pointed pick in Ask mode is read-only; Act (or no pick) lets desktop reflexes run.
+    readOnly: Boolean(pointed.pick) && pointed.mode === 'ask',
     onAttachImageBlob,
     readAttachments: () => scope.attachments.$attachments.get(),
     onRemoveAttachment,

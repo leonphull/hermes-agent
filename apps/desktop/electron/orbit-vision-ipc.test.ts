@@ -101,6 +101,25 @@ it('seals all four channels and enables zero-network capture only with permissio
   }
 })
 
+it('makes zero network calls under the default config while Orbit is active and frames change', async () => {
+  const { host, call, fetcher } = setup()
+  try {
+    expect(call('status').config.continuous).toBe(false)
+    host.setOrbitActive(true)
+    for (let index = 0; index < 8; index++) {
+      spies.activeWindow.mockResolvedValue({ app: `Editor ${index}`, title: `Window ${index}`, bounds: { x: 1, y: 1, height: 30, width: 40 } })
+      spies.sources.mockResolvedValue([{ display_id: '2', thumbnail: image(index % 2 === 0 ? 0 : 200) }])
+      await vi.advanceTimersByTimeAsync(5_000)
+    }
+    expect(spies.sources.mock.calls.length).toBeGreaterThan(1)
+    expect(call('status').frames).toBeGreaterThan(0)
+    expect(fetcher).not.toHaveBeenCalled()
+    expect(call('get-context').timeline).toEqual([])
+  } finally {
+    host.dispose()
+  }
+})
+
 it('feeds the opt-in watcher, never follows redirects, and clears both stores on lock or disable', async () => {
   const { host, call, fetcher } = setup()
   try {

@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { CuaKillSwitch, type CuaPoint, type CuaSafetyAction } from '../cua-killswitch'
+import { type CuaControlStatus, CuaKillSwitch, type CuaPoint, type CuaSafetyAction } from '../cua-killswitch'
 import { type OrbitCursorReceipt, orbitPointerAppearance } from '../orbit-pointer-receipt'
 
 export type AgentPointer = CuaPoint & { visualExpiresAt?: number }
@@ -39,6 +39,10 @@ export class CuaKillSwitchController {
       this.machine.startActivity()
       this.machine.stop()
     }
+  }
+
+  status(): CuaControlStatus {
+    return this.machine.getSnapshot().status
   }
 
   handleGlobalEscape(): void {

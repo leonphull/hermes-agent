@@ -434,7 +434,9 @@ import {
 } from './oauth-rest-request'
 import { requestWithSessionCookieRecovery, type SessionCookieOwner } from './oauth-session-recovery'
 import { wireOauthSessionResponse } from './oauth-session-response'
+import { createOrbitClockLedger, registerOrbitClocksIpc } from './orbit-clocks'
 import { readLegacyOrbitPointer } from './orbit-pointer-receipt'
+import { registerOrbitReflexIpc } from './orbit-reflex'
 import { listWindowsProcesses, reapPackageRootedProcesses } from './package-process-reap'
 import {
   bundledPayload,
@@ -16082,6 +16084,27 @@ const userDeviceIpc = registerUserDeviceIpc({
 if (fs.existsSync(path.join(HERMES_HOME, 'cua-killswitch.json'))) {
   userDeviceIpc.setCuaSafetyAction('stop')
 }
+
+// Orbit Six-Clocks ledger + 0-LLM desktop reflexes — see orbit-clocks.ts / orbit-reflex.ts.
+const isWindowMainFrame = (event: Electron.IpcMainInvokeEvent, win: BrowserWindow | null) =>
+  Boolean(win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame)
+const orbitClockLedger = createOrbitClockLedger(path.join(app.getPath('userData'), 'orbit-clocks.jsonl'))
+registerOrbitClocksIpc(ipcMain, orbitClockLedger, event => isWindowMainFrame(event, hudWindow) || isWindowMainFrame(event, mainWindow))
+registerOrbitReflexIpc(ipcMain, {
+  platform: process.platform,
+  fencePath: path.join(HERMES_HOME, 'cua-killswitch.json'),
+  safetyStatus: () => cuaKillSwitch.status(),
+  findOnPath,
+  isAllowedSender: event => isWindowMainFrame(event, hudWindow),
+  record: entry => {
+    try {
+      orbitClockLedger.record(entry)
+    } catch (error) {
+      // Latency telemetry never fails the action it measures.
+      rememberLog(`[orbit-clocks] record failed: ${(error as NodeJS.ErrnoException)?.code ?? 'unknown'}`)
+    }
+  }
+})
 
 ipcMain.handle(
   'hermes:updates:check',

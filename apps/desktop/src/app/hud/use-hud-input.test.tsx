@@ -16,7 +16,17 @@ import { ORBIT_REPLY_NOTE } from '../../../electron/point-and-chat'
 import { $orbitReplyMode, $orbitSpeechPaused, $orbitSpeedMode } from './orbit-prefs'
 import { useHudInput } from './use-hud-input'
 
-afterEach(() => { cleanup(); vi.resetAllMocks(); $orbitReplyMode.set(null); $orbitSpeechPaused.set(false); $orbitSpeedMode.set('balanced') })
+const desktopWindow = window as unknown as { hermesDesktop?: Window['hermesDesktop'] }
+const initialDesktop = desktopWindow.hermesDesktop
+
+afterEach(() => { cleanup(); vi.resetAllMocks(); $orbitReplyMode.set(null); $orbitSpeechPaused.set(false); $orbitSpeedMode.set('balanced'); desktopWindow.hermesDesktop = initialDesktop })
+
+function stubDesktop() {
+  const run = vi.fn(async (action: unknown) => ({ ok: true, action, actMs: 20, totalMs: 22 }))
+  const record = vi.fn(async (entry: unknown) => entry)
+  desktopWindow.hermesDesktop = { orbitReflex: { run }, orbitClocks: { record, recent: vi.fn(), clear: vi.fn() } } as unknown as Window['hermesDesktop']
+  return { run, record }
+}
 
 describe('live HUD input routing seam', () => {
   it('uses the owner-scoped correction action for both typed and final voice input', async () => {
@@ -152,5 +162,90 @@ describe('local HUD commands', () => {
     expect(await result.current.submit('nur text', { attachments: [{ id: 'notes', kind: 'file', label: 'notes.txt' }] })).toBe(false)
     expect($orbitReplyMode.get()).toBe('text-only')
     expect(onSubmit).not.toHaveBeenCalled()
+  })
+})
+
+describe('0-LLM desktop reflexes', () => {
+  it('runs a reflex in Electron with the current read-only mode and never sends a prompt', async () => {
+    const { run } = stubDesktop()
+    const onSubmit = vi.fn(async () => true)
+    const onSteer = vi.fn()
+    const { result, rerender } = renderHook(({ readOnly }) => useHudInput({
+      enabled: true, busy: false, sessionId: 'runtime', onSubmit, onSteer, readOnly
+    }), { initialProps: { readOnly: false } })
+    expect(await result.current.submit('scroll runter')).toBe(true)
+    expect(run).toHaveBeenLastCalledWith({ kind: 'scroll', direction: 'down' }, { readOnly: false })
+    rerender({ readOnly: true })
+    run.mockResolvedValueOnce({ ok: false, action: { kind: 'open_app', app: 'Safari' }, blocked: 'read_only_mode', actMs: 0, totalMs: 1 } as never)
+    const { decision } = await result.current.dispatch({ text: 'öffne Safari', isFinal: true })
+    expect(decision.route).toBe('local-command')
+    expect(run).toHaveBeenLastCalledWith({ kind: 'open_app', app: 'Safari' }, { readOnly: true })
+    expect(onSubmit).not.toHaveBeenCalled()
+    expect(onSteer).not.toHaveBeenCalled()
+  })
+
+  it('lets a multi-clause request fall through to the agent', async () => {
+    const { run } = stubDesktop()
+    const onSubmit = vi.fn(async () => true)
+    const { result } = renderHook(() => useHudInput({ enabled: true, busy: false, sessionId: 'runtime', onSubmit, onSteer: vi.fn() }))
+    await result.current.submit('open Safari and search for flights')
+    expect(run).not.toHaveBeenCalled()
+    expect(onSubmit).toHaveBeenCalledOnce()
+  })
+})
+
+describe('Six-Clocks turn timing', () => {
+  it('records one turn entry when the HUD turn completes', async () => {
+    const { record } = stubDesktop()
+    const onSubmit = vi.fn(async () => true)
+    const { result, rerender } = renderHook(({ busy }) => useHudInput({
+      enabled: true, busy, sessionId: 'runtime', onSubmit, onSteer: vi.fn()
+    }), { initialProps: { busy: false } })
+    await act(async () => { await result.current.submit('Explain the build failure') })
+    expect(record).not.toHaveBeenCalled()
+    rerender({ busy: true })
+    expect(record).not.toHaveBeenCalled()
+    rerender({ busy: false })
+    expect(record).toHaveBeenCalledOnce()
+    const [entry] = record.mock.calls[0] as [Record<string, unknown>]
+    expect(entry).toMatchObject({ route: 'turn', action: 'turn.text', outcome: 'ok', actMs: 0, appMs: null, checkMs: null })
+    for (const key of ['obsMs', 'sendMs', 'thinkMs', 'totalMs']) {
+      expect(entry[key]).toEqual(expect.any(Number))
+      expect(entry[key]).toBeGreaterThanOrEqual(0)
+    }
+    expect(entry.totalMs as number).toBeGreaterThanOrEqual((entry.obsMs as number) + (entry.sendMs as number))
+    expect(JSON.stringify(entry)).not.toContain('build failure')
+    rerender({ busy: true })
+    rerender({ busy: false })
+    expect(record).toHaveBeenCalledOnce()
+  })
+
+  it('records a refused send as an error and drops a pending turn on teardown', async () => {
+    const { record } = stubDesktop()
+    const onSubmit = vi.fn(async () => false)
+    const { result, rerender, unmount } = renderHook(({ busy }) => useHudInput({
+      enabled: true, busy, sessionId: 'runtime', onSubmit, onSteer: vi.fn()
+    }), { initialProps: { busy: false } })
+    await act(async () => { await result.current.dispatch({ text: 'Hello there', isFinal: true }, { voiceTurn: true }) })
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ route: 'turn', action: 'turn.voice', outcome: 'error', thinkMs: 0 }))
+    onSubmit.mockResolvedValueOnce(true)
+    await act(async () => { await result.current.submit('Second question') })
+    rerender({ busy: true })
+    unmount()
+    expect(record).toHaveBeenCalledOnce()
+  })
+
+  it('marks a turn halted by the Orbit stop command as blocked', async () => {
+    const { record } = stubDesktop()
+    const onSubmit = vi.fn(async () => true)
+    const onStop = vi.fn(async () => true)
+    const { result, rerender } = renderHook(({ busy }) => useHudInput({
+      enabled: true, busy, sessionId: 'runtime', onSubmit, onSteer: vi.fn(), onStop
+    }), { initialProps: { busy: false } })
+    await act(async () => { await result.current.submit('Write a long essay') })
+    rerender({ busy: true })
+    await act(async () => { await result.current.submit('stopp') })
+    rerender({ busy: false })
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ route: 'turn', outcome: 'blocked' }))
   })
 })

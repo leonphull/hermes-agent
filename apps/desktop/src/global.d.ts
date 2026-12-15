@@ -10,6 +10,8 @@ import type { OrbitNotchMode } from '../electron/hud-geometry'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
+import type { OrbitClocksBridge } from '../electron/orbit-clocks'
+import type { OrbitReflexBridge } from '../electron/orbit-reflex'
 import type { OrbitVisionBridge } from '../electron/orbit-vision-ipc'
 import type {
   CursorSpeed,
@@ -270,6 +272,8 @@ declare global {
         ) => () => void
       }
       orbitVision?: OrbitVisionBridge
+      orbitReflex?: OrbitReflexBridge
+      orbitClocks?: OrbitClocksBridge
       pointAndChat?: {
         getPermissions: () => Promise<OrbitPermissions>
         verifyPermissions?: () => Promise<OrbitPermissionVerification>

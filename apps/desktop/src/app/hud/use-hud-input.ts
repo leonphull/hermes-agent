@@ -12,6 +12,7 @@ import type { ChatBarProps } from '../chat/composer/types'
 import { collectOrbitAmbientContext, type OrbitAttachImageBlob } from './orbit-ambient-context'
 import { executeOrbitCommand } from './orbit-command-actions'
 import { parseOrbitCommand } from './orbit-commands'
+import { useOrbitTurnClock } from './orbit-turn-clock'
 import { createHudVoiceSteerController, type TranscriptEvent } from './voice-steer'
 
 export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): BusyInputMode | null {
@@ -19,12 +20,14 @@ export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): 
 }
 
 /** Each gesture captures its submit options; concurrent voice/text cannot exchange payloads. */
-export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = sessionId, onSubmit, onSteer, onBargeIn, onStop, onAttachImageBlob, readAttachments, onRemoveAttachment }: {
+export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = sessionId, readOnly = false, onSubmit, onSteer, onBargeIn, onStop, onAttachImageBlob, readAttachments, onRemoveAttachment }: {
   enabled: boolean
   agentNames?: readonly string[]
   busy: boolean
   sessionId: ChatBarProps['sessionId']
   queueKey?: string | null
+  /** Ask mode: desktop reflexes are refused. */
+  readOnly?: boolean
   onSubmit: ChatBarProps['onSubmit']
   onSteer: ChatBarProps['onSteer']
   onBargeIn?: () => void
@@ -33,10 +36,12 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
   readAttachments?: () => readonly ComposerAttachment[]
   onRemoveAttachment?: (id: string) => void
 }) {
+  const { begin: beginTurnClock, markStopped: markTurnStopped } = useOrbitTurnClock(busy)
   const submitTurn = useCallback<ChatBarProps['onSubmit']>(async (text, options) => {
     if (!enabled || isSlashCommandText(text)) {
       return onSubmit(text, options)
     }
+    const clock = beginTurnClock(Boolean(options?.voiceTurn), busy)
     const existing = options?.attachments ?? readAttachments?.() ?? []
     const ambient = await collectOrbitAmbientContext({
       hasExplicitAttachments: existing.length > 0,
@@ -44,12 +49,19 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
       readAttachments,
       removeAttachment: onRemoveAttachment
     })
-    return onSubmit(text, {
-      ...options,
-      ...(ambient.attachments ? { attachments: ambient.attachments } : {}),
-      agentNote: (options?.agentNote ?? '') + ambient.note + ORBIT_REPLY_NOTE
-    })
-  }, [enabled, onAttachImageBlob, onRemoveAttachment, onSubmit, readAttachments])
+    clock.observed()
+    let accepted = false
+    try {
+      accepted = await onSubmit(text, {
+        ...options,
+        ...(ambient.attachments ? { attachments: ambient.attachments } : {}),
+        agentNote: (options?.agentNote ?? '') + ambient.note + ORBIT_REPLY_NOTE
+      })
+      return accepted
+    } finally {
+      clock.sent(accepted)
+    }
+  }, [beginTurnClock, busy, enabled, onAttachImageBlob, onRemoveAttachment, onSubmit, readAttachments])
 
   const dispatch = useCallback(async (input: string | TranscriptEvent, options?: Parameters<ChatBarProps['onSubmit']>[1]) => {
     const typed = typeof input === 'string'
@@ -57,10 +69,13 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
     const shouldParse = enabled && (typed || (input.isFinal && !input.localCommandsChecked))
     const command = shouldParse ? parseOrbitCommand(typed ? text : input.originalText ?? text, agentNames) : null
     if (command) {
-      if (typed && command.type === 'control' && command.action === 'stop') {
-        onBargeIn?.()
+      if (command.type === 'control' && command.action === 'stop') {
+        markTurnStopped()
+        if (typed) {
+          onBargeIn?.()
+        }
       }
-      const receipt = await executeOrbitCommand(command, { busy, sessionId, onSubmit, onStop })
+      const receipt = await executeOrbitCommand(command, { busy, sessionId, onSubmit, onStop, readOnly })
       notify(receipt)
       return {
         accepted: !options?.attachments?.length,
@@ -87,7 +102,7 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
       ? await controller.handleTypedInput(input)
       : await controller.handleTranscript(input)
     return { accepted: accepted ?? (decision.route === 'session.redirect'), decision }
-  }, [agentNames, busy, enabled, onBargeIn, onSteer, onStop, onSubmit, queueKey, sessionId, submitTurn])
+  }, [agentNames, busy, enabled, markTurnStopped, onBargeIn, onSteer, onStop, onSubmit, queueKey, readOnly, sessionId, submitTurn])
 
   const submit = useCallback<ChatBarProps['onSubmit']>(async (text, options) => {
     // Send attachments normally, but never send a local command (or clear its draft attachments).
