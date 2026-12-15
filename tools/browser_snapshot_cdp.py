@@ -320,7 +320,7 @@ class CdpSnapshotSession:
                     " var tag = String(this.tagName || '').toUpperCase();"
                     " var type = String(this.type || '').toLowerCase();"
                     " var allowVal = tag === 'INPUT' && (type === 'submit' || type === 'button' || type === 'reset');"
-                    " var isSecret = (tag === 'INPUT' && type === 'password') || Boolean(this.isContentEditable) || Boolean(this.querySelector && this.querySelector('[contenteditable]:not([contenteditable=\"false\"])'));"
+                    " var isSecret = (tag === 'INPUT' && type === 'password') || tag === 'TEXTAREA' || Boolean(this.isContentEditable) || Boolean(this.querySelector && this.querySelector('textarea, [contenteditable]:not([contenteditable=\"false\"])'));"
                     " if (isSecret) return String((this.getAttribute && this.getAttribute('aria-label')) || '');"
                     " return [this.getAttribute && this.getAttribute('aria-label'),"
                     " allowVal ? this.value : '',"
@@ -529,7 +529,7 @@ def install_snapshot_helpers(
     helpers: Any,
     *,
     cdp_for_target: Optional[Callable[[str], _Cdp]] = None,
-    allow_activate: bool = False,
+    allow_activate: bool | Callable[[], bool] = False,
 ) -> Optional[CdpSnapshotSession]:
     """Bind compact AX snapshot / ref-action helpers onto a ``browser_harness.helpers``-like object.
 
