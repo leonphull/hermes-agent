@@ -1,0 +1,274 @@
+/* Orbit owns one opaque surface; the native window outside its hit targets stays clear. */
+[data-hud-shell] {
+  --orbit-fill: var(--portal-surface-elevated, var(--ui-bg-elevated));
+  --orbit-stroke: var(--portal-stroke-floating, var(--ui-stroke-secondary));
+  pointer-events: none;
+}
+
+[data-hud-shell] [data-chat-surface] { background: transparent !important; }
+
+[data-hud-shell] :is(header, [data-slot='composer-bounds'], [data-slot='chat-drop-overlay'], .coding-status-bar),
+[data-hud-shell] [data-slot='composer-dock'] > :not([data-slot='composer-root']),
+[data-hud-shell] [data-slot='composer-root'] > .pointer-events-none,
+[data-hud-shell] [data-slot='composer-surface'] > .pointer-events-none.absolute.inset-0 {
+  display: none !important;
+}
+
+[data-hud-shell] [data-slot='composer-dock'] {
+  inset: 0 0 auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  --orbit-dock-translate: 0;
+  translate: var(--orbit-dock-translate) !important;
+  transform: none !important;
+  padding: 0 !important;
+}
+
+[data-hud-shell] [data-slot='composer-root'] { width: 100% !important; padding: 0 !important; }
+
+[data-hud-shell] [data-slot='composer-surface'],
+[data-hud-shell] [data-orbit-compact] {
+  pointer-events: auto;
+  border: 1px solid var(--orbit-stroke) !important;
+  background: var(--orbit-fill) !important;
+  border-radius: var(--portal-radius-panel) !important;
+  box-shadow: none !important;
+}
+
+[data-hud-shell] [data-slot='composer-surface'] {
+  --composer-surface-pad-x: 0.625rem;
+  --composer-surface-pad-y: 0.375rem;
+  --composer-row-gap: 0.25rem;
+  animation: orbit-reveal var(--portal-motion-tab) ease-out both;
+}
+
+/* Answers and approvals must not compete for space. When input is required,
+   reveal only live approval/clarify controls from the existing thread owner. */
+[data-hud-shell][data-hud-awaiting] [data-slot='composer-bounds'] {
+  display: block !important;
+  position: absolute !important;
+  inset: 4.5rem 0.5rem 0.5rem;
+  background: transparent !important;
+  pointer-events: none;
+}
+
+[data-hud-awaiting] [data-slot='composer-bounds'] :is([data-slot='aui_thread-viewport'], [data-slot='aui_thread-content']) {
+  height: 100%;
+  width: 100%;
+  padding: 0;
+  overflow: auto;
+}
+
+[data-hud-awaiting] [data-slot='aui_thread-content'] :not(
+  :is([data-slot='clarify-inline']:not([data-clarify-settled]), [data-slot='tool-approval-stack']) *,
+  :is([data-slot='clarify-inline']:not([data-clarify-settled]), [data-slot='tool-approval-stack']),
+  :has(:is([data-slot='clarify-inline']:not([data-clarify-settled]), [data-slot='tool-approval-stack']))
+) { display: none !important; }
+
+[data-hud-awaiting] [data-slot='composer-bounds'] :is([data-slot='clarify-inline'], [data-slot='tool-approval-stack']) {
+  pointer-events: auto;
+  background: var(--orbit-fill);
+}
+
+[data-hud-awaiting] [data-orbit-reply-body] { display: none; }
+[data-hud-shell] [data-slot='composer-fade'] { opacity: 1 !important; }
+[data-hud-shell] [data-slot='composer-completion-drawer'] { top: 100%; bottom: auto; pointer-events: auto; }
+
+[data-hud-shell] [data-orbit-compact] {
+  display: flex;
+  align-items: center;
+  padding-inline-end: 0.125rem;
+  justify-content: center;
+  height: 100%;
+  border-radius: var(--portal-radius-round) !important;
+}
+
+[data-hud-shell] [data-notch-handle] { gap: 0.375rem; }
+[data-hud-shell] [data-skydive-dock='tucked'] [data-notch-handle] { width: 100%; height: 100%; }
+[data-hud-shell] [data-notch-handle]:focus-visible { outline-offset: -2px; }
+[data-hud-shell] [data-orbit-label] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-hud-shell] [data-orbit-dot] {
+  flex: none;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  background: var(--ui-text-tertiary);
+  border-radius: var(--portal-radius-round);
+}
+
+[data-hud-shell] [data-orbit-state='listening'] [data-orbit-dot] {
+  background: var(--ui-status-success);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ui-status-success) 55%, transparent);
+  animation: orbit-dot-pulse calc(var(--portal-motion-tab) * 7) ease-out infinite;
+}
+[data-hud-shell] [data-orbit-state='working'] [data-orbit-dot] {
+  background: var(--ui-accent);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ui-accent) 60%, transparent);
+  animation: orbit-dot-pulse calc(var(--portal-motion-tab) * 5) ease-in-out infinite;
+}
+[data-hud-shell] [data-orbit-state='awaiting'] [data-orbit-dot] { background: var(--ui-status-warning); }
+[data-hud-shell] [data-orbit-wave] {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 0.75rem;
+}
+[data-hud-shell] [data-orbit-wave] i {
+  display: block;
+  width: 2px;
+  height: 0.25rem;
+  border-radius: var(--portal-radius-round);
+  background: var(--ui-status-success);
+  animation: orbit-wave-bar calc(var(--portal-motion-tab) * 4.5) ease-in-out infinite;
+}
+[data-hud-shell] [data-orbit-wave] i:nth-child(2) { animation-delay: calc(var(--portal-motion-tab) * 0.9); }
+[data-hud-shell] [data-orbit-wave] i:nth-child(3) { animation-delay: calc(var(--portal-motion-tab) * 1.8); }
+@keyframes orbit-dot-pulse {
+  0% { box-shadow: 0 0 0 0 currentColor; transform: scale(1); }
+  70% { box-shadow: 0 0 0 6px transparent; transform: scale(1.15); }
+  100% { box-shadow: 0 0 0 0 transparent; transform: scale(1); }
+}
+@keyframes orbit-wave-bar {
+  0%, 100% { height: 0.22rem; opacity: 0.55; }
+  50% { height: 0.72rem; opacity: 1; }
+}
+
+[data-orbit-actions] { display: flex; align-items: center; gap: 0.25rem; flex-wrap: wrap; justify-content: flex-end; }
+[data-orbit-compact] [data-skydive-dock='tucked'] { flex: 1; min-width: 0; height: 100%; }
+[data-orbit-peek]:not(:focus-within) .composer-input-row { opacity: 0.75; }
+[data-orbit-reply] {
+  border-top: 1px solid var(--orbit-stroke);
+  padding-block-start: 0.375rem;
+  animation: orbit-reveal var(--portal-motion-tab) ease-out both;
+}
+
+[data-orbit-reply-body] { min-width: 0; overflow-wrap: anywhere; font-size: var(--portal-type-meta-size); }
+[data-orbit-reply-body] p { margin: 0; }
+[data-orbit-stage] { max-height: 7rem; overflow: auto; }
+
+@keyframes orbit-reveal {
+  from { opacity: 0; transform: translateY(-0.1875rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-hud-shell] [data-slot='composer-surface'], [data-orbit-reply], [data-hud-shell] [data-orbit-dot], [data-hud-shell] [data-orbit-wave] i { animation: none; }
+}
+
+/* The Wayland compositor owns the drag; its grip is separate from buttons. */
+[data-hud-shell] .orbit-native-drag {
+  position: relative;
+  padding-top: 10px;
+  -webkit-app-region: drag;
+}
+
+[data-hud-shell] .hud-native-drag :is(button, input, [contenteditable]) { -webkit-app-region: no-drag; }
+
+.hud-native-drag::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 4px;
+  border-radius: var(--portal-radius-round);
+  background: color-mix(in srgb, var(--ui-text-tertiary) 55%, transparent);
+  pointer-events: none;
+}
+
+[data-hud-shell] [data-hud-resize] {
+  position: absolute;
+  z-index: var(--portal-layer-stage-overlay);
+  pointer-events: none;
+  touch-action: none;
+}
+
+[data-hud-shell]:focus-within [data-hud-resize],
+[data-hud-shell][data-hud-input='solid'] [data-hud-resize],
+[data-hud-shell] [data-hud-resize][data-hud-grabbing] {
+  pointer-events: auto;
+}
+
+[data-hud-shell] [data-hud-resize='n'] {
+  top: 0;
+  right: 1.25rem;
+  left: 1.25rem;
+  height: 0.625rem;
+  cursor: ns-resize;
+}
+
+[data-hud-shell] [data-hud-resize='e'] {
+  top: 1.25rem;
+  right: 0;
+  bottom: 1.25rem;
+  width: 0.625rem;
+  cursor: ew-resize;
+}
+
+[data-hud-shell] [data-hud-resize='s'] {
+  right: 1.25rem;
+  bottom: 0;
+  left: 1.25rem;
+  height: 0.625rem;
+  cursor: ns-resize;
+}
+
+[data-hud-shell] [data-hud-resize='w'] {
+  top: 1.25rem;
+  bottom: 1.25rem;
+  left: 0;
+  width: 0.625rem;
+  cursor: ew-resize;
+}
+
+[data-hud-shell] [data-hud-resize='ne'],
+[data-hud-shell] [data-hud-resize='se'],
+[data-hud-shell] [data-hud-resize='sw'],
+[data-hud-shell] [data-hud-resize='nw'] {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+[data-hud-shell] [data-hud-resize='ne'] {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+[data-hud-shell] [data-hud-resize='se'] {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+[data-hud-shell] [data-hud-resize='sw'] {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+[data-hud-shell] [data-hud-resize='nw'] {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+html[data-hud-window] [data-slot='dropdown-menu-content'] [class*='max-h-'],
+html[data-hud-window] [data-slot='popover-content'] [class*='max-h-'] {
+  max-height: max(5rem, calc(100dvh - 9rem)) !important;
+}
+
+/* The menu panels themselves: never taller than the window minus the bar.
+   Portalled out of the shell, they must still take the pointer — the HUD
+   defaults to none and a right-click menu that cannot be clicked is dead. */
+html[data-hud-window] [data-slot='dropdown-menu-content'],
+html[data-hud-window] [data-slot='popover-content'] {
+  max-height: calc(100dvh - 4.5rem) !important;
+  overflow-y: auto;
+  pointer-events: auto;
+}
