@@ -101,6 +101,7 @@ export type SanitizedAnnotationItem =
 
 export interface SanitizedAnnotationPayload {
   items: SanitizedAnnotationItem[]
+  cursorFromLayer?: boolean
   caption: string
   captionPoint: { x: number; y: number } | null
   ttlMs: number
@@ -547,8 +548,9 @@ export function projectAnnotationsForDisplay(
     }
   }
 
-  const hasNonCursorInPayload = payload.items.some(item => item.type !== 'cursor')
-  const captionAnchor = hasNonCursorInPayload ? localItems.find(item => item.type !== 'cursor') : localItems[0]
+  const ignoreCursorForCaption =
+    payload.cursorFromLayer === true || payload.items.some(item => item.type !== 'cursor')
+  const captionAnchor = ignoreCursorForCaption ? localItems.find(item => item.type !== 'cursor') : localItems[0]
   const { caption, captionPoint } = projectCaption(payload, displayBounds, captionAnchor, isPrimary)
 
   if (!localItems.length && !caption) {
@@ -589,6 +591,7 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
     const items = latestCursor ? [...baseItems, latestCursor] : baseItems
     return {
       items,
+      cursorFromLayer: Boolean(latestCursor),
       caption: latestPayload?.caption ?? '',
       captionPoint: latestPayload?.captionPoint ?? null,
       ttlMs: latestPayload?.ttlMs ?? DEFAULT_ANNOTATION_TTL_MS

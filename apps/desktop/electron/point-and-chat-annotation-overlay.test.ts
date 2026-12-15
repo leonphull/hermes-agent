@@ -512,5 +512,15 @@ describe('projectAnnotationsForDisplay cursor caption isolation', () => {
     expect(d2?.items).toHaveLength(1)
     expect(d2?.items[0]?.type).toBe('cursor')
     expect(d2?.caption).toBe('')
+
+    // Caption-only overlay combined with layered cursor also stays strictly on Display 1
+    const captionOnlyWithLayer = {
+      ...sanitizeAnnotationPayload({ caption: 'Working...', items: [{ type: 'cursor', x: 1800, y: 200 }] })!,
+      cursorFromLayer: true
+    }
+    const cd1 = projectAnnotationsForDisplay(captionOnlyWithLayer, { x: 0, y: 0, width: 1440, height: 900 }, true)
+    const cd2 = projectAnnotationsForDisplay(captionOnlyWithLayer, { x: 1440, y: 0, width: 1440, height: 900 }, false)
+    expect(cd1?.caption).toBe('Working...')
+    expect(cd2?.caption).toBe('')
   })
 })

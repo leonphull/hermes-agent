@@ -32,7 +32,7 @@ import {
 import {
   type CuaPoint,
   type CuaSafetyAction,
-  extractCuaPointerTarget,
+  extractCuaPointerIntent,
   isCuaCaptureCommand,
   isCuaDriverCommand,
   isCuaInputCommand,
@@ -79,7 +79,7 @@ export interface UserDeviceAuthorityDeps {
   run: (spec: DeviceExecSpec) => RunningDeviceExec
   now?: () => number
   onCuaActivity?: () => void
-  onCuaPointer?: (point: CuaPoint | null) => void
+  onCuaPointer?: (point: CuaPoint | null, options?: { clicking?: boolean }) => void
 }
 
 const refuse = (message: string) => ({ code: DEVICE_REFUSED, message, ok: false }) as const
@@ -326,7 +326,8 @@ export class UserDeviceAuthority {
       this.deps.onCuaActivity?.()
     }
     if (pointerAction) {
-      this.deps.onCuaPointer?.(extractCuaPointerTarget(params.command))
+      const intent = extractCuaPointerIntent(params.command)
+      this.deps.onCuaPointer?.(intent?.point ?? null, { clicking: intent?.clicking === true })
     }
 
     const running = this.deps.run({

@@ -25,7 +25,7 @@ export class CuaKillSwitchController {
   private expectedMotion: { point: CuaPoint | null; expiresAt: number } | null = null
   private localReceipt = 0
   private lastPointerSeq: string | null = null
-  private pendingOpaqueClick = false
+  private pendingOpaquePointer: { clicking: boolean } | null = null
   private lastCursor: CuaPoint | null = null
   private readonly now: () => number
 
@@ -45,11 +45,14 @@ export class CuaKillSwitchController {
     }
   }
 
-  expectedPointer(point: CuaPoint | null): void {
+  expectedPointer(point: CuaPoint | null, options?: { clicking?: boolean }): void {
     if (this.machine.isActive()) {
       this.expectedMotion = { point, expiresAt: this.now() + 250 }
       if (point) {
+        this.pendingOpaquePointer = null
         this.deps.onAgentPointer?.(point)
+      } else {
+        this.pendingOpaquePointer = { clicking: options?.clicking === true }
       }
     }
   }
@@ -136,14 +139,14 @@ export class CuaKillSwitchController {
             typeof value?.y === 'number' &&
             Number.isFinite(value.y)
           ) {
-            this.pendingOpaqueClick = false
+            this.pendingOpaquePointer = null
             this.deps.onAgentPointer?.({
               clicking: value.clicking === true,
               x: value.x,
               y: value.y
             })
           } else {
-            this.pendingOpaqueClick = value?.clicking === true
+            this.pendingOpaquePointer = { clicking: value?.clicking === true }
           }
         }
       }
@@ -167,12 +170,12 @@ export class CuaKillSwitchController {
       ? expected.point ? point.x === expected.point.x && point.y === expected.point.y : moved
       : moved && receipt > this.localReceipt
     if (synthetic) {
-      const hadExpectedCoords = Boolean(expected && expected.expiresAt > now && expected.point)
       this.expectedMotion = null
       this.localReceipt = Math.max(this.localReceipt, receipt)
-      if (!hadExpectedCoords) {
-        this.deps.onAgentPointer?.({ clicking: this.pendingOpaqueClick, x: point.x, y: point.y })
-        this.pendingOpaqueClick = false
+      if (this.pendingOpaquePointer) {
+        const pending = this.pendingOpaquePointer
+        this.pendingOpaquePointer = null
+        this.deps.onAgentPointer?.({ clicking: pending.clicking, x: point.x, y: point.y })
       }
     }
     const result = this.machine.recordUserMouseMove(point, { synthetic: Boolean(synthetic) })
@@ -188,6 +191,7 @@ export class CuaKillSwitchController {
       this.timer = null
     }
     this.expectedMotion = null
+    this.pendingOpaquePointer = null
     this.lastCursor = null
   }
 

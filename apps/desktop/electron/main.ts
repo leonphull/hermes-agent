@@ -16163,7 +16163,7 @@ const userDeviceIpc = registerUserDeviceIpc({
   findOnPath,
   hermesHome: HERMES_HOME,
   onCuaActivity: () => cuaKillSwitch.applySafety('start'),
-  onCuaPointer: point => cuaKillSwitch.expectedPointer(point),
+  onCuaPointer: (point, options) => cuaKillSwitch.expectedPointer(point, options),
   rememberLog
 })
 if (fs.existsSync(path.join(HERMES_HOME, 'cua-killswitch.json'))) {

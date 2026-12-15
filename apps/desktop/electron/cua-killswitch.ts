@@ -72,8 +72,13 @@ export function isCuaPointerCommand(command: string): boolean {
   return /\bcua-driver(?:\.exe)?"?\s+call\s+['"]?(?:click|double_click|drag|scroll)\b/i.test(command)
 }
 
-/** Extract screen coordinates and click flag from a `cua-driver call` pointer command. */
-export function extractCuaPointerTarget(command: string): CuaPoint | null {
+export interface CuaPointerIntent {
+  point: CuaPoint | null
+  clicking: boolean
+}
+
+/** Extract pointer intent (screen-global coords when available, plus click flag) from `cua-driver call`. */
+export function extractCuaPointerIntent(command: string): CuaPointerIntent | null {
   const match = /\bcua-driver(?:\.exe)?"?\s+call\s+['"]?(click|double_click|drag|scroll)\b['"]?([\s\S]*)/i.exec(
     command
   )
@@ -83,6 +88,9 @@ export function extractCuaPointerTarget(command: string): CuaPoint | null {
   const tool = match[1].toLowerCase()
   const tail = match[2] || ''
   const clicking = tool === 'click' || tool === 'double_click'
+  if (/["']?window_id["']?\s*[:=]/i.test(tail)) {
+    return { clicking, point: null }
+  }
   const num = (key: string): number | null => {
     const jsonMatch = new RegExp(String.raw`["']?` + key + String.raw`["']?\s*[:=]\s*(-?\d+(?:\.\d+)?)`, 'i').exec(tail)
     if (!jsonMatch) {
@@ -91,15 +99,17 @@ export function extractCuaPointerTarget(command: string): CuaPoint | null {
     const val = Number(jsonMatch[1])
     return Number.isFinite(val) && Math.abs(val) <= 100_000 ? val : null
   }
-  if (/["']?window_id["']?\s*[:=]/i.test(tail)) {
-    return null
-  }
   const x = tool === 'drag' ? (num('to_x') ?? num('end_x') ?? num('x')) : num('x')
   const y = tool === 'drag' ? (num('to_y') ?? num('end_y') ?? num('y')) : num('y')
   if (x === null || y === null) {
-    return null
+    return { clicking, point: null }
   }
-  return { clicking, x, y }
+  return { clicking, point: { clicking, x, y } }
+}
+
+/** Extract screen coordinates and click flag from a `cua-driver call` pointer command. */
+export function extractCuaPointerTarget(command: string): CuaPoint | null {
+  return extractCuaPointerIntent(command)?.point ?? null
 }
 
 export class CuaKillSwitch {

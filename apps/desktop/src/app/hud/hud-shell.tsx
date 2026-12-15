@@ -237,11 +237,31 @@ export function HudShell() {
   }, [holdBand, setTucked])
   const tuck = useCallback(() => setTucked(true), [setTucked])
 
+  const untuckIfTucked = useCallback(() => {
+    setCompactOrb(current => {
+      if (!current) {
+        return false
+      }
+      const request = ++tuckRequest.current
+      const rollback = () => {
+        if (request === tuckRequest.current) {
+          setCompactOrb(true)
+        }
+      }
+      void window.hermesDesktop?.hud?.setTucked?.(false).then(ok => {
+        if (!ok) {
+          rollback()
+        }
+      }, rollback)
+      return false
+    })
+  }, [])
+
   useEffect(() => {
-    if (cuaSafetyVisible && compactOrb) {
-      setTucked(false)
+    if (cuaSafetyVisible) {
+      untuckIfTucked()
     }
-  }, [compactOrb, cuaSafetyVisible, setTucked])
+  }, [cuaSafetyVisible, untuckIfTucked])
 
   // Main has already placed the window on the requested display. Invalidate
   // any outstanding tuck reply without issuing a second native resize.

@@ -411,3 +411,45 @@ describe('CuaKillSwitchController window-scoped global cursor fallback', () => {
     }
   })
 })
+
+describe('CuaKillSwitchController single-emission and window-scoped CLI click intent', () => {
+  it('emits local global click exactly once without a trailing clicking:false and preserves clicking on window-scoped CLI clicks', () => {
+    vi.useFakeTimers()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cua-cursor-once-'))
+    const events: Array<{ x: number; y: number; clicking?: boolean } | null> = []
+    let now = 30_000
+    let cursorPos = { x: 100, y: 100 }
+    const ctrl = new CuaKillSwitchController({
+      apply: () => {},
+      cursor: () => cursorPos,
+      hermesHome: dir,
+      notify: () => {},
+      now: () => now,
+      onAgentPointer: point => events.push(point),
+      shortcuts: { register: () => true, unregister: () => {} }
+    })
+    try {
+      ctrl.applySafety('start')
+      fs.writeFileSync(
+        path.join(dir, 'cua-pointer.json'),
+        JSON.stringify({ clicking: true, expiresAt: now + 200, seq: 'global-1', x: 500, y: 300 })
+      )
+      cursorPos = { x: 500, y: 300 }
+      now += 50
+      vi.advanceTimersByTime(50)
+      expect(events).toEqual([{ clicking: true, x: 500, y: 300 }])
+
+      // Window-scoped CLI click (point=null, clicking=true) emits clicking:true at global cursor landing
+      events.length = 0
+      ctrl.expectedPointer(null, { clicking: true })
+      cursorPos = { x: 740, y: 410 }
+      now += 50
+      vi.advanceTimersByTime(50)
+      expect(events).toEqual([{ clicking: true, x: 740, y: 410 }])
+    } finally {
+      ctrl.dispose()
+      vi.useRealTimers()
+      fs.rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})

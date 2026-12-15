@@ -116,6 +116,37 @@ describe('HudShell edge poll', () => {
     }
   })
 
+  it('does not infinitely retry setTucked(false) if native untuck returns false', async () => {
+    const setTucked = vi.fn(async (value: boolean) => value)
+    const previous = window.hermesDesktop
+    Object.assign(window, { hermesDesktop: { hud: { setTucked } } })
+    try {
+      const { container } = render(<MemoryRouter><HudShell /></MemoryRouter>)
+      const shell = container.querySelector('[data-hud-shell]')!
+      fireEvent.click(shell.querySelector('[data-skydive-orb]')!)
+      await act(async () => {
+        await Promise.resolve()
+      })
+      setTucked.mockClear()
+
+      act(() => {
+        startCuaActivity('moving')
+      })
+      await act(async () => {
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+
+      expect(setTucked).toHaveBeenCalledTimes(1)
+      expect(setTucked).toHaveBeenCalledWith(false)
+    } finally {
+      act(() => {
+        resetCuaControl()
+      })
+      Object.assign(window, { hermesDesktop: previous })
+    }
+  })
+
   it('parks while the window is hidden and runs while it is viewed', async () => {
     visibility = 'hidden'
     focused = false
