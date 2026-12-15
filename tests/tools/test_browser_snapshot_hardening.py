@@ -739,3 +739,35 @@ def test_sticky_header_occlusion_retries_centered_scroll_before_failing():
     res = session.click_ref(f"{doc.snapshot_id}:e1")
     assert centered["done"] is True
     assert res["coordinates"] == [150, 400]
+
+
+def test_snapshot_registry_thread_safety_across_parallel_tabs():
+    """Concurrent threads sharing one SnapshotRegistry across 4 tabs issue unique IDs with zero cross-tab leaks."""
+    import concurrent.futures
+    import threading
+    from tools.browser_snapshot_diff import SnapshotRegistry, build_ax_snapshot
+
+    reg = SnapshotRegistry()
+    barrier = threading.Barrier(4)
+
+    def worker(tab_idx: int) -> list[str]:
+        barrier.wait(timeout=5)
+        issued = []
+        tid = f"tab-{tab_idx}"
+        fid = f"frame-{tab_idx}"
+        for step in range(25):
+            raw = [
+                {"nodeId": "1", "role": {"value": "RootWebArea"}, "name": {"value": tid}, "backendDOMNodeId": 1, "childIds": ["2"]},
+                {"nodeId": "2", "role": {"value": "button"}, "name": {"value": f"Btn-{tab_idx}-{step}"}, "backendDOMNodeId": 100 + tab_idx, "childIds": []},
+            ]
+            doc = build_ax_snapshot(raw, target_id=tid, frame_id=fid, document_generation=step + 1, url=f"https://tab{tab_idx}.test/{step}")
+            saved = reg.register(doc)
+            issued.append(saved.snapshot_id)
+            resolved = reg.resolve_ref(f"{saved.snapshot_id}:e1", target_id=tid, frame_id=fid, document_generation=step + 1, current_url=f"https://tab{tab_idx}.test/{step}")
+            assert resolved.backend_node_id == 100 + tab_idx
+        return issued
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        all_ids = [sid for res in [f.result() for f in [pool.submit(worker, i) for i in range(4)]] for sid in res]
+    assert len(all_ids) == 100
+    assert len(set(all_ids)) == 100

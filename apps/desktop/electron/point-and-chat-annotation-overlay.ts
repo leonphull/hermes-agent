@@ -77,6 +77,14 @@ export interface AnnotationCardMetric {
   tone?: 'neutral' | 'positive' | 'warning'
 }
 
+export interface AnnotationCardBar {
+  label: string
+  value: number
+  max: number
+  display?: string
+  tone?: 'neutral' | 'positive' | 'warning'
+}
+
 export interface AnnotationCardItem {
   type: 'card'
   x: number
@@ -86,6 +94,7 @@ export interface AnnotationCardItem {
   variant?: 'say' | 'checklist' | 'dashboard'
   checklist?: AnnotationChecklistItem[]
   metrics?: AnnotationCardMetric[]
+  bars?: AnnotationCardBar[]
   color?: string
 }
 
@@ -176,6 +185,14 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 .annotation-metrics dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
 .annotation-metrics [data-tone='positive'] { color: #8fd7aa; }
 .annotation-metrics [data-tone='warning'] { color: #ffce80; }
+.annotation-bars { display: flex; flex-direction: column; gap: 9px; margin: 12px 0 0; }
+.annotation-bar-meta { display: flex; justify-content: space-between; font-size: 13px; gap: 8px; }
+.annotation-bar-label { color: #d6dce6; }
+.annotation-bar-val { font-weight: 600; font-variant-numeric: tabular-nums; }
+.annotation-bar-track { height: 8px; border-radius: 999px; background: #272a34; overflow: hidden; margin-top: 4px; }
+.annotation-bar-fill { height: 100%; border-radius: 999px; background: #8585ff; }
+.annotation-bar-fill[data-tone='positive'] { background: #8fd7aa; }
+.annotation-bar-fill[data-tone='warning'] { background: #ffce80; }
 .annotation-checklist { list-style: none; margin: 8px 0 0; padding: 0; }
 .annotation-checklist li { display: flex; gap: 7px; margin-top: 4px; }
 .annotation-checklist .checked { opacity: 0.65; }
@@ -221,7 +238,7 @@ function sanitizeColor(value: unknown): string | null {
 }
 
 const ITEM_FIELDS: Record<string, readonly string[]> = {
-  card: ['type', 'x', 'y', 'color', 'title', 'body', 'variant', 'checklist', 'metrics'],
+  card: ['type', 'x', 'y', 'color', 'title', 'body', 'variant', 'checklist', 'metrics', 'bars'],
   text: ['type', 'x', 'y', 'text', 'color', 'fontSize', 'fontWeight'],
   circle: ['type', 'x', 'y', 'radius', 'color', 'label'],
   ring: ['type', 'x', 'y', 'radius', 'color', 'label'],
@@ -367,6 +384,63 @@ function sanitizeMetrics(value: unknown): AnnotationCardMetric[] | null {
   return metrics
 }
 
+const BAR_KEYS = new Set(['label', 'value', 'max', 'display', 'tone'])
+const BAR_TONES = new Set(['neutral', 'positive', 'warning'])
+
+function validBarRange(val: unknown, max: unknown): val is number {
+  if (typeof val !== 'number' || typeof max !== 'number') {
+    return false
+  }
+  return Number.isFinite(val) && Number.isFinite(max) && val >= 0 && max > 0 && max <= 1e9 && val <= max
+}
+
+function sanitizeBarDisplay(raw: unknown): string | undefined | null {
+  if (raw === undefined) {
+    return undefined
+  }
+  if (typeof raw !== 'string' || raw.length > 40) {
+    return null
+  }
+  return sanitizeText(raw, 40) || null
+}
+
+function sanitizeBar(entry: unknown): AnnotationCardBar | null {
+  if (!isRecord(entry) || Object.keys(entry).some(key => !BAR_KEYS.has(key))) {
+    return null
+  }
+  const label = typeof entry.label === 'string' && entry.label.length <= 80 ? sanitizeText(entry.label, 80) : null
+  if (!label || !validBarRange(entry.value, entry.max)) {
+    return null
+  }
+  const display = sanitizeBarDisplay(entry.display)
+  const tone = entry.tone as AnnotationCardBar['tone'] | undefined
+  if (display === null || (tone !== undefined && !BAR_TONES.has(tone))) {
+    return null
+  }
+  return {
+    label,
+    value: entry.value,
+    max: entry.max as number,
+    ...(display === undefined ? {} : { display }),
+    ...(tone === undefined ? {} : { tone })
+  }
+}
+
+function sanitizeBars(value: unknown): AnnotationCardBar[] | null {
+  if (!Array.isArray(value) || value.length > 6) {
+    return null
+  }
+  const bars: AnnotationCardBar[] = []
+  for (const entry of value) {
+    const bar = sanitizeBar(entry)
+    if (!bar) {
+      return null
+    }
+    bars.push(bar)
+  }
+  return bars
+}
+
 function sanitizeCardItem(raw: Record<string, unknown>, color: string): SanitizedAnnotationItem | null {
   const title = sanitizeText(raw.title, 80)
   const body = sanitizeText(raw.body, 360)
@@ -379,14 +453,16 @@ function sanitizeCardItem(raw: Record<string, unknown>, color: string): Sanitize
   }
   const checklist = raw.checklist === undefined ? undefined : sanitizeChecklist(raw.checklist)
   const metrics = raw.metrics === undefined ? undefined : sanitizeMetrics(raw.metrics)
-  if (checklist === null || metrics === null) {
+  const bars = raw.bars === undefined ? undefined : sanitizeBars(raw.bars)
+  if (checklist === null || metrics === null || bars === null) {
     return null
   }
   return {
     type: 'card', title, body, x: raw.x, y: raw.y, color,
     ...(variant === undefined ? {} : { variant }),
     ...(checklist === undefined ? {} : { checklist }),
-    ...(metrics === undefined ? {} : { metrics })
+    ...(metrics === undefined ? {} : { metrics }),
+    ...(bars === undefined ? {} : { bars })
   }
 }
 

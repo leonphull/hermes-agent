@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from dataclasses import dataclass, replace
 from typing import Any, Mapping, Optional, Sequence
 from uuid import uuid4
@@ -625,6 +626,7 @@ class SnapshotRegistry:
     """Tracks active snapshots per ``(target_id, frame_id)`` and fails closed on stale refs."""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self._active: dict[tuple[str, str], SnapshotDocument] = {}
         self._retired_refs: dict[tuple[str, str], set[str]] = {}
         self._invalidation_reason: dict[tuple[str, str], str] = {}
@@ -633,14 +635,15 @@ class SnapshotRegistry:
 
     def register(self, doc: SnapshotDocument) -> SnapshotDocument:
         """Issue a new snapshot ID; caller-supplied labels never authorize actions."""
-        self._snapshot_seq += 1
-        doc = replace(doc, snapshot_id=f"snap-{self._nonce}-{self._snapshot_seq}")
-        scope = doc.identity.scope_key()
-        if (prev := self._active.get(scope)) is not None:
-            self._retire_aliases(scope, prev, doc)
-        self._active[scope] = doc
-        self._invalidation_reason.pop(scope, None)
-        return doc
+        with self._lock:
+            self._snapshot_seq += 1
+            doc = replace(doc, snapshot_id=f"snap-{self._nonce}-{self._snapshot_seq}")
+            scope = doc.identity.scope_key()
+            if (prev := self._active.get(scope)) is not None:
+                self._retire_aliases(scope, prev, doc)
+            self._active[scope] = doc
+            self._invalidation_reason.pop(scope, None)
+            return doc
 
     def _retire_aliases(self, scope: tuple[str, str], prev: SnapshotDocument, doc: SnapshotDocument) -> None:
         retired = self._retired_refs.setdefault(scope, set())
@@ -655,7 +658,8 @@ class SnapshotRegistry:
                        or before_frames.get(node.frame_id) != after_frames.get(node.frame_id))
 
     def active(self, target_id: str, frame_id: str) -> Optional[SnapshotDocument]:
-        return self._active.get((str(target_id), str(frame_id)))
+        with self._lock:
+            return self._active.get((str(target_id), str(frame_id)))
 
     def invalidate(
         self,
@@ -665,16 +669,17 @@ class SnapshotRegistry:
         reason: str = "navigation",
     ) -> int:
         """Invalidate active snapshot(s) for *target_id* (and optional *frame_id*)."""
-        tid = str(target_id)
-        targets = [
-            scope for scope in list(self._active)
-            if scope[0] == tid and (frame_id is None or scope[1] == str(frame_id))
-        ]
-        for scope in targets:
-            prev = self._active.pop(scope)
-            self._retired_refs.setdefault(scope, set()).update(prev.ref_ids())
-            self._invalidation_reason[scope] = reason
-        return len(targets)
+        with self._lock:
+            tid = str(target_id)
+            targets = [
+                scope for scope in list(self._active)
+                if scope[0] == tid and (frame_id is None or scope[1] == str(frame_id))
+            ]
+            for scope in targets:
+                prev = self._active.pop(scope)
+                self._retired_refs.setdefault(scope, set()).update(prev.ref_ids())
+                self._invalidation_reason[scope] = reason
+            return len(targets)
 
     def resolve_ref(
         self,
@@ -687,6 +692,26 @@ class SnapshotRegistry:
         snapshot_id: Optional[str] = None,
     ) -> CompactAXNode:
         """Resolve *ref_id* strictly against the active snapshot. Never falls back to stale refs."""
+        with self._lock:
+            return self._resolve_ref_unlocked(
+                ref_id,
+                target_id=target_id,
+                frame_id=frame_id,
+                document_generation=document_generation,
+                current_url=current_url,
+                snapshot_id=snapshot_id,
+            )
+
+    def _resolve_ref_unlocked(
+        self,
+        ref_id: str,
+        *,
+        target_id: str,
+        frame_id: str,
+        document_generation: int,
+        current_url: Optional[str] = None,
+        snapshot_id: Optional[str] = None,
+    ) -> CompactAXNode:
         if isinstance(ref_id, str) and ":" in ref_id:
             issued_id, ref_id = ref_id.rsplit(":", 1)
             if snapshot_id is not None and snapshot_id != issued_id:

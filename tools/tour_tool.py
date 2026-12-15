@@ -7,6 +7,7 @@ selector matched. Registered in ``desktop_ui`` and hidden from the model when to
 tour covers the whole screen, so "off" must mean the model is never told the tool exists rather
 than offered a call that fails."""
 
+import math
 import re
 from typing import Callable, Optional
 
@@ -41,12 +42,37 @@ def _valid_metrics(metrics: object) -> bool:
     return True
 
 
+def _valid_bars(bars: object) -> bool:
+    if not isinstance(bars, list) or len(bars) > MAX_CARD_METRICS:
+        return False
+    for item in bars:
+        if not isinstance(item, dict) or item.keys() - {"label", "value", "max", "display", "tone"}:
+            return False
+        label = item.get("label")
+        if not isinstance(label, str) or not label.strip() or len(label) > MAX_METRIC_TEXT:
+            return False
+        val, max_v = item.get("value"), item.get("max")
+        if type(val) not in (int, float) or type(max_v) not in (int, float):
+            return False
+        if not math.isfinite(val) or not math.isfinite(max_v) or val < 0 or max_v <= 0 or max_v > 1e9 or val > max_v:
+            return False
+        if "display" in item:
+            disp = item["display"]
+            if not isinstance(disp, str) or not disp.strip() or len(disp) > 40:
+                return False
+        if "tone" in item and item["tone"] not in METRIC_TONES:
+            return False
+    return True
+
+
 def _valid_card(card: object) -> bool:
     if not isinstance(card, dict) or card.get("type") != "card":
         return False
-    if card.keys() - {"type", "x", "y", "title", "body", "color", "variant", "checklist", "metrics"}:
+    if card.keys() - {"type", "x", "y", "title", "body", "color", "variant", "checklist", "metrics", "bars"}:
         return False
     if "variant" in card and card["variant"] not in CARD_VARIANTS:
+        return False
+    if "bars" in card and not _valid_bars(card["bars"]):
         return False
     if "metrics" in card and not _valid_metrics(card["metrics"]):
         return False

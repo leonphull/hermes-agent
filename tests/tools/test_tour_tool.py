@@ -155,3 +155,33 @@ def test_card_variants_and_metrics_are_validated_before_the_tour_bridge():
     assert send(variant="checklist")["success"]
     assert send(variant="dashboard", metrics=[metric] * 6)["success"]
     assert calls[-1]["steps"] == [card | {"variant": "dashboard", "metrics": [metric] * 6}]
+
+
+def test_tour_card_validates_structured_bars_graphics():
+    from tools.tour_tool import tour_tool
+
+    captured = {}
+
+    def cb(payload):
+        captured.update(payload)
+        return "ok"
+
+    valid = {
+        "type": "card",
+        "x": 120,
+        "y": 140,
+        "title": "JRL Preisvergleich",
+        "body": "Phullcutz liegt unter dem EU-Schnitt.",
+        "variant": "dashboard",
+        "bars": [
+            {"label": "Phullcutz", "value": 144.99, "max": 170, "display": "144,99 €", "tone": "positive"},
+            {"label": "EU-Schnitt", "value": 169.0, "max": 170, "display": "169,00 €", "tone": "neutral"},
+        ],
+    }
+    res = tour_tool(action="card", surface="app", card=valid, callback=cb)
+    assert "ok" in res
+    assert len(captured["steps"][0]["bars"]) == 2
+
+    # Value > max or unknown field must be rejected
+    bad = {**valid, "bars": [{"label": "Bad", "value": 200, "max": 100}]}
+    assert "error" in tour_tool(action="card", surface="app", card=bad, callback=cb).lower()

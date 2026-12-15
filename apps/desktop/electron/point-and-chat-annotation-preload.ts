@@ -145,6 +145,36 @@ function renderMetrics(items: NonNullable<StageCard['metrics']>) {
   return grid
 }
 
+function renderBars(items: NonNullable<StageCard['bars']>) {
+  const list = document.createElement('div')
+  list.className = 'annotation-bars'
+  for (const bar of items) {
+    const row = document.createElement('div')
+    row.className = 'annotation-bar-row'
+    const meta = document.createElement('div')
+    meta.className = 'annotation-bar-meta'
+    const label = document.createElement('span')
+    label.className = 'annotation-bar-label'
+    label.textContent = bar.label
+    const val = document.createElement('span')
+    val.className = 'annotation-bar-val'
+    val.textContent = bar.display ?? `${bar.value}/${bar.max}`
+    meta.append(label, val)
+    const track = document.createElement('div')
+    track.className = 'annotation-bar-track'
+    const fill = document.createElement('div')
+    fill.className = 'annotation-bar-fill'
+    fill.style.width = `${Math.max(0, Math.min(100, (bar.value / bar.max) * 100))}%`
+    if (bar.tone) {
+      fill.dataset.tone = bar.tone
+    }
+    track.appendChild(fill)
+    row.append(meta, track)
+    list.appendChild(row)
+  }
+  return list
+}
+
 function placeCard(card: HTMLElement, { x, y }: StageCard) {
   card.style.left = `${Math.max(12, Math.min(x + 16, innerWidth - card.offsetWidth - 12))}px`
   card.style.top = `${Math.max(12, Math.min(y + 16, innerHeight - card.offsetHeight - 12))}px`
@@ -164,6 +194,9 @@ function renderCard(cards: HTMLElement, item: StageCard) {
   card.append(heading, body)
   if (item.checklist?.length) {
     card.appendChild(renderChecklist(item.checklist))
+  }
+  if (item.bars?.length) {
+    card.appendChild(renderBars(item.bars))
   }
   if (item.metrics?.length) {
     card.appendChild(renderMetrics(item.metrics))
