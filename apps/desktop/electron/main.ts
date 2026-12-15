@@ -12590,6 +12590,8 @@ const pointAndChatHost = createPointAndChatHost({
       hideQuickEntryWindow()
     }
   },
+  getMainWindow: () => mainWindow,
+  getHudWindow: () => hudWindow,
   getQuickEntryWindow: () => quickEntryWindow,
   getQuickEntryPresentation: () => quickEntryPresentation,
   openPointedHud: (pick, bounds) => {

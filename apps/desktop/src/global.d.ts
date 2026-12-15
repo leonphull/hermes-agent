@@ -10,6 +10,7 @@ import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
 import type { PointAndChatStatus, PointedPick, QuickEntryPresentation } from '../electron/point-and-chat'
+import type { AnnotationShowPayload } from '../electron/point-and-chat-annotation-overlay'
 import type { KeepAwakeMode } from '../electron/power-save'
 import type { PresenceSnapshot } from '../electron/presence'
 import type { UpdateHoldWire } from '../electron/update-hold-types'
@@ -254,6 +255,10 @@ declare global {
         getSettings: () => Promise<PointAndChatStatus>
         setSettings: (patch: { enabled?: boolean; shortcut?: string }) => Promise<PointAndChatStatus>
         openAccessibilitySettings: () => Promise<void>
+      }
+      annotations?: {
+        show: (payload: AnnotationShowPayload) => Promise<{ ok: boolean; error?: string }>
+        clear: () => Promise<{ ok: boolean }>
       }
       getBootProgress: () => Promise<DesktopBootProgress>
       getConnectionConfig: (profile?: null | string) => Promise<DesktopConnectionConfig>

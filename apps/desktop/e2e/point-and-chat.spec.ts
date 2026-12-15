@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -14,6 +15,8 @@ interface PickerFixture {
   picker: { toggle(): void }
   key: (value: 'cancel' | 'confirm') => void
   crops: { width: number; height: number }[]
+  excludedCounts: number[]
+  lastPickExtras: number
   picks: number
   focusBefore: number | null
 }
@@ -25,7 +28,7 @@ app.setPath('userData', require('node:path').join(__dirname, 'user-data'));
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 400, height: 260 });
   await win.loadURL('data:text/html,<title>Point Fixture</title><p>Disposable target</p>');
-  const fixture = { crops: [], picks: 0, focusBefore: null };
+  const fixture = { crops: [], excludedCounts: [], lastPickExtras: 0, picks: 0, focusBefore: null };
   fixture.picker = createPointAndChatPicker({
     preloadPath: require('node:path').join(__dirname, 'preload.cjs'),
     inspector: {
@@ -34,8 +37,9 @@ app.whenReady().then(async () => {
         bounds: { x: point.x - 4, y: point.y - 4, width: 40, height: 28 },
         role: 'AXStaticText', text: '', redacted: false
       } }),
-      captureRect: async bounds => {
+      captureRect: async (bounds, _signal, excludeWindowIds) => {
         fixture.crops.push(bounds);
+        fixture.excludedCounts.push(Array.isArray(excludeWindowIds) ? excludeWindowIds.length : 0);
         return { ok: true, jpeg: 'data:image/jpeg;base64,/9j/2Q==' };
       },
       listenForKeys: onKey => {
@@ -44,7 +48,10 @@ app.whenReady().then(async () => {
       },
       haptic: () => {}
     },
-    onPick: () => { fixture.picks++; }
+    onPick: pick => {
+      fixture.picks++;
+      fixture.lastPickExtras = Array.isArray(pick.extraPicks) ? pick.extraPicks.length : 0;
+    }
   });
   fixture.focusBefore = BrowserWindow.getFocusedWindow()?.id ?? null;
   globalThis.pickerFixture = fixture;
@@ -52,7 +59,7 @@ app.whenReady().then(async () => {
 
 function drivePicker(
   app: ElectronApplication,
-  action: 'ready' | 'start' | 'cancel' | 'confirm' | 'count' | 'crops' | 'focus'
+  action: 'ready' | 'start' | 'cancel' | 'confirm' | 'count' | 'crops' | 'excluded' | 'extras' | 'focus'
 ) {
   return app.evaluate(({ BrowserWindow }, step) => {
     const fixture = (globalThis as typeof globalThis & { pickerFixture?: PickerFixture }).pickerFixture
@@ -70,6 +77,12 @@ function drivePicker(
     }
     if (step === 'crops') {
       return fixture.crops.map(({ width, height }) => [width, height])
+    }
+    if (step === 'excluded') {
+      return fixture.excludedCounts
+    }
+    if (step === 'extras') {
+      return fixture.lastPickExtras
     }
     const focused = BrowserWindow.getFocusedWindow()
     return (focused?.id ?? null) === fixture.focusBefore && !focused?.webContents.getURL().includes('id%3D%22box%22')
@@ -135,11 +148,39 @@ test('macOS Pick Mode paints hover without focusing the panel, cancels and captu
     expect(crops[0][0]).toBeGreaterThan(0)
     expect(crops[0][1]).toBeGreaterThan(0)
     expect(crops.slice(1)).toEqual([[40, 28], [60, 50]])
-    console.log('Pick Mode: inactive hover, cancel, keyboard confirm, click, reversed drag and cropped bounds verified')
+
+    // Multi-Pick: Meta+Click accumulates without closing, then normal click confirms both.
+    const multi = await startPick()
+    await multi.locator('body').click({ position: { x: 120, y: 140 }, modifiers: ['Meta'] })
+    await expect(multi.locator('.pinned-box')).toHaveCount(1)
+    expect(await drivePicker(app, 'count')).toBe(3)
+    await multi.locator('body').click({ position: { x: 220, y: 200 } })
+    await expect.poll(() => drivePicker(app, 'count')).toBe(4)
+    expect(await drivePicker(app, 'extras')).toBe(1)
+    const excluded = (await drivePicker(app, 'excluded')) as number[]
+    expect(excluded.every(count => count >= 1)).toBe(true)
+    console.log(
+      'Pick Mode: inactive hover, cancel, keyboard confirm, click, reversed drag, Multi-Pick and overlay exclusion verified'
+    )
   } finally {
     await app.close()
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+test('macOS Pick Mode native capture rejects a mismatched window before screen capture', () => {
+  test.skip(process.platform !== 'darwin', 'The native picker is macOS-only')
+  const request = {
+    id: 1, op: 'captureRect', x: 0, y: 0, width: 4, height: 4,
+    target: { x: -200_000, y: -200_000, windowId: 0xffffffff }
+  }
+  const helper = spawnSync(resolve('dist/native/point-and-chat-inspector'), ['--serve'], {
+    input: `${JSON.stringify(request)}\n`, encoding: 'utf8', timeout: 5000
+  })
+  expect(helper.error).toBeUndefined()
+  expect(helper.status).toBe(0)
+  const { id, ok, code } = JSON.parse(helper.stdout)
+  expect({ id, ok, code }).toEqual({ id: 1, ok: false, code: 'unavailable' })
 })
 
 test('Hermes HUD pins across blur and opens the exact live chat', async () => {

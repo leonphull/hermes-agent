@@ -4,7 +4,11 @@ import { dirname, join } from 'node:path'
 
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { PointAndChatInspector, resolvePointAndChatInspectorPath } from './point-and-chat-inspector'
+import {
+  PointAndChatInspector,
+  resolvePointAndChatInspectorPath,
+  sanitizeExcludeWindowIds
+} from './point-and-chat-inspector'
 
 let root: string | undefined
 
@@ -131,5 +135,91 @@ describe('PointAndChatInspector', () => {
   it('degrades if the helper is missing', async () => {
     root = await mkdtemp(join(tmpdir(), 'point-and-chat-'))
     expect(await new PointAndChatInspector({ appPath: root, platform: 'darwin' }).inspect(cursor)).toEqual(unavailable)
+  })
+
+  it('sanitizes excludeWindowIds and forwards --exclude-windows to --capture-rect', async () => {
+    expect(sanitizeExcludeWindowIds([101, 202, 101, 0, -5, 1.5, Number.NaN, 0xffffffff + 1])).toEqual([101, 202])
+    if (process.platform === 'win32') {
+      return
+    }
+    const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+    const appPath = await helper(
+      `test "$*" = '--capture-rect -11 500 20 19 --exclude-windows 101,202 --target-window -11 500 99' && printf '%s\n' '${JSON.stringify({ ok: true, jpeg })}'`
+    )
+    const inspector = new PointAndChatInspector({ appPath, platform: 'darwin' })
+    expect(await inspector.captureRect(context.bounds, undefined, [101, 202, 101, -1], { ...cursor, windowId: 99 }))
+      .toEqual({ ok: true, jpeg })
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps one warm --serve session open for ping, hover, inspect, captureRect with exclusions, and clean exit',
+    async () => {
+      const jpeg = 'data:image/jpeg;base64,/9j/2Q=='
+      const appPath = await helper(`
+if [ "$1" != "--serve" ]; then exit 2; fi
+exec "${process.execPath}" -e '
+const rl = require("node:readline").createInterface({ input: process.stdin });
+rl.on("line", line => {
+  const req = JSON.parse(line);
+  if (req.op === "ping") console.log(JSON.stringify({ id: req.id, ok: true, pong: true }));
+  else if (req.op === "hover") console.log(JSON.stringify({ id: req.id, ok: true, context: ${JSON.stringify({ ...context, text: '', redacted: true })} }));
+  else if (req.op === "inspect") console.log(JSON.stringify({ id: req.id, ok: true, context: ${JSON.stringify(context)}, captureWindowId: 99 }));
+  else if (req.op === "captureRect") {
+    const ok = req.excludeWindowIds?.join(",") === "77,88" &&
+      req.target?.windowId === 99 && req.target.x === -11 && req.target.y === 500;
+    console.log(JSON.stringify(ok ? { id: req.id, ok: true, jpeg: ${JSON.stringify(jpeg)} } : { id: req.id, ok: false, code: "unavailable" }));
+  }
+});
+'
+`)
+      const inspector = new PointAndChatInspector({ appPath, platform: 'darwin' })
+      const session = inspector.openSession()
+      try {
+        expect(await session.ping()).toBe(true)
+        expect(await session.inspect(cursor, undefined, true)).toEqual({
+          ok: true,
+          context: { ...context, text: '', redacted: true }
+        })
+        expect(await session.inspect(cursor, undefined, false)).toEqual({ ok: true, context, captureWindowId: 99 })
+        expect(await session.captureRect(context.bounds, undefined, [77, 88], { ...cursor, windowId: 99 }))
+          .toEqual({ ok: true, jpeg })
+        session.haptic()
+      } finally {
+        session.close()
+      }
+      // After close, subsequent requests fail fast without hanging.
+      expect(await session.ping()).toBe(false)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')('sends haptic immediately while hover is outstanding', async () => {
+    const appPath = await helper(`
+exec "${process.execPath}" -e '
+const rl = require("node:readline").createInterface({ input: process.stdin });
+let hover;
+rl.on("line", line => {
+  const req = JSON.parse(line);
+  if (req.op === "hover") hover = req;
+  if (req.op === "haptic" && hover) {
+    console.log(JSON.stringify({ id: hover.id, ok: true, context: ${JSON.stringify(context)} }));
+  }
+});'
+`)
+    const session = new PointAndChatInspector({ appPath, platform: 'darwin', timeoutMs: 2000 }).openSession()
+    try {
+      const pendingHover = session.inspect(cursor, undefined, true)
+      session.haptic()
+      expect(await pendingHover).toEqual({ ok: true, context })
+    } finally {
+      session.close()
+    }
+  })
+
+  it('degrades warm session on non-macOS without spawning', async () => {
+    const session = new PointAndChatInspector({ platform: 'linux' }).openSession()
+    expect(await session.ping()).toBe(false)
+    expect(await session.inspect(cursor)).toEqual(unavailable)
+    expect(await session.captureRect(context.bounds)).toEqual(unavailable)
+    session.close()
   })
 })

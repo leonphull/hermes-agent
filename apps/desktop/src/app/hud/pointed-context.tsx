@@ -8,13 +8,20 @@ import { dataUrlToBlob } from '@/lib/embedded-images'
 import { $selectedStoredSessionId } from '@/store/session'
 
 import {
-  formatPointAndChatNote,
-  formatPointAndChatPrompt,
+  flattenPointedPicks,
+  formatMultiPointAndChatNote,
+  formatMultiPointAndChatPrompt,
   type PointAndChatMode,
+  type PointedContext,
   type PointedPick
 } from '../../../electron/point-and-chat'
 import type { ComposerTarget } from '../chat/composer/focus'
 import type { ChatBarProps } from '../chat/composer/types'
+
+interface PickEntry {
+  key: number
+  pick: PointedPick
+}
 
 const HudControls = createContext<{
   pinned: boolean
@@ -23,6 +30,12 @@ const HudControls = createContext<{
 } | null>(null)
 
 export const HudControlsProvider = HudControls.Provider
+
+function pickSummary(pick: PointedPick): string {
+  const context = pick.context
+  const snippet = context?.redacted ? null : context?.text.replace(/\s+/g, ' ').slice(0, 100)
+  return [context?.appName || context?.bundleId, context?.windowTitle, snippet].filter(Boolean).join(' · ')
+}
 
 export function usePointedComposer({
   hudMode,
@@ -38,31 +51,63 @@ export function usePointedComposer({
   target: ComposerTarget
 }) {
   const enabled = hudMode && target === 'main'
-  const [pick, setPick] = useState<PointedPick | null>(null)
+  const [entries, setEntries] = useState<PickEntry[]>([])
   const [mode, setMode] = useState<PointAndChatMode>('ask')
-  const [staged, setStaged] = useState<PointedPick | null>(null)
-  const current = useRef<PointedPick | null>(null)
-  const attachedId = useRef<string | null>(null)
+  const [stagedKeys, setStagedKeys] = useState<ReadonlySet<number>>(() => new Set())
+  const nextEntryKey = useRef(1)
+  const liveKeys = useRef<Set<number>>(new Set())
+  const stagingKeys = useRef<Set<number>>(new Set())
+  const attachedIds = useRef<Map<number, string>>(new Map())
   const attachmentActions = useRef({ onAttachImageBlob, onRemoveAttachment })
   attachmentActions.current = { onAttachImageBlob, onRemoveAttachment }
 
   const clear = useCallback(() => {
-    current.current = null
-    if (attachedId.current) {
-      attachmentActions.current.onRemoveAttachment?.(attachedId.current)
+    liveKeys.current.clear()
+    stagingKeys.current.clear()
+    for (const attachmentId of attachedIds.current.values()) {
+      attachmentActions.current.onRemoveAttachment?.(attachmentId)
     }
-    attachedId.current = null
-    setPick(null)
-    setStaged(null)
+    attachedIds.current.clear()
+    setEntries([])
+    setStagedKeys(new Set())
     setMode('ask')
   }, [])
 
-  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- owns an IPC delivery lease, not an atom mirror
+  const removePick = useCallback((index: number) => {
+    setEntries(previous => {
+      const targetEntry = previous[index]
+      if (!targetEntry) {
+        return previous
+      }
+      liveKeys.current.delete(targetEntry.key)
+      stagingKeys.current.delete(targetEntry.key)
+      const attachmentId = attachedIds.current.get(targetEntry.key)
+      if (attachmentId) {
+        attachmentActions.current.onRemoveAttachment?.(attachmentId)
+        attachedIds.current.delete(targetEntry.key)
+      }
+      const remaining = previous.filter((_, idx) => idx !== index)
+      if (!remaining.some(entry => entry.pick.context?.windowId)) {
+        setMode('ask')
+      }
+      setStagedKeys(prevStaged => {
+        if (!prevStaged.has(targetEntry.key)) {
+          return prevStaged
+        }
+        const nextStaged = new Set(prevStaged)
+        nextStaged.delete(targetEntry.key)
+        return nextStaged
+      })
+      return remaining
+    })
+  }, [])
+
   useEffect(() => {
     const api = window.hermesDesktop?.hud
     if (!enabled || !api?.onPointedPick || !api.readPointedPick) {
       return
     }
+    const keys = liveKeys.current
     let live = true
     let seenId = 0
     const receive = () => {
@@ -72,8 +117,12 @@ export function usePointedComposer({
           if (live && next && next.id > seenId) {
             seenId = next.id
             clear()
-            current.current = next.pick
-            setPick(next.pick)
+            const flat = flattenPointedPicks(next.pick)
+            const nextEntries = flat.map(item => ({ key: nextEntryKey.current++, pick: item }))
+            for (const entry of nextEntries) {
+              keys.add(entry.key)
+            }
+            setEntries(nextEntries)
             return api.ackPointedPick(next.id)
           }
         })
@@ -91,62 +140,84 @@ export function usePointedComposer({
 
     return () => {
       live = false
-      current.current = null
+      keys.clear()
       off()
       offGoto?.()
       offSession()
     }
   }, [clear, enabled])
 
-  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- records the specific attachment this pick owns
   useEffect(() => {
-    if (!pick?.jpeg || loading || staged === pick || current.current !== pick) {
+    if (loading || !entries.length) {
       return
     }
-    const blob = dataUrlToBlob(pick.jpeg)
     const attach = attachmentActions.current.onAttachImageBlob
-    if (!blob || !attach) {
-      setStaged(pick)
-      return
-    }
-    // A rerender, clear or retarget cannot let a late save into another draft.
-    let active = true
-    const isCurrent = () => active && current.current === pick
-    void Promise.resolve(
-      attach(new File([blob], 'point-and-chat.jpg', { type: blob.type }), isCurrent, id => {
-        if (isCurrent()) {
-          attachedId.current = id
-        }
-      })
-    )
-      .catch(() => undefined)
-      .finally(() => {
-        if (isCurrent()) {
-          setStaged(pick)
-        }
-      })
 
-    return () => {
-      active = false
+    const markStaged = (key: number) => {
+      setStagedKeys(prev => {
+        if (prev.has(key)) {
+          return prev
+        }
+        const next = new Set(prev)
+        next.add(key)
+        return next
+      })
     }
-  }, [loading, pick, staged])
 
+    entries.forEach((entry, index) => {
+      if (
+        !entry.pick.jpeg ||
+        stagedKeys.has(entry.key) ||
+        stagingKeys.current.has(entry.key) ||
+        !liveKeys.current.has(entry.key)
+      ) {
+        return
+      }
+      const blob = dataUrlToBlob(entry.pick.jpeg)
+      if (!blob || !attach) {
+        markStaged(entry.key)
+        return
+      }
+      stagingKeys.current.add(entry.key)
+      const isCurrent = () => liveKeys.current.has(entry.key)
+      const filename = index === 0 ? 'point-and-chat.jpg' : `point-and-chat-${index + 1}.jpg`
+      void Promise.resolve(
+        attach(new File([blob], filename, { type: blob.type }), isCurrent, id => {
+          if (isCurrent()) {
+            attachedIds.current.set(entry.key, id)
+          }
+        })
+      )
+        .catch(() => undefined)
+        .finally(() => {
+          stagingKeys.current.delete(entry.key)
+          if (isCurrent()) {
+            markStaged(entry.key)
+          }
+        })
+    })
+  }, [entries, loading, stagedKeys])
+
+  const picks = entries.map(entry => entry.pick)
+  const pick = picks[0] ?? null
+  const contexts = picks.map(item => item.context).filter((ctx): ctx is PointedContext => Boolean(ctx))
   const canFormat = (text: string) => !isSlashCommandText(text) && Boolean(text.trim())
-  const pending = Boolean(pick?.jpeg && staged !== pick)
+  const pending = entries.some(entry => Boolean(entry.pick.jpeg) && !stagedKeys.has(entry.key))
 
   return {
     pick,
+    picks,
     mode,
     clear,
+    removePick,
     setMode,
     pending,
     canSubmit: (draftCanSubmit: boolean) => draftCanSubmit && !pending,
-    format: pick?.context
-      ? (text: string) => (canFormat(text) ? formatPointAndChatPrompt(text, pick.context, mode) : text)
+    format: contexts.length
+      ? (text: string) => (canFormat(text) ? formatMultiPointAndChatPrompt(text, contexts, mode) : text)
       : undefined,
-    note: pick?.context
-      ? (text: string) =>
-          !isSlashCommandText(text) && pick.context ? '\n\n' + formatPointAndChatNote(pick.context, mode) : undefined
+    note: contexts.length
+      ? (text: string) => (!isSlashCommandText(text) ? '\n\n' + formatMultiPointAndChatNote(contexts, mode) : undefined)
       : undefined
   }
 }
@@ -165,18 +236,17 @@ export function HudComposerChrome({
   }
 
   const copy = t.settings.pointAndChat
-  const { pick, mode, clear, setMode } = pointed
-  const context = pick?.context
-  const snippet = context?.redacted ? null : context?.text.replace(/\s+/g, ' ').slice(0, 100)
-  const summary = [context?.appName || context?.bundleId, context?.windowTitle, snippet].filter(Boolean).join(' · ')
+  const { pick, picks, mode, clear, removePick, setMode } = pointed
+  const hasActTarget = picks.some(item => Boolean(item.context?.windowId))
+  const primaryIssue = picks.find(item => item.issue)?.issue
   const issue =
-    pick?.issue === 'accessibility'
+    primaryIssue === 'accessibility'
       ? copy.permissionMissing
-      : pick?.issue === 'screen-permission'
+      : primaryIssue === 'screen-permission'
         ? copy.screenPermission
-        : pick?.issue === 'redacted'
+        : primaryIssue === 'redacted'
           ? copy.redacted
-          : pick?.issue === 'unavailable'
+          : primaryIssue === 'unavailable'
             ? copy.unavailable
             : null
 
@@ -200,46 +270,113 @@ export function HudComposerChrome({
       </div>
       {pick && (
         <div className="min-w-0 rounded-md bg-muted px-2 py-1 text-xs" data-pointed-context>
-          <div className="flex min-w-0 items-center gap-1">
-            {context?.appIcon && <img alt="" className="size-4 shrink-0" src={context.appIcon} />}
-            <span className="min-w-0 flex-1 truncate" title={summary || copy.region}>
-              {summary || copy.region}
-            </span>
-            <Button
-              aria-pressed={mode === 'ask'}
-              onClick={() => setMode('ask')}
-              size="xs"
-              type="button"
-              variant={mode === 'ask' ? 'secondary' : 'ghost'}
-            >
-              {copy.ask}
-            </Button>
-            <Button
-              aria-pressed={mode === 'act'}
-              disabled={!context?.windowId}
-              onClick={() => setMode('act')}
-              size="xs"
-              title={copy.actTarget}
-              type="button"
-              variant={mode === 'act' ? 'secondary' : 'ghost'}
-            >
-              {copy.act}
-            </Button>
-            <Button
-              aria-label={copy.clearContext}
-              onClick={clear}
-              size="icon-xs"
-              title={copy.clearContext}
-              type="button"
-              variant="ghost"
-            >
-              <IconX aria-hidden />
-            </Button>
-          </div>
+          {picks.length === 1 ? (
+            <div className="flex min-w-0 items-center gap-1">
+              {pick.context?.appIcon && <img alt="" className="size-4 shrink-0" src={pick.context.appIcon} />}
+              <span className="min-w-0 flex-1 truncate" title={pickSummary(pick) || copy.region}>
+                {pickSummary(pick) || copy.region}
+              </span>
+              <Button
+                aria-pressed={mode === 'ask'}
+                onClick={() => setMode('ask')}
+                size="xs"
+                type="button"
+                variant={mode === 'ask' ? 'secondary' : 'ghost'}
+              >
+                {copy.ask}
+              </Button>
+              <Button
+                aria-pressed={mode === 'act'}
+                disabled={!hasActTarget}
+                onClick={() => setMode('act')}
+                size="xs"
+                title={copy.actTarget}
+                type="button"
+                variant={mode === 'act' ? 'secondary' : 'ghost'}
+              >
+                {copy.act}
+              </Button>
+              <Button
+                aria-label={copy.clearContext}
+                onClick={clear}
+                size="icon-xs"
+                title={copy.clearContext}
+                type="button"
+                variant="ghost"
+              >
+                <IconX aria-hidden />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex min-w-0 items-center gap-1">
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {copy.context} ({picks.length})
+                </span>
+                <Button
+                  aria-pressed={mode === 'ask'}
+                  onClick={() => setMode('ask')}
+                  size="xs"
+                  type="button"
+                  variant={mode === 'ask' ? 'secondary' : 'ghost'}
+                >
+                  {copy.ask}
+                </Button>
+                <Button
+                  aria-pressed={mode === 'act'}
+                  disabled={!hasActTarget}
+                  onClick={() => setMode('act')}
+                  size="xs"
+                  title={copy.actTarget}
+                  type="button"
+                  variant={mode === 'act' ? 'secondary' : 'ghost'}
+                >
+                  {copy.act}
+                </Button>
+                <Button
+                  aria-label={copy.clearContext}
+                  onClick={clear}
+                  size="icon-xs"
+                  title={copy.clearContext}
+                  type="button"
+                  variant="ghost"
+                >
+                  <IconX aria-hidden />
+                </Button>
+              </div>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                {picks.map((item, index) => {
+                  const summary = pickSummary(item) || copy.region
+                  return (
+                    <div
+                      className="flex min-w-0 items-center gap-1 rounded bg-background/50 px-1.5 py-0.5"
+                      data-pointed-pick-item
+                      key={`${item.context?.pid ?? 'r'}-${item.context?.bounds?.x ?? index}-${item.context?.bounds?.y ?? index}-${index}`}
+                    >
+                      {item.context?.appIcon && <img alt="" className="size-3.5 shrink-0" src={item.context.appIcon} />}
+                      <span className="min-w-0 flex-1 truncate" title={summary}>
+                        {summary}
+                      </span>
+                      <Button
+                        aria-label={`${copy.clearContext} ${index + 1}`}
+                        onClick={() => removePick(index)}
+                        size="icon-xs"
+                        title={copy.clearContext}
+                        type="button"
+                        variant="ghost"
+                      >
+                        <IconX aria-hidden />
+                      </Button>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          )}
           {issue && (
             <div role="status">
               {issue}{' '}
-              {pick.issue === 'accessibility' && (
+              {primaryIssue === 'accessibility' && (
                 <Button
                   onClick={() => void window.hermesDesktop?.pointAndChat?.openAccessibilitySettings()}
                   size="xs"

@@ -2,9 +2,15 @@ import { ipcRenderer, type Point } from 'electron'
 
 import type { ScreenBounds } from './point-and-chat'
 
+interface PinnedSelection {
+  bounds: ScreenBounds
+  index: number
+}
+
 window.addEventListener('DOMContentLoaded', () => {
   const box = document.querySelector<HTMLElement>('#box')!
   const label = document.querySelector<HTMLElement>('#label')!
+  const pinned = document.querySelector<HTMLElement>('#pinned')
   let start: Point | null = null
   const draw = ({ x, y, width, height }: ScreenBounds) => {
     box.style.left = `${x}px`
@@ -31,6 +37,25 @@ window.addEventListener('DOMContentLoaded', () => {
       label.style.top = `${Math.max(4, Math.min(hit.point.y + 18, innerHeight - label.offsetHeight - 4))}px`
     }
   )
+  ipcRenderer.on('hermes:point-and-chat:pinned', (_event, items: PinnedSelection[]) => {
+    if (!pinned || !Array.isArray(items)) {
+      return
+    }
+    pinned.replaceChildren()
+    for (const item of items) {
+      const el = document.createElement('div')
+      el.className = 'pinned-box'
+      el.style.left = `${item.bounds.x}px`
+      el.style.top = `${item.bounds.y}px`
+      el.style.width = `${item.bounds.width}px`
+      el.style.height = `${item.bounds.height}px`
+      const badge = document.createElement('span')
+      badge.className = 'pinned-badge'
+      badge.textContent = String(item.index)
+      el.appendChild(badge)
+      pinned.appendChild(el)
+    }
+  })
   const point = (event: PointerEvent) => ({ x: event.clientX, y: event.clientY })
   document.addEventListener('pointerdown', event => {
     if (event.button !== 0 || !event.isTrusted) {
@@ -56,8 +81,10 @@ window.addEventListener('DOMContentLoaded', () => {
     if (event.button !== 0 || !start || !event.isTrusted) {
       return
     }
-    ipcRenderer.send('hermes:point-and-chat:pick', 'confirm', start, point(event))
+    const from = start
     start = null
+    box.hidden = true
+    ipcRenderer.send('hermes:point-and-chat:pick', 'confirm', from, point(event), event.metaKey)
   })
   document.addEventListener('pointercancel', () => {
     start = null

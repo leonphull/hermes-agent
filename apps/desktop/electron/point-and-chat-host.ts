@@ -13,9 +13,10 @@ import {
   type QuickEntryPresentation,
   sanitizePointAndChatSettings
 } from './point-and-chat'
+import { createAnnotationOverlay } from './point-and-chat-annotation-overlay'
 import { PointAndChatInspector } from './point-and-chat-inspector'
 import { createPointAndChatOverlay } from './point-and-chat-overlay'
-import { createPointAndChatPicker } from './point-and-chat-pick-overlay'
+import { createPointAndChatPicker, extractMacWindowId } from './point-and-chat-pick-overlay'
 import {
   createQuickEntryShortcut,
   parseQuickEntryShortcut,
@@ -28,6 +29,8 @@ interface PointAndChatHostOptions {
   appRoot: string
   isMac: boolean
   dismissQuickEntry: () => void
+  getMainWindow: () => BrowserWindow | null
+  getHudWindow?: () => BrowserWindow | null
   getQuickEntryWindow: () => BrowserWindow | null
   getQuickEntryPresentation: () => QuickEntryPresentation | null
   openPointedHud: (pick: PointedPick, bounds: Electron.Rectangle) => void
@@ -40,9 +43,36 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
   let overlay: BrowserWindow | null = null
   let outline: Electron.Rectangle | null = null
 
+  const annotations = createAnnotationOverlay({
+    preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-annotation-preload.js'),
+    isAllowedSender: event =>
+      [options.getMainWindow(), options.getHudWindow?.()].some(win =>
+        Boolean(
+          win &&
+          !win.isDestroyed() &&
+          event.sender === win.webContents &&
+          event.senderFrame === win.webContents.mainFrame
+        )
+      )
+  })
+
+  const getExcludeWindowIds = (): number[] => {
+    const ids: number[] = [...annotations.getWindowIds()]
+    for (const win of [overlay, options.getHudWindow?.() ?? null, options.getQuickEntryWindow()]) {
+      if (win) {
+        const id = extractMacWindowId(win)
+        if (id !== null) {
+          ids.push(id)
+        }
+      }
+    }
+    return ids
+  }
+
   const picker = createPointAndChatPicker({
     inspector,
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-pick-preload.js'),
+    getExcludeWindowIds,
     onPick(pick, bounds) {
       const { workArea } = screen.getDisplayMatching(bounds)
       options.openPointedHud(pick, hudBoundsBelowPick(bounds, workArea))
@@ -115,14 +145,18 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
       // Shrink the transparent hit area without moving the card's center.
       win.setBounds({ ...bounds, height, y: bounds.y + Math.floor((bounds.height - height) / 2) })
     })
+
+    annotations.registerIpc()
   }
 
   return {
+    annotations,
     cancelPicker: picker.cancel,
     clearHighlight,
     dispose() {
       shortcut.dispose()
       picker.cancel()
+      annotations.dispose()
     },
     placeQuickEntry(presentation: QuickEntryPresentation, workArea: Electron.Rectangle) {
       const base = quickEntryWindowBounds(workArea, Object.keys(presentation).length ? POINT_AND_CHAT_EXTRA_HEIGHT : 0)

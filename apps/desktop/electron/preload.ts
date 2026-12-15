@@ -317,6 +317,10 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
         openAccessibilitySettings: () => ipcRenderer.invoke('hermes:point-and-chat:open-accessibility-settings')
       }
     : undefined,
+  annotations: {
+    show: (payload: unknown) => ipcRenderer.invoke('hermes:annotations:show', payload),
+    clear: () => ipcRenderer.invoke('hermes:annotations:clear')
+  },
   getBootProgress: () => ipcRenderer.invoke('hermes:boot-progress:get'),
   getConnectionConfig: profile => ipcRenderer.invoke('hermes:connection-config:get', profile),
   saveConnectionConfig: payload => ipcRenderer.invoke('hermes:connection-config:save', payload),

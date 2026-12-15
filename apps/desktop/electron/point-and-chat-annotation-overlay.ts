@@ -1,0 +1,522 @@
+import { BrowserWindow, ipcMain, screen } from 'electron'
+
+import { intersectScreenBounds, type ScreenBounds } from './point-and-chat'
+import { extractMacWindowId } from './point-and-chat-pick-overlay'
+
+export const ANNOTATION_SHOW_CHANNEL = 'hermes:annotations:show'
+export const ANNOTATION_CLEAR_CHANNEL = 'hermes:annotations:clear'
+const ANNOTATION_RENDER_EVENT = 'hermes:annotations:render'
+
+export const DEFAULT_ANNOTATION_TTL_MS = 4000
+export const MIN_ANNOTATION_TTL_MS = 250
+export const MAX_ANNOTATION_TTL_MS = 30_000
+const MAX_ANNOTATION_ITEMS = 24
+const DEFAULT_COLOR = '#53c3d8'
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
+
+export interface AnnotationCircleItem {
+  type: 'circle' | 'ring'
+  x: number
+  y: number
+  radius?: number
+  color?: string
+  label?: string
+}
+
+export interface AnnotationArrowItem {
+  type: 'arrow'
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+  color?: string
+  label?: string
+}
+
+export interface AnnotationRectItem {
+  type: 'rect'
+  x: number
+  y: number
+  width: number
+  height: number
+  color?: string
+  label?: string
+}
+
+export type AnnotationItem = AnnotationCircleItem | AnnotationArrowItem | AnnotationRectItem
+
+export interface AnnotationShowPayload {
+  items?: AnnotationItem[]
+  caption?: string
+  captionPoint?: { x: number; y: number }
+  ttlMs?: number
+}
+
+export type SanitizedAnnotationItem =
+  | { type: 'circle'; x: number; y: number; radius: number; color: string; label: string }
+  | { type: 'ring'; x: number; y: number; radius: number; color: string; label: string }
+  | { type: 'arrow'; fromX: number; fromY: number; toX: number; toY: number; color: string; label: string }
+  | { type: 'rect'; x: number; y: number; width: number; height: number; color: string; label: string }
+
+export interface SanitizedAnnotationPayload {
+  items: SanitizedAnnotationItem[]
+  caption: string
+  captionPoint: { x: number; y: number } | null
+  ttlMs: number
+}
+
+export interface DisplayAnnotationPayload {
+  items: SanitizedAnnotationItem[]
+  caption: string
+  captionPoint: { x: number; y: number } | null
+}
+
+const annotationPage = `<!doctype html><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; pointer-events: none; user-select: none; }
+#layer { position: fixed; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#labels { position: fixed; inset: 0; pointer-events: none; }
+.ring-pulse { transform-box: fill-box; transform-origin: center; animation: hermes-pulse 1.4s ease-out infinite; }
+@keyframes hermes-pulse {
+  0% { transform: scale(0.92); opacity: 0.7; }
+  70% { transform: scale(1.18); opacity: 0.15; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+.item-label { position: absolute; padding: 2px 7px; border-radius: 999px;
+  background: rgba(13, 13, 15, 0.86); color: #f5f6f8; border: 1px solid #53c3d8;
+  font: 500 11px/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
+  white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+#caption { position: fixed; padding: 5px 11px; border-radius: 999px;
+  background: rgba(13, 13, 15, 0.88); color: #f5f6f8; border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  font: 500 12px/1.3 -apple-system, BlinkMacSystemFont, sans-serif;
+  white-space: nowrap; max-width: min(360px, 80vw); overflow: hidden; text-overflow: ellipsis; }
+</style><svg id="layer"></svg><div id="labels"></div><div id="caption" hidden></div>`
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isFiniteCoord(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= 100_000
+}
+
+function sanitizeText(value: unknown, maxLen: number): string | null {
+  if (value === undefined) {
+    return ''
+  }
+  if (typeof value !== 'string') {
+    return null
+  }
+  return value
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLen)
+}
+
+function sanitizeColor(value: unknown): string | null {
+  if (value === undefined) {
+    return DEFAULT_COLOR
+  }
+  return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : null
+}
+
+const ITEM_FIELDS: Record<string, readonly string[]> = {
+  circle: ['type', 'x', 'y', 'radius', 'color', 'label'],
+  ring: ['type', 'x', 'y', 'radius', 'color', 'label'],
+  arrow: ['type', 'fromX', 'fromY', 'toX', 'toY', 'color', 'label'],
+  rect: ['type', 'x', 'y', 'width', 'height', 'color', 'label']
+}
+
+function sanitizeCircleItem(
+  raw: Record<string, unknown>,
+  type: 'circle' | 'ring',
+  color: string,
+  label: string
+): SanitizedAnnotationItem | null {
+  if (!isFiniteCoord(raw.x) || !isFiniteCoord(raw.y)) {
+    return null
+  }
+  const radius =
+    raw.radius === undefined
+      ? 18
+      : isFiniteCoord(raw.radius) && raw.radius >= 4 && raw.radius <= 600
+        ? raw.radius
+        : null
+  return radius === null ? null : { type, x: raw.x, y: raw.y, radius, color, label }
+}
+
+function sanitizeArrowItem(raw: Record<string, unknown>, color: string, label: string): SanitizedAnnotationItem | null {
+  if (!isFiniteCoord(raw.fromX) || !isFiniteCoord(raw.fromY) || !isFiniteCoord(raw.toX) || !isFiniteCoord(raw.toY)) {
+    return null
+  }
+  if (Math.hypot(raw.toX - raw.fromX, raw.toY - raw.fromY) < 4) {
+    return null
+  }
+  return { type: 'arrow', fromX: raw.fromX, fromY: raw.fromY, toX: raw.toX, toY: raw.toY, color, label }
+}
+
+function sanitizeRectItem(raw: Record<string, unknown>, color: string, label: string): SanitizedAnnotationItem | null {
+  if (
+    !isFiniteCoord(raw.x) ||
+    !isFiniteCoord(raw.y) ||
+    !isFiniteCoord(raw.width) ||
+    !isFiniteCoord(raw.height) ||
+    raw.width <= 0 ||
+    raw.height <= 0
+  ) {
+    return null
+  }
+  return { type: 'rect', x: raw.x, y: raw.y, width: raw.width, height: raw.height, color, label }
+}
+
+function sanitizeItem(raw: unknown): SanitizedAnnotationItem | null {
+  if (!isRecord(raw)) {
+    return null
+  }
+  const fields =
+    typeof raw.type === 'string' && Object.hasOwn(ITEM_FIELDS, raw.type) ? ITEM_FIELDS[raw.type] : undefined
+  if (!fields || Object.keys(raw).some(key => !fields.includes(key))) {
+    return null
+  }
+  const color = sanitizeColor(raw.color)
+  const label = sanitizeText(raw.label, 80)
+  if (color === null || label === null) {
+    return null
+  }
+
+  if (raw.type === 'circle' || raw.type === 'ring') {
+    return sanitizeCircleItem(raw, raw.type, color, label)
+  }
+  if (raw.type === 'arrow') {
+    return sanitizeArrowItem(raw, color, label)
+  }
+  if (raw.type === 'rect') {
+    return sanitizeRectItem(raw, color, label)
+  }
+  return null
+}
+
+function parseAnnotationTtl(value: unknown): number | null {
+  if (value === undefined) {
+    return DEFAULT_ANNOTATION_TTL_MS
+  }
+  return typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= MIN_ANNOTATION_TTL_MS &&
+    value <= MAX_ANNOTATION_TTL_MS
+    ? value
+    : null
+}
+
+export function sanitizeAnnotationPayload(raw: unknown): SanitizedAnnotationPayload | null {
+  if (!isRecord(raw)) {
+    return null
+  }
+  if (Object.keys(raw).some(key => !['items', 'caption', 'captionPoint', 'ttlMs'].includes(key))) {
+    return null
+  }
+  if (raw.items !== undefined && (!Array.isArray(raw.items) || raw.items.length > MAX_ANNOTATION_ITEMS)) {
+    return null
+  }
+
+  const items: SanitizedAnnotationItem[] = []
+  if (Array.isArray(raw.items)) {
+    for (const entry of raw.items) {
+      const sanitized = sanitizeItem(entry)
+      if (!sanitized) {
+        return null
+      }
+      items.push(sanitized)
+    }
+  }
+
+  const caption = sanitizeText(raw.caption, 160)
+  if (caption === null) {
+    return null
+  }
+  let captionPoint: { x: number; y: number } | null = null
+  const point = raw.captionPoint
+  if (point !== undefined) {
+    if (
+      !isRecord(point) || Object.keys(point).some(key => key !== 'x' && key !== 'y') ||
+      !isFiniteCoord(point.x) || !isFiniteCoord(point.y)
+    ) {
+      return null
+    }
+    captionPoint = { x: point.x, y: point.y }
+  }
+
+  if (!items.length && !caption) {
+    return null
+  }
+
+  const ttlMs = parseAnnotationTtl(raw.ttlMs)
+  if (ttlMs === null) {
+    return null
+  }
+
+  return { items, caption, captionPoint, ttlMs }
+}
+
+function itemBoundingBox(item: SanitizedAnnotationItem): ScreenBounds {
+  if (item.type === 'circle' || item.type === 'ring') {
+    const pad = item.radius + 8
+    return { x: item.x - pad, y: item.y - pad, width: pad * 2, height: pad * 2 }
+  }
+  if (item.type === 'rect') {
+    return { x: item.x, y: item.y, width: item.width, height: item.height }
+  }
+  const minX = Math.min(item.fromX, item.toX) - 16
+  const minY = Math.min(item.fromY, item.toY) - 16
+  const maxX = Math.max(item.fromX, item.toX) + 16
+  const maxY = Math.max(item.fromY, item.toY) + 16
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+}
+
+function pointInBounds(point: { x: number; y: number }, bounds: ScreenBounds): boolean {
+  return (
+    point.x >= bounds.x &&
+    point.x < bounds.x + bounds.width &&
+    point.y >= bounds.y &&
+    point.y < bounds.y + bounds.height
+  )
+}
+
+export function projectAnnotationsForDisplay(
+  payload: SanitizedAnnotationPayload,
+  displayBounds: ScreenBounds,
+  isPrimary: boolean
+): DisplayAnnotationPayload | null {
+  const localItems: SanitizedAnnotationItem[] = []
+  for (const item of payload.items) {
+    if (!intersectScreenBounds(itemBoundingBox(item), displayBounds)) {
+      continue
+    }
+    if (item.type === 'circle' || item.type === 'ring') {
+      localItems.push({ ...item, x: item.x - displayBounds.x, y: item.y - displayBounds.y })
+    } else if (item.type === 'rect') {
+      localItems.push({ ...item, x: item.x - displayBounds.x, y: item.y - displayBounds.y })
+    } else {
+      localItems.push({
+        ...item,
+        fromX: item.fromX - displayBounds.x,
+        fromY: item.fromY - displayBounds.y,
+        toX: item.toX - displayBounds.x,
+        toY: item.toY - displayBounds.y
+      })
+    }
+  }
+
+  let caption = ''
+  let captionPoint: { x: number; y: number } | null = null
+  if (payload.caption) {
+    if (payload.captionPoint) {
+      if (pointInBounds(payload.captionPoint, displayBounds)) {
+        caption = payload.caption
+        captionPoint = {
+          x: payload.captionPoint.x - displayBounds.x,
+          y: payload.captionPoint.y - displayBounds.y
+        }
+      }
+    } else if (localItems.length > 0) {
+      caption = payload.caption
+      const anchor = localItems[0]
+      captionPoint =
+        anchor.type === 'arrow'
+          ? { x: anchor.toX, y: anchor.toY }
+          : anchor.type === 'rect'
+            ? { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height }
+            : { x: anchor.x, y: anchor.y + anchor.radius }
+    } else if (isPrimary) {
+      caption = payload.caption
+    }
+  }
+
+  if (!localItems.length && !caption) {
+    return null
+  }
+  return { items: localItems, caption, captionPoint }
+}
+
+export interface AnnotationOverlayOptions {
+  preloadPath: string
+  isAllowedSender?: (event: Electron.IpcMainInvokeEvent) => boolean
+}
+
+/** Minimal Skydive-style click-through, non-activating on-screen annotation overlay per display. */
+export function createAnnotationOverlay({ preloadPath, isAllowedSender }: AnnotationOverlayOptions) {
+  const panels = new Map<number, { window: BrowserWindow; bounds: ScreenBounds; ready: boolean }>()
+  let clearTimer: ReturnType<typeof setTimeout> | undefined
+  let latestPayload: SanitizedAnnotationPayload | null = null
+  let ipcRegistered = false
+
+  const clear = () => {
+    clearTimeout(clearTimer)
+    clearTimer = undefined
+    latestPayload = null
+    for (const { window } of panels.values()) {
+      if (!window.isDestroyed()) {
+        window.destroy()
+      }
+    }
+    panels.clear()
+  }
+
+  const pushToPanel = (displayId: number, primaryId: number) => {
+    const entry = panels.get(displayId)
+    if (!entry || entry.window.isDestroyed() || !entry.ready) {
+      return
+    }
+    const projected = latestPayload
+      ? projectAnnotationsForDisplay(latestPayload, entry.bounds, displayId === primaryId)
+      : null
+    entry.window.webContents.send(ANNOTATION_RENDER_EVENT, projected)
+    if (projected) {
+      entry.window.showInactive()
+    } else {
+      entry.window.hide()
+    }
+  }
+
+  const ensurePanels = (primaryId: number) => {
+    const displays = screen.getAllDisplays()
+    const liveIds = new Set(displays.map(d => d.id))
+    for (const [id, entry] of panels) {
+      if (!liveIds.has(id) || entry.window.isDestroyed()) {
+        if (!entry.window.isDestroyed()) {
+          entry.window.destroy()
+        }
+        panels.delete(id)
+      }
+    }
+
+    for (const display of displays) {
+      const existing = panels.get(display.id)
+      if (existing) {
+        existing.bounds = display.bounds
+        existing.window.setBounds(display.bounds)
+        pushToPanel(display.id, primaryId)
+        continue
+      }
+      const win = new BrowserWindow({
+        ...display.bounds,
+        enableLargerThanScreen: true,
+        focusable: false,
+        frame: false,
+        fullscreenable: false,
+        hasShadow: false,
+        hiddenInMissionControl: true,
+        movable: false,
+        resizable: false,
+        show: false,
+        skipTaskbar: true,
+        transparent: true,
+        type: 'panel',
+        webPreferences: {
+          preload: preloadPath,
+          contextIsolation: true,
+          sandbox: true,
+          nodeIntegration: false,
+          devTools: false
+        }
+      })
+      const entry = { window: win, bounds: display.bounds, ready: false }
+      panels.set(display.id, entry)
+      win.setIgnoreMouseEvents(true)
+      win.setFocusable(false)
+      win.setAlwaysOnTop(true, 'screen-saver')
+      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+      win.setBounds(display.bounds)
+      win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+      win.webContents.on('will-navigate', event => event.preventDefault())
+      win.once('closed', () => {
+        if (panels.get(display.id)?.window === win) {
+          panels.delete(display.id)
+        }
+      })
+      win.webContents.once('did-finish-load', () => {
+        entry.ready = true
+        pushToPanel(display.id, primaryId)
+      })
+      void win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(annotationPage)}`).catch(() => {
+        if (!win.isDestroyed()) {
+          win.destroy()
+        }
+      })
+    }
+  }
+
+  const show = (raw: unknown): { ok: true } | { ok: false; error: 'invalid' } => {
+    const payload = sanitizeAnnotationPayload(raw)
+    if (!payload) {
+      return { ok: false, error: 'invalid' }
+    }
+    latestPayload = payload
+    clearTimeout(clearTimer)
+    clearTimer = setTimeout(clear, payload.ttlMs)
+    const primaryId = screen.getPrimaryDisplay().id
+    ensurePanels(primaryId)
+    return { ok: true }
+  }
+
+  const isOverlayWebContents = (sender: Electron.WebContents): boolean => {
+    for (const { window } of panels.values()) {
+      if (!window.isDestroyed() && window.webContents === sender) {
+        return true
+      }
+    }
+    return false
+  }
+
+  const validateSender = (event: Electron.IpcMainInvokeEvent): boolean => {
+    if (event.senderFrame !== event.sender.mainFrame || isOverlayWebContents(event.sender)) {
+      return false
+    }
+    return isAllowedSender?.(event) === true
+  }
+
+  const registerIpc = () => {
+    if (ipcRegistered) {
+      return
+    }
+    ipcRegistered = true
+    ipcMain.handle(ANNOTATION_SHOW_CHANNEL, (event, payload: unknown) => {
+      if (!validateSender(event)) {
+        return { ok: false, error: 'unauthorized' }
+      }
+      return show(payload)
+    })
+    ipcMain.handle(ANNOTATION_CLEAR_CHANNEL, event => {
+      if (!validateSender(event)) {
+        return { ok: false, error: 'unauthorized' }
+      }
+      clear()
+      return { ok: true }
+    })
+  }
+
+  const getWindowIds = (): number[] => {
+    const ids: number[] = []
+    for (const { window } of panels.values()) {
+      const id = extractMacWindowId(window)
+      if (id !== null) {
+        ids.push(id)
+      }
+    }
+    return ids
+  }
+
+  return {
+    show,
+    clear,
+    dispose: clear,
+    getWindowIds,
+    registerIpc
+  }
+}

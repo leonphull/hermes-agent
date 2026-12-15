@@ -135,6 +135,55 @@ describe('Pointed HUD', () => {
     expect(result.current.pick?.issue).toBe('accessibility')
   })
 
+  it('finishes staggered Multi-Pick staging without invalidating the other save', async () => {
+    bridge({ ...pick, extraPicks: [pick] })
+    const saves: Array<{ finish: (ok: boolean) => void; current?: () => boolean }> = []
+    const attach = vi.fn(
+      (_blob: Blob, current?: () => boolean) => new Promise<boolean>(finish => saves.push({ finish, current }))
+    )
+    const { result } = renderHook(() =>
+      usePointedComposer({
+        hudMode: true,
+        loading: false,
+        onAttachImageBlob: attach,
+        onRemoveAttachment: undefined,
+        target: 'main'
+      })
+    )
+    await waitFor(() => expect(saves).toHaveLength(2))
+    await act(async () => saves[0].finish(true))
+    expect(result.current.pending).toBe(true)
+    expect(saves[1].current?.()).toBe(true)
+    await act(async () => saves[1].finish(true))
+    expect(result.current.pending).toBe(false)
+    expect(result.current.canSubmit(true)).toBe(true)
+    expect(attach).toHaveBeenCalledTimes(2)
+  })
+
+  it('invalidates only a removed pick and invalidates remaining saves on unmount', async () => {
+    bridge({ ...pick, extraPicks: [pick] })
+    const saves: Array<{ finish: (ok: boolean) => void; current?: () => boolean }> = []
+    const attach = vi.fn(
+      (_blob: Blob, current?: () => boolean) => new Promise<boolean>(finish => saves.push({ finish, current }))
+    )
+    const { result, unmount } = renderHook(() =>
+      usePointedComposer({
+        hudMode: true,
+        loading: false,
+        onAttachImageBlob: attach,
+        onRemoveAttachment: undefined,
+        target: 'main'
+      })
+    )
+    await waitFor(() => expect(saves).toHaveLength(2))
+    act(() => result.current.removePick(0))
+    expect(saves[0].current?.()).toBe(false)
+    expect(saves[1].current?.()).toBe(true)
+    unmount()
+    expect(saves[1].current?.()).toBe(false)
+    await act(async () => saves.forEach(save => save.finish(true)))
+  })
+
   it('holds the transcript across blur when pinned and hands off the exact active session', async () => {
     vi.stubGlobal(
       'ResizeObserver',
@@ -161,5 +210,43 @@ describe('Pointed HUD', () => {
     expect(api.openInChat).toHaveBeenCalledExactlyOnceWith('stored-session-42')
     fireEvent.click(pin)
     expect(container.querySelector('[data-hud-shell]')?.hasAttribute('data-hud-held')).toBe(false)
+  })
+
+  it('supports Multi-Pick with individually removable items and per-pick attachment cleanup', async () => {
+    const secondPick: PointedPick = {
+      context: {
+        ...pick.context!,
+        appName: 'Safari',
+        bundleId: 'com.apple.Safari',
+        windowTitle: 'Docs',
+        windowId: 105,
+        text: 'Second item'
+      },
+      jpeg: 'data:image/jpeg;base64,/9j/2Q=='
+    }
+    let nextId = 1
+    const onRemoveAttachment = vi.fn()
+    const onAttachImageBlob = vi.fn((_blob: Blob, _current?: () => boolean, attached?: (id: string) => void) => {
+      attached?.(`att-${nextId++}`)
+      return true
+    })
+    bridge({ ...pick, extraPicks: [secondPick] })
+    const { result } = renderHook(() =>
+      usePointedComposer({ hudMode: true, loading: false, onAttachImageBlob, onRemoveAttachment, target: 'main' })
+    )
+    await waitFor(() => expect(onAttachImageBlob).toHaveBeenCalledTimes(2))
+    expect(result.current.picks).toHaveLength(2)
+    expect(result.current.note?.('Compare')).toContain('2 picked targets')
+
+    act(() => result.current.removePick(0))
+    expect(result.current.picks).toHaveLength(1)
+    expect(result.current.picks[0].context?.appName).toBe('Safari')
+    expect(onRemoveAttachment).toHaveBeenCalledExactlyOnceWith('att-1')
+    expect(result.current.note?.('Explain')).toContain('Safari')
+    expect(result.current.note?.('Explain')).not.toContain('TextEdit')
+
+    act(() => result.current.clear())
+    expect(result.current.picks).toHaveLength(0)
+    expect(onRemoveAttachment).toHaveBeenCalledWith('att-2')
   })
 })
