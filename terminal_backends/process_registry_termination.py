@@ -30,13 +30,7 @@ class ProcessTerminationMixin:
             return False
 
     @classmethod
-    def _terminate_host_pid(
-        cls,
-        pid: int,
-        expected_start: Optional[int] = None,
-        *,
-        pgid: Optional[int] = None,
-    ) -> None:
+    def _terminate_host_pid(cls, pid: int, expected_start: Optional[int] = None) -> None:
         """Terminate a host-visible PID and its descendants.
         ``expected_start`` (kernel start time at spawn) is re-validated first: a mismatch
         or dead PID means the number was recycled onto a stranger and we refuse to touch
@@ -134,13 +128,18 @@ class ProcessTerminationMixin:
                 if cls._proc_alive(proc):
                     proc.kill()  # SIGKILL on POSIX
                     logger.info("Escalated to SIGKILL for pid %d (ignored SIGTERM within %.1fs grace)", proc.pid, grace)
-        # Belt-and-suspenders process-group sweep on POSIX: catches detached workers (e.g. vitest)
-        # that reparented to init/launchd while still belonging to the spawned process group.
-        if pgid is not None and pgid > 1 and pgid != os.getpgrp():  # windows-footgun: ok — _IS_WINDOWS returned above
-            with suppress(ProcessLookupError, PermissionError, OSError):
-                os.killpg(pgid, signal.SIGTERM)  # windows-footgun: ok — _IS_WINDOWS returned above
-            with suppress(ProcessLookupError, PermissionError, OSError):
-                os.killpg(pgid, signal.SIGKILL)  # windows-footgun: ok — _IS_WINDOWS returned above
+
+    @classmethod
+    def _terminate_host_pgid(cls, pgid: Optional[int]) -> None:
+        """Sweep any remaining POSIX process-group members (e.g. reparented vitest workers)."""
+        if os.name == "nt" or pgid is None or pgid <= 1:
+            return
+        if pgid == os.getpgrp():  # windows-footgun: ok — guarded by win32 check
+            return
+        with suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(pgid, signal.SIGTERM)  # windows-footgun: ok — guarded by win32 check
+        with suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(pgid, signal.SIGKILL)  # windows-footgun: ok — guarded by win32 check
 
     @staticmethod
     def _live_descendants(pid: int) -> list[int]:

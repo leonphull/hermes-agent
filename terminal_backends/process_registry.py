@@ -1762,9 +1762,9 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 if session.pid:
                     os.kill(session.pid, signal.SIGTERM)
         elif session.process:
-            # Tree kill: on Windows Popen.terminate() only kills the shell wrapper and
-            # leaves Git Bash descendants behind.
-            self._terminate_host_pid(session.process.pid, session.host_start_time, pgid=session.pgid)
+            # Tree kill + pgid sweep (Windows Popen.terminate leaves Git Bash descendants behind).
+            self._terminate_host_pid(session.process.pid, session.host_start_time)
+            self._terminate_host_pgid(session.pgid)
         elif session.env_ref and session.pid:
             session.env_ref.execute(f"kill -- -{session.pid} 2>/dev/null || kill {session.pid} 2>/dev/null", cwd="/", timeout=5)
         elif session.detached and session.pid_scope == "host" and session.pid:
@@ -1788,9 +1788,9 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 if not scope_stopped:
                     result["scope_stop_failed"] = session.systemd_unit
                 return result
-            # Identity was just proven above. Re-passing the start time would make
-            # an unreadable probe refuse the kill and leave the re-adopted child running.
-            self._terminate_host_pid(session.pid, pgid=session.pgid)
+            # Identity proven above; omit start time so an unreadable probe won't skip the kill.
+            self._terminate_host_pid(session.pid)
+            self._terminate_host_pgid(session.pgid)
         else:
             return {
                 # Reject non-positive timeouts — the schema declares minimum=1, but not every caller
