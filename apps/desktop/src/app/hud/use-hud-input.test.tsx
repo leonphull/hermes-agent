@@ -18,7 +18,7 @@ import { ORBIT_REPLY_NOTE } from '../../../electron/point-and-chat'
 
 import { executeOrbitCommand } from './orbit-command-actions'
 import { $orbitReplyMode, $orbitSpeechPaused, $orbitSpeedMode } from './orbit-prefs'
-import { createHudStopHandler, hudSessionStillBusy, useHudInput } from './use-hud-input'
+import { createHudStopHandler, hudSessionStillBusy, resolveHudStopAction, useHudInput } from './use-hud-input'
 
 const desktopWindow = window as unknown as { hermesDesktop?: Window['hermesDesktop'] }
 const initialDesktop = desktopWindow.hermesDesktop
@@ -484,5 +484,39 @@ describe('HUD Halt action', () => {
     expect(hudSessionStillBusy(null)).toBe(false)
     $sessionStates.set({ runtime: { busy: false } } as never)
     expect(hudSessionStillBusy('runtime')).toBe(false)
+  })
+
+  it('records exactly one turn.stop/blocked entry when stopped via hudInput.stop (HUD Stop button / Escape) and never emits turn.submit/ok on idle', async () => {
+    const { record } = stubDesktop()
+    const onSubmit = vi.fn().mockResolvedValue(true)
+    const onStop = vi.fn().mockResolvedValue(true)
+    const { result, rerender } = renderHook(
+      ({ busy }) => useHudInput({ enabled: true, busy, sessionId: 's1', readOnly: false, onSubmit, onSteer: undefined, onStop }),
+      { initialProps: { busy: false } }
+    )
+
+    await act(async () => {
+      await result.current.submit('erkläre das kurz')
+    })
+    rerender({ busy: true })
+
+    const fallbackHalt = vi.fn()
+    const stopAction = resolveHudStopAction(true, result.current.stop, fallbackHalt)
+    await act(async () => {
+      stopAction()
+      await Promise.resolve()
+    })
+    expect(onStop).toHaveBeenCalledTimes(1)
+    expect(fallbackHalt).not.toHaveBeenCalled()
+
+    rerender({ busy: false })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const turnEntries = recorded(record).filter(entry => entry.route === 'turn')
+    expect(turnEntries).toHaveLength(1)
+    expect(turnEntries[0]).toMatchObject({ route: 'turn', action: 'turn.stop', outcome: 'blocked' })
+    expect(resolveHudStopAction(false, result.current.stop, fallbackHalt)).toBe(fallbackHalt)
   })
 })

@@ -21,6 +21,14 @@ export function isOrbitReflexReadOnly(pointed: { pick: unknown; mode: string }):
   return Boolean(pointed.pick) && pointed.mode === 'ask'
 }
 
+export function resolveHudStopAction(
+  hudMode: boolean,
+  hudStop: (() => Promise<boolean>) | undefined,
+  haltRun: () => unknown
+): () => unknown {
+  return hudMode && hudStop ? () => { void hudStop() } : haltRun
+}
+
 export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): BusyInputMode | null {
   return hudMode ? 'interrupt' : mode
 }
@@ -156,5 +164,5 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
     return (await dispatch(text)).accepted !== false
   }, [dispatch, enabled, onSteer])
 
-  return { dispatch, submit, steer: enabled ? steer : onSteer }
+  return { dispatch, stop: stopTurn, submit, steer: enabled ? steer : onSteer }
 }
