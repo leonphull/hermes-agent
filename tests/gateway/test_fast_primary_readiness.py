@@ -39,23 +39,24 @@ async def test_gateway_ready_before_secondary_profiles_finish_mcp_discovery(tmp_
     for _, p in profiles:
         p.mkdir(parents=True, exist_ok=True)
 
+    from contextvars import ContextVar
+
     timeline: list[str] = []
     release_secondary = threading.Event()
     active_secondary = {"cur": 0, "max": 0}
     lock = threading.Lock()
-    current_profile = threading.local()
+    current_profile: ContextVar[str] = ContextVar("test_current_profile", default="default")
 
     @contextmanager
     def fake_scope(profile_home: Path):
-        prev = getattr(current_profile, "name", None)
-        current_profile.name = profile_home.name
+        token = current_profile.set(profile_home.name)
         try:
             yield
         finally:
-            current_profile.name = prev
+            current_profile.reset(token)
 
     def fake_discover():
-        name = getattr(current_profile, "name", "default")
+        name = current_profile.get()
         timeline.append(f"mcp_start:{name}")
         if name != "default":
             with lock:

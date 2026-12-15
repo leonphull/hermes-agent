@@ -222,7 +222,7 @@ def test_gated_auth_middleware_allows_host_identity_only_with_live_session_token
     monkeypatch.setattr(web_server.app.state, "trusted_public_hosts", frozenset(), raising=False)
     monkeypatch.setattr(web_server, "_SESSION_TOKEN", "live-host-token-xyz")
 
-    client = TestClient(web_server.app, raise_server_exceptions=False)
+    client = TestClient(web_server.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
 
     # Valid host-rendezvous token opens /api/host/identity with 200.
     ok_resp = client.get("/api/host/identity", headers={"X-Hermes-Token": "live-host-token-xyz"})

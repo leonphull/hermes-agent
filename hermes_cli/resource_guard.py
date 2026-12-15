@@ -177,6 +177,8 @@ class TestRunSlotLock:
     a slot if a worker crashes or is SIGKILLed.
     """
 
+    __test__ = False
+
     def __init__(self, lock_dir: Path, max_concurrent: int = DEFAULT_MAX_CONCURRENT_RUNS) -> None:
         self.lock_dir = Path(lock_dir)
         self.max_concurrent = max(1, int(max_concurrent))

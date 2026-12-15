@@ -17,7 +17,7 @@ from gateway.orphan_process_reaper import (
 )
 from terminal_backends.process_registry import ProcessRegistry
 
-pytestmark = pytest.mark.platforms("unix")
+pytestmark = pytest.mark.platforms("posix")
 
 
 def _pid_exists(pid: int) -> bool:

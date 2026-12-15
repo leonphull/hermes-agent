@@ -50,7 +50,7 @@ def test_worker_cap_bounds_to_2_or_3():
     assert cap_worker_count(1, max_workers=3, load_1m=2.0, swap_pct=10.0) == 1
 
 
-@pytest.mark.platforms("unix")
+@pytest.mark.platforms("posix")
 def test_slot_lock_caps_concurrent_runs_at_two(tmp_path):
     slot_a = TestRunSlotLock(tmp_path, max_concurrent=2)
     slot_b = TestRunSlotLock(tmp_path, max_concurrent=2)
@@ -69,7 +69,7 @@ def test_slot_lock_caps_concurrent_runs_at_two(tmp_path):
         slot_c.release()
 
 
-@pytest.mark.platforms("unix")
+@pytest.mark.platforms("posix")
 def test_acquire_test_run_guard_enforces_slot_limit(tmp_path, monkeypatch):
     monkeypatch.setattr("hermes_cli.resource_guard.read_load_average_1m", lambda: 2.0)
     monkeypatch.setattr("hermes_cli.resource_guard.read_swap_usage_percent", lambda: 10.0)
