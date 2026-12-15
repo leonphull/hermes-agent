@@ -127,7 +127,7 @@ class CdpSnapshotSession:
         *,
         registry: Optional[SnapshotRegistry] = None,
         cdp_for_target: Optional[Callable[[str], _Cdp]] = None,
-        allow_activate: bool = False,
+        allow_activate: bool | Callable[[], bool] = False,
     ) -> None:
         self._cdp = cdp
         self._cdp_for_target = cdp_for_target
@@ -137,6 +137,11 @@ class CdpSnapshotSession:
         self._frame_routes: dict[tuple[str, str], dict[str, _Cdp]] = {}
         self._generations: dict[tuple[str, str], int] = {}
         self._last_document: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def _can_activate(self) -> bool:
+        if callable(self._allow_activate):
+            return bool(self._allow_activate())
+        return bool(self._allow_activate)
 
     def _probe_identity(self) -> tuple[str, str, str, dict[str, str]]:
         tab = self._current_tab() if self._current_tab else {}
@@ -315,7 +320,7 @@ class CdpSnapshotSession:
                     " var tag = String(this.tagName || '').toUpperCase();"
                     " var type = String(this.type || '').toLowerCase();"
                     " var allowVal = tag === 'INPUT' && (type === 'submit' || type === 'button' || type === 'reset');"
-                    " var isSecret = tag === 'INPUT' && type === 'password';"
+                    " var isSecret = (tag === 'INPUT' && type === 'password') || Boolean(this.isContentEditable);"
                     " if (isSecret) return String((this.getAttribute && this.getAttribute('aria-label')) || '');"
                     " return [this.getAttribute && this.getAttribute('aria-label'),"
                     " allowVal ? this.value : '',"
@@ -455,7 +460,7 @@ class CdpSnapshotSession:
                 if cleared is not True:
                     raise RuntimeError("Input clear failed; no text inserted")
             self._confirm_live_ref(node, before, cdp)
-        with _focused_node(cdp, node, allow_bring_to_front=self._allow_activate):
+        with _focused_node(cdp, node, allow_bring_to_front=self._can_activate()):
             cdp("Input.insertText", text=str(text))
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
@@ -495,7 +500,7 @@ class CdpSnapshotSession:
                 "this.selectedIndex = match.index; "
                 "this.dispatchEvent(new Event('input', {bubbles:true})); "
                 "this.dispatchEvent(new Event('change', {bubbles:true})); "
-                "return {ok: this.selectedIndex === match.index, selected: this.value}; }",
+                "return {ok: this.options[this.selectedIndex] === match, selected: this.value}; }",
                 arguments=[{"value": str(value)}],
             )
             payload = result.get("value")
