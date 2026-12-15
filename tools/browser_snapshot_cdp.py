@@ -1,0 +1,418 @@
+"""CDP capture, live ref checks, and browser-harness action bindings."""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import Any, Callable, Mapping, Optional, Sequence
+
+from .browser_snapshot_diff import (
+    CompactAXNode,
+    SnapshotDocument,
+    SnapshotRegistry,
+    StaleRefError,
+    build_ax_snapshot,
+    diff_snapshots,
+)
+
+def _quad_center(quad: Sequence[float]) -> tuple[float, float]:
+    xs = quad[0::2]
+    ys = quad[1::2]
+    return (sum(xs) / len(xs), sum(ys) / len(ys))
+
+
+_Cdp = Callable[..., dict[str, Any]]
+_FrameIdentity = tuple[str, str, str]  # CDP target, frame and loader IDs
+_CDP_ERRORS = (RuntimeError, OSError, KeyError, TimeoutError)
+_ACTIVE_ELEMENT = """function() {
+    const doc = this.ownerDocument;
+    if (!doc.hasFocus()) return null;
+    let root = this.getRootNode();
+    let active = root.activeElement;
+    while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+    // Walk outward from this node so even a closed shadow root can be checked.
+    while (root !== doc) {
+        if (!root.host) return null;
+        const host = root.host;
+        root = host.getRootNode();
+        if (root.activeElement !== host) return null;
+    }
+    return active;
+}"""
+
+
+def _collect_loaders(tree: Mapping[str, Any], out: dict[str, str]) -> None:
+    frame = tree.get("frame", {})
+    if frame.get("id"):
+        out[str(frame["id"])] = str(frame.get("loaderId") or "")
+    for child in tree.get("childFrames", ()):
+        _collect_loaders(child, out)
+
+
+def _routed_identity(route: _Cdp, frame_id: str) -> _FrameIdentity:
+    """Only a dedicated session's own root frame can prove an OOPIF's loader."""
+    info = route("Target.getTargetInfo", targetId=frame_id).get("targetInfo", {})
+    root = route("Page.getFrameTree").get("frameTree", {}).get("frame", {})
+    if info.get("targetId") != frame_id or root.get("id") != frame_id or not root.get("loaderId"):
+        raise RuntimeError("routed target/frame/loader identity unavailable")
+    return frame_id, frame_id, str(root["loaderId"])
+
+
+def _run_on_object(cdp: _Cdp, object_id: str, function: str, *, arguments: Optional[list] = None,
+                   return_by_value: bool = True) -> dict[str, Any]:
+    result = cdp("Runtime.callFunctionOn", objectId=object_id, functionDeclaration=function,
+                 arguments=arguments or [], returnByValue=return_by_value)
+    if result.get("exceptionDetails"):
+        raise RuntimeError(f"DOM function failed: {result['exceptionDetails']}")
+    return result.get("result", {})
+
+
+def _require_backend_node_id(node: CompactAXNode) -> int:
+    if node.backend_node_id is None:
+        raise RuntimeError(f"Ref {node.ref!r} ({node.role} {node.name!r}) has no backendDOMNodeId and cannot be targeted.")
+    return node.backend_node_id
+
+
+@contextlib.contextmanager
+def _resolved_node(cdp: _Cdp, node: CompactAXNode) -> Iterator[str]:
+    result = cdp("DOM.resolveNode", backendNodeId=_require_backend_node_id(node))
+    if not (object_id := result.get("object", {}).get("objectId")):
+        raise RuntimeError(f"Could not resolve DOM object for ref {node.ref!r}")
+    try:
+        yield object_id
+    finally:
+        cdp("Runtime.releaseObject", objectId=object_id)
+
+
+@contextlib.contextmanager
+def _focused_node(cdp: _Cdp, node: CompactAXNode) -> Iterator[str]:
+    with _resolved_node(cdp, node) as object_id:
+        active = _run_on_object(cdp, object_id, _ACTIVE_ELEMENT, return_by_value=False).get("objectId")
+        if not active:
+            raise StaleRefError(node.ref, "active focus unavailable")
+        try:
+            described = cdp("DOM.describeNode", objectId=active).get("node", {})
+            if described.get("backendNodeId") != node.backend_node_id:
+                raise StaleRefError(node.ref, "focus moved to another element")
+            if any(root.get("shadowRootType") == "closed" for root in described.get("shadowRoots", ())):
+                raise StaleRefError(node.ref, "focus inside a closed shadow host cannot be proven")
+            # Keep handles until after the action, so no cleanup CDP call intervenes.
+            yield object_id
+        finally:
+            if active != object_id:
+                cdp("Runtime.releaseObject", objectId=active)
+
+
+class CdpSnapshotSession:
+    """CDP driver with call-local refs, optional per-OOPIF routes, and Action-plus-Diff."""
+
+    def __init__(
+        self,
+        cdp: _Cdp,
+        current_tab: Optional[Callable[[], Mapping[str, Any]]] = None,
+        *,
+        registry: Optional[SnapshotRegistry] = None,
+        cdp_for_target: Optional[Callable[[str], _Cdp]] = None,
+    ) -> None:
+        self._cdp = cdp
+        self._cdp_for_target = cdp_for_target
+        self._current_tab = current_tab
+        self.registry = registry or SnapshotRegistry()
+        self._frame_routes: dict[tuple[str, str], dict[str, _Cdp]] = {}
+        self._generations: dict[tuple[str, str], int] = {}
+        self._last_document: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def _probe_identity(self) -> tuple[str, str, str, dict[str, str]]:
+        tab = self._current_tab() if self._current_tab else {}
+        target_id = str((tab or {}).get("targetId") or (tab or {}).get("target_id") or "")
+        tree = self._cdp("Page.getFrameTree").get("frameTree", {})
+        frame = tree.get("frame", {})
+        loaders: dict[str, str] = {}
+        _collect_loaders(tree, loaders)
+        return target_id, str(frame.get("id") or ""), str(frame.get("url") or ""), loaders
+
+    def _current_generation(self, scope: tuple[str, str], url: str, loader: str) -> int:
+        document = (url, loader)
+        gen = self._generations.get(scope, 1)
+        if self._last_document.get(scope, document) != document:
+            gen += 1
+        self._generations[scope] = gen
+        self._last_document[scope] = document
+        return gen
+
+    def notify_navigation(self, target_id: str, frame_id: str = "main", *, new_url: str = "") -> int:
+        """Explicitly bump document generation and invalidate refs on navigation."""
+        scope = (str(target_id), str(frame_id))
+        gen = self._generations.get(scope, 1) + 1
+        self._generations[scope] = gen
+        # The next probe establishes the document for this already-advanced generation.
+        self._last_document.pop(scope, None)
+        self._frame_routes.pop(scope, None)
+        self.registry.invalidate(*scope, reason="navigation")
+        return gen
+
+    def _omitted_frames(self, loaders: Mapping[str, str]) -> tuple[str, ...]:
+        # Chromium's main Page domain excludes OOPIFs. Target discovery is browser-wide,
+        # so only accept candidates with an owner in this tab, never other tabs' frames.
+        try:
+            infos = self._cdp("Target.getTargets", filter=[{"type": "iframe"}]).get("targetInfos", ())
+        except _CDP_ERRORS:
+            return ()
+        found = []
+        for info in infos:
+            frame_id = info.get("targetId")
+            if info.get("type") != "iframe" or not frame_id or frame_id in loaders:
+                continue
+            with contextlib.suppress(*_CDP_ERRORS):
+                if self._cdp("DOM.getFrameOwner", frameId=frame_id).get("backendNodeId"):
+                    found.append(frame_id)
+        return tuple(found)
+
+    def _child_tree(self, target_id: str, frame_id: str, loader: str) -> tuple[
+        Sequence[Mapping[str, Any]], _FrameIdentity, Optional[_Cdp]
+    ]:
+        if loader:
+            try:
+                nodes = self._cdp("Accessibility.getFullAXTree", frameId=frame_id)["nodes"]
+                return nodes, (target_id, frame_id, loader), None
+            except _CDP_ERRORS:
+                if self._cdp_for_target is None:
+                    raise
+        if self._cdp_for_target is None:
+            raise RuntimeError("no dedicated CDP route for frame")
+        route = self._cdp_for_target(frame_id)
+        identity = _routed_identity(route, frame_id)
+        return route("Accessibility.getFullAXTree")["nodes"], identity, route
+
+    def snapshot(self, *, interactive_only: bool = True, include_iframes: bool = True) -> SnapshotDocument:
+        """Capture a fresh compact AX snapshot and register its refs (invalidating older refs)."""
+        target_id, main_frame_id, url, loaders = self._probe_identity()
+        scope = (target_id, main_frame_id)
+        main_loader = loaders.get(main_frame_id, "")
+        gen = self._current_generation(scope, url, main_loader)
+        raw_nodes = self._cdp("Accessibility.getFullAXTree").get("nodes", ())
+        iframe_trees: dict[str, Sequence[Mapping[str, Any]]] = {}
+        skipped: list[tuple[str, str]] = []
+        identities = [(target_id, main_frame_id, main_loader)]
+        routes: dict[str, _Cdp] = {}
+        if include_iframes:
+            frames = [fid for fid in loaders if fid != main_frame_id] + list(self._omitted_frames(loaders))
+            for cid in frames:
+                try:
+                    nodes, identity, route = self._child_tree(target_id, cid, loaders.get(cid, ""))
+                except _CDP_ERRORS as exc:
+                    skipped.append((cid, str(exc)))
+                    continue
+                if route is not None:
+                    routes[cid] = route
+                identities.append(identity)
+                iframe_trees[cid] = nodes
+        doc = build_ax_snapshot(
+            raw_nodes if isinstance(raw_nodes, Sequence) else (), target_id=target_id, frame_id=main_frame_id,
+            document_generation=gen, url=url, interactive_only=interactive_only, iframe_trees=iframe_trees,
+        )
+        self._frame_routes[scope] = routes
+        return self.registry.register(replace(doc, frame_identities=tuple(identities), skipped_frames=tuple(skipped)))
+
+    def _validate_frame(self, node: CompactAXNode, active: SnapshotDocument, loaders: dict[str, str]) -> _Cdp:
+        scope = active.identity.scope_key()
+        expected = next((i for i in active.frame_identities if i[1] == node.frame_id), None)
+        route = self._frame_routes.get(scope, {}).get(node.frame_id)
+        if route is not None and node.frame_id not in loaders:
+            if not self._cdp("DOM.getFrameOwner", frameId=node.frame_id).get("backendNodeId"):
+                raise RuntimeError("routed frame is no longer owned by the active tab")
+        live = (_routed_identity(route, node.frame_id) if route is not None
+                else (scope[0], node.frame_id, loaders.get(node.frame_id, "")))
+        if not all(live) or expected != live:
+            raise RuntimeError("target/frame/loader identity missing or changed")
+        return route if route is not None else self._cdp
+
+    def _resolve_live_ref(self, ref_id: str) -> tuple[CompactAXNode, SnapshotDocument, _Cdp]:
+        try:
+            target_id, main_frame_id, url, loaders = self._probe_identity()
+        except _CDP_ERRORS as exc:
+            raise StaleRefError(ref_id, "live frame identity unavailable") from exc
+        scope = (target_id, main_frame_id)
+        gen = self._current_generation(scope, url, loaders.get(main_frame_id, ""))
+        node = self.registry.resolve_ref(ref_id, target_id=target_id, frame_id=main_frame_id,
+                                         document_generation=gen, current_url=url)
+        active = self.registry.active(*scope)
+        if active is None:
+            raise StaleRefError(ref_id, "no active snapshot")
+        try:
+            if not all((*scope, loaders.get(main_frame_id))):
+                raise RuntimeError("main target/frame/loader identity unavailable")
+            cdp = self._validate_frame(node, active, loaders)
+        except _CDP_ERRORS as exc:
+            self.registry.invalidate(*scope, reason="target/frame/loader identity changed")
+            raise StaleRefError(ref_id, "target/frame/loader identity missing or changed") from exc
+        try:
+            result = cdp("DOM.describeNode", backendNodeId=_require_backend_node_id(node))
+        except _CDP_ERRORS as exc:
+            raise StaleRefError(ref_id, "backend DOM node no longer available") from exc
+        if result.get("node", {}).get("backendNodeId") != node.backend_node_id:
+            raise StaleRefError(ref_id, "backend DOM node missing or changed")
+        return node, active, cdp
+
+    def _confirm_live_ref(self, node: CompactAXNode, before: SnapshotDocument, cdp: _Cdp) -> None:
+        current, snapshot, route = self._resolve_live_ref(f"{before.snapshot_id}:{node.ref}")
+        if snapshot is not before or current is not node or route is not cdp:
+            raise StaleRefError(node.ref, "action target changed")
+
+    def _hit_test(self, cdp: _Cdp, node: CompactAXNode, x: int, y: int) -> int:
+        hit = cdp("DOM.getNodeForLocation", x=x, y=y, includeUserAgentShadowDOM=True)
+        if not (hit_id := hit.get("backendNodeId")) or hit.get("frameId", node.frame_id) != node.frame_id:
+            raise RuntimeError("Click intercepted: hit target unavailable in the expected frame")
+        if hit_id != node.backend_node_id and not self._hit_is_descendant(cdp, node, hit_id):
+            raise RuntimeError(f"Ref {node.ref!r} occluded/intercepted; no click dispatched")
+        return hit_id
+
+    @staticmethod
+    def _hit_is_descendant(cdp: _Cdp, node: CompactAXNode, hit_id: int) -> bool:
+        hit = cdp("DOM.resolveNode", backendNodeId=hit_id).get("object", {}).get("objectId")
+        if not hit:
+            return False
+        try:
+            with _resolved_node(cdp, node) as target:
+                result = _run_on_object(cdp, target, "function(hit) { return this.contains(hit); }",
+                                        arguments=[{"objectId": hit}])
+                return result.get("value") is True
+        finally:
+            cdp("Runtime.releaseObject", objectId=hit)
+
+    def _click_node(self, cdp: _Cdp, node: CompactAXNode, before: SnapshotDocument) -> tuple[int, int]:
+        backend_id = _require_backend_node_id(node)
+        with contextlib.suppress(*_CDP_ERRORS):
+            cdp("DOM.scrollIntoViewIfNeeded", backendNodeId=backend_id)
+        model = cdp("DOM.getBoxModel", backendNodeId=backend_id).get("model", {})
+        quad = model.get("content") or model.get("border")
+        if not isinstance(quad, Sequence) or len(quad) < 8:
+            raise RuntimeError(f"Could not compute bounding box for ref {node.ref!r}.")
+        cx, cy = _quad_center(quad)
+        x, y = int(cx), int(cy)
+        original_hit = self._hit_test(cdp, node, x, y)
+        cdp("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
+        # Hover handlers can navigate, move the target, or insert an overlay.
+        self._confirm_live_ref(node, before, cdp)
+        if self._hit_test(cdp, node, x, y) != original_hit:
+            raise StaleRefError(node.ref, "click hit target changed after hover")
+        cdp("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
+        cdp("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
+        return x, y
+
+    def click_ref(self, ref_id: str, *, interactive_only: bool = True) -> dict[str, Any]:
+        """Click an element by virtual ref and return compact Action-plus-Diff."""
+        node, before, cdp = self._resolve_live_ref(ref_id)
+        x, y = self._click_node(cdp, node, before)
+        after = self.snapshot(interactive_only=interactive_only)
+        diff = diff_snapshots(before, after)
+        return {
+            "action": "click",
+            "ref": ref_id,
+            "coordinates": [round(x, 1), round(y, 1)],
+            "snapshot_id": after.snapshot_id,
+            "diff": diff.format_text(),
+            "has_changes": diff.has_changes(),
+            "navigated": diff.navigated,
+        }
+
+    def type_ref(
+        self,
+        ref_id: str,
+        text: str,
+        *,
+        clear: bool = False,
+        interactive_only: bool = True,
+    ) -> dict[str, Any]:
+        """Focus an element by virtual ref, type text, and return compact Action-plus-Diff."""
+        node, before, cdp = self._resolve_live_ref(ref_id)
+        cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
+        self._confirm_live_ref(node, before, cdp)
+        if clear:
+            with _focused_node(cdp, node) as target:
+                cleared = _run_on_object(cdp, target,
+                    "function() { if (!('value' in this)) throw Error('unsupported-control'); "
+                    "this.value = ''; this.dispatchEvent(new Event('input', {bubbles:true})); "
+                    "return this.value === ''; }").get("value")
+                if cleared is not True:
+                    raise RuntimeError("Input clear failed; no text inserted")
+            self._confirm_live_ref(node, before, cdp)
+        with _focused_node(cdp, node):
+            cdp("Input.insertText", text=str(text))
+        after = self.snapshot(interactive_only=interactive_only)
+        diff = diff_snapshots(before, after)
+        return {
+            "action": "type",
+            "ref": ref_id,
+            "snapshot_id": after.snapshot_id,
+            "diff": diff.format_text(),
+            "has_changes": diff.has_changes(),
+            "navigated": diff.navigated,
+        }
+
+    def select_ref(self, ref_id: str, value: str, *, interactive_only: bool = True) -> dict[str, Any]:
+        """Select an option on a native ``<select>`` (custom comboboxes are unsupported) by virtual ref and return compact Action-plus-Diff."""
+        node, before, cdp = self._resolve_live_ref(ref_id)
+        with _resolved_node(cdp, node) as target:
+            result = _run_on_object(cdp, target,
+                "function(val) { if (this.tagName !== 'SELECT') throw Error('unsupported-control: native select required'); "
+                "if (![...this.options].some(o => o.value === val && !o.disabled)) throw Error('option-not-found'); "
+                "this.value = val; this.dispatchEvent(new Event('input', {bubbles:true})); "
+                "this.dispatchEvent(new Event('change', {bubbles:true})); return this.value === val; }",
+                arguments=[{"value": str(value)}])
+            if result.get("value") is not True:
+                raise RuntimeError("Selection failed")
+        after = self.snapshot(interactive_only=interactive_only)
+        diff = diff_snapshots(before, after)
+        return {
+            "action": "select",
+            "ref": ref_id,
+            "value": str(value),
+            "snapshot_id": after.snapshot_id,
+            "diff": diff.format_text(),
+            "has_changes": diff.has_changes(),
+            "navigated": diff.navigated,
+        }
+
+
+def install_snapshot_helpers(helpers: Any, *, cdp_for_target: Optional[Callable[[str], _Cdp]] = None
+                             ) -> Optional[CdpSnapshotSession]:
+    """Bind compact AX snapshot / ref-action helpers onto a ``browser_harness.helpers``-like object.
+
+    Existing user-defined helpers (from ``agent_helpers.py``) are never clobbered.
+    """
+    cdp = getattr(helpers, "cdp", None)
+    if not callable(cdp):
+        return None
+    current_tab = getattr(helpers, "current_tab", None)
+    session = CdpSnapshotSession(cdp, current_tab if callable(current_tab) else None,
+                                 cdp_for_target=getattr(helpers, "cdp_for_target", cdp_for_target))
+
+    def ax_snapshot(interactive_only: bool = True, include_iframes: bool = True) -> str:
+        """Capture a compact interactive AX snapshot with virtual refs (e1, e2, f1e1...)."""
+        return session.snapshot(interactive_only=interactive_only, include_iframes=include_iframes).format_text()
+
+    def click_ref(ref_id: str, interactive_only: bool = True) -> dict[str, Any]:
+        """Click an element by virtual ref and return compact Action-plus-Diff."""
+        return session.click_ref(ref_id, interactive_only=interactive_only)
+
+    def type_ref(ref_id: str, text: str, clear: bool = False, interactive_only: bool = True) -> dict[str, Any]:
+        """Type into an element by virtual ref and return compact Action-plus-Diff."""
+        return session.type_ref(ref_id, text, clear=clear, interactive_only=interactive_only)
+
+    def select_ref(ref_id: str, value: str, interactive_only: bool = True) -> dict[str, Any]:
+        """Select a value on an element by virtual ref and return compact Action-plus-Diff."""
+        return session.select_ref(ref_id, value, interactive_only=interactive_only)
+
+    bindings = {
+        "ax_snapshot": ax_snapshot,
+        "click_ref": click_ref,
+        "type_ref": type_ref,
+        "select_ref": select_ref,
+        "snapshot_session": session,
+    }
+    for name, fn in bindings.items():
+        if not hasattr(helpers, name):
+            setattr(helpers, name, fn)
+    return session

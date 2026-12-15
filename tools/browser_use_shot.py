@@ -3,19 +3,25 @@
 Chrome draws no compositor frame for a hidden tab, and some remotes (Browser Use cloud) never answer
 ``Page.captureScreenshot`` with ``format: "png"`` for one, so the harness's ``capture_screenshot()`` hangs
 for its full 60 s IPC timeout. Its ``new_tab()`` and its daemon both create tabs with ``background=True``,
-so the tab the agent drives is often hidden. browser_harness is a pinned third-party dependency; this
-module is loaded by file path inside the harness process (``harness_command()``), so it imports nothing
-from Hermes and touches the harness only through the helpers module it is given.
+so the tab the agent drives is often hidden. The shim uses a bounded PNG attempt and a JPEG fallback.
+Snapshots and opt-in screenshot reuse live only for one browser_exec call. The launcher loads these
+helpers and their standalone siblings in a private package, not the Hermes runtime.
 """
 
 from __future__ import annotations
 
 import base64
+import contextlib
 import io
+import json
 import logging
 import os
 import tempfile
+from functools import partial
 from typing import Any, Callable
+
+from .browser_snapshot_cdp import install_snapshot_helpers
+from .cua_frame_cache import CuaFrameCache, OverlayExclusionMeta
 
 # A png that has not arrived by then will not: a visible tab answers in well under a second, a hidden
 # one on Browser Use cloud never does. jpeg on the same hidden tab answers in a few seconds.
@@ -57,37 +63,80 @@ def _write_shot(data: bytes, path: str, fmt: str) -> None:
         f.write(data)
 
 
+# CDP page images have no OS pid/window; the browser target and loader are in frame_id.
+_PAGE_CAPTURE_SLOT = (0, 0)
+
+
+def _page_frame_key(cdp: Callable[..., Any], current_tab: Callable[[], dict], full: bool) -> str:
+    try:
+        tab = current_tab()
+        target = tab.get("targetId") or tab.get("target_id")
+        frame = cdp("Page.getFrameTree").get("frameTree", {}).get("frame", {})
+        if target and frame.get("id") and frame.get("loaderId"):
+            return json.dumps((target, frame["id"], frame["loaderId"], frame.get("url"), bool(full)))
+    except (RuntimeError, OSError, KeyError, TimeoutError):
+        pass  # An unproven document can still take fresh screenshots.
+    return ""
+
+
+def _capture_page_image(cdp: Callable[..., Any], full: bool) -> tuple[str, str]:
+    try:
+        r = cdp("Page.captureScreenshot", _response_timeout=PNG_DEADLINE_S,
+                format="png", captureBeyondViewport=full)
+        return r["data"], "png"
+    except TimeoutError:
+        try:
+            r = cdp("Page.captureScreenshot", _response_timeout=JPEG_DEADLINE_S,
+                    format="jpeg", quality=90, captureBeyondViewport=full)
+            return r["data"], "jpeg"
+        except TimeoutError as e:
+            raise RuntimeError(
+                f"Page.captureScreenshot timed out (png after {PNG_DEADLINE_S:g}s, "
+                f"jpeg after {JPEG_DEADLINE_S:g}s)") from e
+
+
+def _store_page_image(cache: CuaFrameCache, key: str, payload: str, fmt: str, data: bytes) -> None:
+    from PIL import Image  # health: allow PLC0415 -- keep basic browser tools importable without Pillow on Python < 3.14
+
+    with contextlib.suppress(OSError), Image.open(io.BytesIO(data)) as img:
+        cache.put(pid=_PAGE_CAPTURE_SLOT[0], window_id=_PAGE_CAPTURE_SLOT[1], frame_id=key,
+                  width=img.width, height=img.height, mime_type=f"image/{fmt}", payload_b64=payload,
+                  payload_bytes_len=len(data), mode="vision", overlay_meta=OverlayExclusionMeta(capture_scope="page"))
+
+
 def make_capture_screenshot(cdp: Callable[..., Any], current_tab: Callable[[], dict],
                             activate_hidden: Callable[[], bool] = lambda: False) -> Callable[..., str]:
-    """``activate_hidden()`` is true only on a browser no human watches (cloud): on the user's own or
-    connected Chrome, activating the agent's tab would switch the tab they are looking at. Every backend
-    keeps the bounded png attempt and the jpeg fallback."""
-    def capture_screenshot(path=None, full=False, max_dim=None):
-        """Save a PNG of the current viewport. Set max_dim=1800 on a 2x display to keep the file under
-        the 2000px-per-side limit some image-aware LLMs enforce."""
-        path = os.fspath(path or _default_shot_path())  # a pathlib.Path works too
-        if activate_hidden():
-            _bring_to_front_if_hidden(cdp, current_tab)
-        fmt = "png"
-        try:
-            r = cdp("Page.captureScreenshot", _response_timeout=PNG_DEADLINE_S,
-                    format="png", captureBeyondViewport=full)
-        except TimeoutError:
-            fmt = "jpeg"
-            try:
-                r = cdp("Page.captureScreenshot", _response_timeout=JPEG_DEADLINE_S,
-                        format="jpeg", quality=90, captureBeyondViewport=full)
-            except TimeoutError as e:
-                raise RuntimeError(
-                    f"Page.captureScreenshot timed out (png after {PNG_DEADLINE_S:g}s, "
-                    f"jpeg after {JPEG_DEADLINE_S:g}s)") from e
-        _write_shot(base64.b64decode(r["data"]), path, fmt)
+    """Activate hidden tabs only on cloud browsers; retain at most two opt-in page images per call."""
+    cache = CuaFrameCache(max_entries=2)
+
+    def capture_screenshot(path=None, full=False, max_dim=None, *, reuse_recent=False):
+        """Save a screenshot. Set max_dim to cap dimensions.
+
+        With reuse_recent=True, accept pixels up to 0.75 s old from the same tab, document and
+        full/viewport mode in this call. In-document changes can make these pixels stale. Leave
+        reuse_recent=False (the default) for post-action verification or exact current pixels.
+        """
+        path = os.fspath(path or _default_shot_path())
+        key = _page_frame_key(cdp, current_tab, full) if reuse_recent else ""
+        frame = cache.get_by_key(*_PAGE_CAPTURE_SLOT, key).frame if key else None
+        if frame is not None:
+            fmt = frame.mime_type.removeprefix("image/")
+            data = base64.b64decode(frame.payload_b64)
+        else:
+            if activate_hidden():
+                _bring_to_front_if_hidden(cdp, current_tab)
+            payload, fmt = _capture_page_image(cdp, full)
+            data = base64.b64decode(payload)
+            # Never stamp a frame with the old loader if capture spanned a navigation.
+            if key and key == _page_frame_key(cdp, current_tab, full):
+                _store_page_image(cache, key, payload, fmt, data)
+        _write_shot(data, path, fmt)
         if max_dim:
             from PIL import Image
-            img = Image.open(path)
-            if max(img.size) > max_dim:
-                img.thumbnail((max_dim, max_dim))
-                img.save(path)
+            with Image.open(path) as img:
+                if max(img.size) > max_dim:
+                    img.thumbnail((max_dim, max_dim))
+                    img.save(path)
         return path
     return capture_screenshot
 
@@ -152,7 +201,28 @@ def make_cdp(cdp: Callable[..., Any], log_path: str) -> Callable[..., Any]:
     return tracked_cdp
 
 
-def install(helpers: Any, activate: str = ACTIVATE_NEVER) -> None:
+@contextlib.contextmanager
+def _harness_frame_routes(helpers: Any):
+    """Attach only to discovered frame owners and release our sessions before exiting the harness."""
+    sessions: dict[str, str] = {}
+
+    def route(target_id: str):
+        if target_id not in sessions:
+            sessions[target_id] = helpers.cdp("Target.attachToTarget", targetId=target_id, flatten=True)["sessionId"]
+        # Browser-harness sends Target.* on the browser connection and all other
+        # methods on this explicit session without changing its active tab.
+        return partial(helpers.cdp, session_id=sessions[target_id])
+
+    try:
+        yield route
+    finally:
+        for session_id in sessions.values():
+            with contextlib.suppress(RuntimeError, OSError, TimeoutError):
+                helpers.cdp("Target.detachFromTarget", sessionId=session_id)
+
+
+def install(helpers: Any, activate: str = ACTIVATE_NEVER, *,
+            cdp_for_target: Callable[..., Any] | None = None) -> None:
     """Rebind the helpers on the ``browser_harness.helpers`` module before ``browser_harness.run`` star-imports
     them, so the agent's code, the harness's step tracer and recorder all see these. Activation is for
     browsers no human is watching (cloud): there a background tab only costs throttling and blank
@@ -167,16 +237,20 @@ def install(helpers: Any, activate: str = ACTIVATE_NEVER) -> None:
                                                              activate_hidden=check)
     if activate != ACTIVATE_NEVER and _is_harness_helper(helpers.new_tab):
         helpers.new_tab = make_new_tab(helpers.new_tab, helpers.cdp, activate=check)
+    install_snapshot_helpers(helpers, cdp_for_target=cdp_for_target)
 
 
 _HARNESS_MODULE_ARGS = ["-m", "browser_harness.run"]
 _LAUNCHER = """\
-import importlib.util, runpy
-spec = importlib.util.spec_from_file_location('hermes_browser_use_shot', {path!r})
-shot = importlib.util.module_from_spec(spec); spec.loader.exec_module(shot)
-import browser_harness.helpers
-shot.install(browser_harness.helpers, activate={activate!r})
-runpy.run_module('browser_harness.run', run_name='__main__', alter_sys=True)
+import os, runpy, sys, types
+package = types.ModuleType('_hermes_browser_exec')
+package.__path__ = [os.path.dirname({path!r})]
+sys.modules[package.__name__] = package
+from _hermes_browser_exec import browser_use_shot as shot
+import browser_harness.helpers as helpers
+with shot._harness_frame_routes(helpers) as frame_routes:
+    shot.install(helpers, activate={activate!r}, cdp_for_target=frame_routes)
+    runpy.run_module('browser_harness.run', run_name='__main__', alter_sys=True)
 """
 
 

@@ -26,7 +26,8 @@ _FAKE_TRANSPORT = textwrap.dedent("""\
     import browser_harness.helpers as h
 
     LOG = os.environ["FAKE_CDP_LOG"]
-    state = {"hidden": True, "activate_works": os.environ["FAKE_ACTIVATE_WORKS"] == "1"}
+    state = {"hidden": True, "activate_works": os.environ["FAKE_ACTIVATE_WORKS"] == "1",
+             "loader": "L1", "typed": "", "focused": False, "iframe": False}
 
     def log(entry):
         with open(LOG, "a") as f:
@@ -38,7 +39,45 @@ _FAKE_TRANSPORT = textwrap.dedent("""\
         return base64.b64encode(buf.getvalue()).decode()
 
     def cdp(method, session_id=None, _response_timeout=5.0, **params):
-        log({"method": method, "timeout": _response_timeout, **params})
+        log({"method": method, "timeout": _response_timeout,
+             **({"session": session_id} if session_id else {}), **params})
+        if method == "Fixture.enableIframe":
+            state["iframe"] = True
+            return {}
+        if method == "Page.getFrameTree":
+            frame = ({"id": "IFRAME", "loaderId": "L-child"} if session_id == "CHILD-SESSION"
+                     else {"id": "F1", "loaderId": state["loader"], "url": "about:blank"})
+            return {"frameTree": {"frame": frame}}
+        if method == "Page.reload":
+            state["loader"] = "L2"
+            return {}
+        if method == "Target.getTargets":
+            return {"targetInfos": [{"type": "iframe", "targetId": "IFRAME"}] if state["iframe"] else []}
+        if method == "DOM.getFrameOwner":
+            return {"backendNodeId": 20} if params["frameId"] == "IFRAME" else {}
+        if method == "Target.getTargetInfo":
+            return {"targetInfo": {"targetId": params["targetId"]}}
+        if method == "Target.detachFromTarget":
+            return {}
+        if method == "Accessibility.getFullAXTree":
+            label = "Frame input" if session_id == "CHILD-SESSION" else "Example"
+            return {"nodes": [{"nodeId": "1", "backendDOMNodeId": 10,
+                               "role": {"value": "textbox"}, "name": {"value": label},
+                               "value": {"value": state["typed"]}}]}
+        if method == "DOM.describeNode":
+            return {"node": {"backendNodeId": 10}}
+        if method == "DOM.focus":
+            state["focused"] = True
+            return {}
+        if method == "DOM.resolveNode":
+            return {"object": {"objectId": "textbox"}}
+        if method == "Runtime.callFunctionOn":
+            return {"result": {"objectId": "textbox"}} if state["focused"] else {"result": {"subtype": "null"}}
+        if method == "Runtime.releaseObject":
+            return {}
+        if method == "Input.insertText":
+            state["typed"] += params["text"]
+            return {}
         if method == "Runtime.evaluate":
             return {"result": {"value": "hidden" if state["hidden"] else "visible"}}
         if method == "Target.activateTarget":
@@ -49,7 +88,7 @@ _FAKE_TRANSPORT = textwrap.dedent("""\
         if method == "Target.createTarget":
             return {"targetId": "T2"}
         if method == "Target.attachToTarget":
-            return {"sessionId": "S2"}
+            return {"sessionId": "CHILD-SESSION" if params["targetId"] == "IFRAME" else "S2"}
         if method == "Page.captureScreenshot":
             if params.get("format") == "png" and state["hidden"]:
                 raise h._IPCResponseTimeout(f"{method} timed out after {_response_timeout:g}s")
@@ -171,3 +210,59 @@ def test_autospawn_route_activates_only_when_the_harness_actually_reached_cloud(
     assert result.get("success") is True, result.get("stderr") or result
     activations = [c["targetId"] for c in calls if c["method"] == "Target.activateTarget"]
     assert activations == (["T1", "T2"] if daemon_kind == "cloud" else []), calls
+
+
+def test_harness_screenshot_cache_is_opt_in_and_does_not_cross_reload(run_exec):
+    code = textwrap.dedent("""\
+        capture_screenshot({shot!r}, reuse_recent=True)
+        capture_screenshot({shot!r}, reuse_recent=True, max_dim=4)
+        capture_screenshot({shot!r})
+        cdp('Page.reload')
+        capture_screenshot({shot!r}, reuse_recent=True)
+        capture_screenshot({shot!r}, reuse_recent=True, full=True)
+        print('cache done')
+    """)
+    result, shot, calls = run_exec(True, cloud=True, code=code)
+    assert result.get("success") is True, result.get("stderr") or result
+    methods = [c["method"] for c in calls if c["method"] in {"Page.captureScreenshot", "Page.reload"}]
+    assert methods == ["Page.captureScreenshot", "Page.captureScreenshot", "Page.reload",
+                       "Page.captureScreenshot", "Page.captureScreenshot"]
+    assert [c["captureBeyondViewport"] for c in calls if c["method"] == "Page.captureScreenshot"] == [
+        False, False, False, True]
+    with Image.open(shot) as img:
+        assert img.size == (8, 6)
+
+
+def test_isolated_harness_loads_snapshot_and_ref_actions_with_call_local_qualified_refs(run_exec):
+    first, _, _ = run_exec(True, code="print(ax_snapshot())")
+    assert first.get("success") is True, first.get("stderr") or first
+    output = first.get("output", "") + first.get("stdout", "")
+    issued = output.split("@ snapshot=", 1)[1].split()[0]
+    second, _, calls = run_exec(True, code=textwrap.dedent(f"""\
+        current = ax_snapshot().split('@ snapshot=', 1)[1].split()[0]
+        try:
+            type_ref({issued + ':e1'!r}, 'old-call')
+        except LookupError:
+            print('old call rejected')
+        print(type_ref(current + ':e1', 'current-call')['diff'])
+    """))
+    assert second.get("success") is True, second.get("stderr") or second
+    output = second.get("output", "") + second.get("stdout", "")
+    assert "old call rejected" in output
+    assert 'value=""->"current-call"' in output
+    assert [c["text"] for c in calls if c["method"] == "Input.insertText"] == ["current-call"]
+
+
+def test_isolated_harness_uses_and_detaches_a_proven_oopif_route(run_exec):
+    result, _, calls = run_exec(True, code=textwrap.dedent("""\
+        cdp('Fixture.enableIframe')
+        snap = ax_snapshot()
+        assert '[f1e1] textbox "Frame input"' in snap
+        print(type_ref('f1e1', 'child fixture')['action'])
+    """))
+    assert result.get("success") is True, result.get("stderr") or result
+    attaches = [c["targetId"] for c in calls if c["method"] == "Target.attachToTarget"]
+    detaches = [c["sessionId"] for c in calls if c["method"] == "Target.detachFromTarget"]
+    assert attaches == ["IFRAME"] and detaches == ["CHILD-SESSION"]
+    assert [(c["session"], c["text"]) for c in calls if c["method"] == "Input.insertText"] == [
+        ("CHILD-SESSION", "child fixture")]
