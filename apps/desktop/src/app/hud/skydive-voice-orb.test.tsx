@@ -1,9 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { I18nProvider } from '@/i18n'
-import { $activeProfile, $profiles } from '@/store/profile'
 import { $busy } from '@/store/session'
 import { retainVoiceStreamPaint } from '@/store/voice-stream-paint'
 import type * as Windows from '@/store/windows'
@@ -23,8 +22,6 @@ function Orbit(props: Omit<ComponentProps<typeof SkydiveVoiceOrb>, 'visualState'
 afterEach(() => {
   cleanup()
   $busy.set(false)
-  $activeProfile.set('default')
-  $profiles.set([])
   vi.unstubAllGlobals()
 })
 
@@ -57,7 +54,7 @@ describe('SkydiveVoiceOrb', () => {
         </I18nProvider>
       )
       expect(container.querySelector('[data-skydive-orb="listening"]')).not.toBeNull()
-      expect(container.querySelector('[data-orbit-wave]')?.getAttribute('aria-hidden')).toBe('true')
+      expect(container.querySelectorAll('[data-orbit-dot]')).toHaveLength(1)
       expect(screen.getByRole('status').textContent).toBe('Listening')
       fireEvent.mouseEnter(container.querySelector('[data-notch-handle]')!)
       expect(expand).not.toHaveBeenCalled()
@@ -69,71 +66,13 @@ describe('SkydiveVoiceOrb', () => {
     }
   })
 
-  it('keeps only the 24px profile artwork in rest', () => {
+  it.each([true, false])('uses one Ready status and no settings chrome (tucked=%s)', compactOrb => {
     const { container } = render(<I18nProvider configClient={null}>
-      <Orbit compactOrb onToggleCompactOrb={vi.fn()} />
+      <Orbit compactOrb={compactOrb} onToggleCompactOrb={vi.fn()} />
     </I18nProvider>)
-    const pill = container.querySelector('[data-skydive-orb="rest"]')!
-    expect(pill.childElementCount).toBe(1)
-    expect(pill.querySelector<HTMLElement>('[data-slot="agent-orb"]')?.style.width).toBe('24px')
-    expect(screen.queryByRole('combobox')).toBeNull()
-  })
-
-  it('keeps the agent switcher and cursor speed in the settings popover', async () => {
-    $activeProfile.set('default')
-    $profiles.set([
-      {
-        name: 'default',
-        display_name: 'Alfred',
-        has_env: true,
-        is_default: true,
-        model: null,
-        path: '/tmp/default',
-        provider: null,
-        skill_count: 0
-      },
-      {
-        name: 'figaro',
-        display_name: 'Figaro',
-        has_env: true,
-        is_default: false,
-        model: null,
-        path: '/tmp/figaro',
-        provider: null,
-        skill_count: 0
-      }
-    ])
-    const open = vi.fn().mockResolvedValue({ ok: true })
-    const setSettings = vi.fn(async settings => settings)
-    vi.stubGlobal('hermesDesktop', {
-      hud: { open },
-      pointAndChat: { getSettings: async () => ({ cursorSpeed: 'balanced' }), setSettings }
-    })
-    const onToggle = vi.fn()
-    const { container } = render(
-      <I18nProvider configClient={null}>
-        <Orbit compactOrb={false} onToggleCompactOrb={onToggle} />
-      </I18nProvider>
-    )
-
-    expect(container.querySelector('[data-skydive-orb="chat"]')).not.toBeNull()
-    expect(screen.getByText('Alfred')).toBeTruthy()
-    expect(screen.queryByRole('combobox')).toBeNull()
-    const settings = screen.getByRole('button', { name: 'Settings' })
-    expect(settings.getAttribute('aria-expanded')).toBe('false')
-    fireEvent.click(settings)
-    expect(settings.getAttribute('aria-expanded')).toBe('true')
-    expect(onToggle).not.toHaveBeenCalled()
-    const picker = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Switch agent' })
-    const speed = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Cursor speed' })
-    await waitFor(() => expect(speed.disabled).toBe(false))
-    fireEvent.change(speed, { target: { value: 'fast' } })
-    await waitFor(() => expect(speed.value).toBe('fast'))
-    expect(setSettings).toHaveBeenCalledExactlyOnceWith({ cursorSpeed: 'fast' })
-    expect(Array.from(picker.options, option => option.text)).toEqual(['Alfred', 'Figaro'])
-    fireEvent.change(picker, { target: { value: 'figaro' } })
-    expect(open).toHaveBeenCalledExactlyOnceWith({ profile: 'figaro', sessionId: null })
-    fireEvent.click(container.querySelector('[data-notch-handle]')!)
-    expect(onToggle).toHaveBeenCalledTimes(1)
+    expect(container.querySelectorAll('[data-orbit-dot]')).toHaveLength(1)
+    expect(screen.getAllByRole('status')).toHaveLength(1)
+    expect(screen.getByRole('status').textContent).toBe('Ready')
+    expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
   })
 })

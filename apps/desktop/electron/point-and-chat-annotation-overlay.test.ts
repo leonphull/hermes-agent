@@ -608,7 +608,6 @@ it('bounds card variants and rejects unknown metric keys, tones, and oversized l
   }
 })
 
-
 it('shows a standalone browser pointer from the local atomic receipt, without starting CUA', async () => {
   vi.useRealTimers()
   state.windows = []
@@ -635,5 +634,25 @@ it('shows a standalone browser pointer from the local atomic receipt, without st
   } finally {
     host.dispose()
     fs.rmSync(hermesHome, { recursive: true, force: true })
+  }
+})
+
+it('keeps the live cursor through the hold, then expires it without clearing a card', () => {
+  vi.useFakeTimers()
+  state.windows = []
+  try {
+    const overlay = createAnnotationOverlay({ preloadPath: '/preload.js' })
+    const card = { type: 'card', title: 'Result', body: 'Done.', x: 100, y: 80 }
+    expect(overlay.show({ items: [card] })).toEqual({ ok: true })
+    overlay.setAgentCursor({ x: 100, y: 80, action: 'typing' })
+    const panel = state.windows.findLast(win => win.bounds.x === 0 && !win.destroyed)!
+    panel.didFinishLoad?.()
+    vi.advanceTimersByTime(2200)
+    expect(panel.sent.at(-1)?.payload).toMatchObject({ items: [card, { label: 'Alfred · typing', isLiveCursor: true }] })
+    vi.advanceTimersByTime(180)
+    expect(panel.sent.at(-1)?.payload).toMatchObject({ items: [card] })
+    overlay.dispose()
+  } finally {
+    vi.useRealTimers()
   }
 })

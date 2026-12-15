@@ -13,7 +13,9 @@ import {
 import { clipboardMediaDrops } from '@/app/chat/hooks/use-composer-actions'
 import { useTourMarker } from '@/app/chat/tour-marker'
 import { useHudComposerDrag } from '@/app/hud/composer-drag'
-import { HudComposerChrome, hudVoiceControls, useOrbitOpenPanel, usePointedComposer } from '@/app/hud/pointed-context'
+import { OrbitActions } from '@/app/hud/orbit-actions'
+import { OrbitReply } from '@/app/hud/orbit-reply'
+import { HudComposerChrome, useOrbitOpenPanel, usePointedComposer } from '@/app/hud/pointed-context'
 import { useHudAgentNames } from '@/app/hud/use-hud-agent-names'
 import { hudBusyInputMode, useHudInput } from '@/app/hud/use-hud-input'
 import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
@@ -152,7 +154,7 @@ function composerSurfaceMode(
     return { label: labels.hermes, portal: true, showClassicVoiceActivity: false }
   }
 
-  return { label: labels.classic, portal: false, showClassicVoiceActivity: true }
+  return { label: labels.classic, portal: false, showClassicVoiceActivity: !hudMode }
 }
 
 /** The composer's layout branch, kept out of ChatBar's own branch count. */
@@ -1492,7 +1494,6 @@ export function ChatBar({
     endConversation,
     handleToggleAutoSpeak,
     hudPipeline,
-    hudVoicePhase,
     startConversation,
     stopAndSend,
     voiceActivityState,
@@ -1540,7 +1541,22 @@ export function ChatBar({
     />
   )
 
-  const controls = (
+  const controls = hudMode ? (
+    <OrbitActions
+      busy={busy}
+      canSubmit={canSubmit}
+      conversationActive={voiceConversationActive}
+      disabled={composerControlsDisabled}
+      hasComposerPayload={hasComposerPayload}
+      onListen={startConversation}
+      onStopRun={() => { hudPipeline.bargeIn('escape'); void haltRun() }}
+      onStopVoice={() => {
+        hudPipeline.bargeIn('escape')
+        resolveHudVoiceStop(voiceConversationActive, voiceStatus, endConversation, cancelDictation)?.()
+      }}
+      voiceStatus={voiceStatus}
+    />
+  ) : (
     <ComposerControls
       autoSpeak={autoSpeak}
       busy={busy}
@@ -1743,21 +1759,7 @@ export function ChatBar({
                 onHudDragPointerDown(event)
               }
 
-              // The Send button's `disabled` gate derives from AUI composer
-              // state (`hasComposerPayload` → `canSubmit`), which lags the
-              // contentEditable by the coalesced per-frame flush — the same
-              // seam Enter guards against by reading the live DOM (#39630).
-              // Chromium resolves a click's target from the press's
-              // hit-test, and a disabled button (pointer-events-none) drops
-              // the whole press: no mousedown, no click, no form submit, no
-              // feedback. The button reads dead while Enter still sends, for
-              // exactly as long as the flush is stalled — a frame on a fast
-              // machine, seconds under main-thread pressure (#52950). Sync
-              // the live editor into composer state at the top of the press
-              // (React flushes discrete-event updates before the browser
-              // dispatches mousedown), so the gate is open when the click
-              // hit-tests. Mid-IME-composition the DOM holds uncommitted
-              // preedit — compositionend owns that flush, so skip.
+              // Flush the live editor before hit-testing Send, unless IME is composing.
               if (composingRef.current) {
                 return
               }
@@ -1804,7 +1806,6 @@ export function ChatBar({
                   onToggle={toggleStatusDrawer}
                 />
               )}
-              {hudMode && busy && <span aria-hidden className="arc-border arc-composer" />}
               <div
                 className={cn(
                   // grid-cols-[minmax(0,1fr)]: the implicit `auto` column sized
@@ -1840,18 +1841,7 @@ export function ChatBar({
                   )}
                   data-slot="composer-fade"
                 >
-                  <HudComposerChrome
-                    hudMode={hudMode}
-                    onDismissVoiceCard={hudPipeline.dismissDisplayCard}
-                    onStopVoice={() => {
-                      hudPipeline.bargeIn('escape')
-                      resolveHudVoiceStop(voiceConversationActive, voiceStatus, endConversation, cancelDictation)?.()
-                    }}
-                    pointed={pointed}
-                    voice={hudVoiceControls(voice, autoSpeak, composerControlsDisabled)}
-                    voiceCard={voice.hudVoiceCard}
-                    voicePhase={hudVoicePhase}
-                  />
+                  <HudComposerChrome hudMode={hudMode} pointed={pointed} />
                   {/* Contribution seams: banners above, a row below, inline
                     additions beside the "+" menu and before the controls.
                     All four render nothing until something contributes. */}
@@ -1934,6 +1924,7 @@ export function ChatBar({
                       sessionId={sessionId}
                     />
                   )}
+                  <OrbitReply enabled={hudMode} stage={voice.hudVoiceCard} />
                 </div>
               </div>
               {/* The card is done: the voice glow is its SIBLING, so it is never clipped

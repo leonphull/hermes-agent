@@ -73,6 +73,7 @@ vi.mock('electron', () => ({
 import type { PointedPick } from './point-and-chat'
 import type { PointAndChatInspection, PointAndChatInspector } from './point-and-chat-inspector'
 import {
+  bindOrbitPickerRoute,
   createPointAndChatPicker,
   extractMacWindowId,
   HOVER_INTERVAL_MS,
@@ -349,4 +350,22 @@ it.each([
   const bounds = { x: 48, y: 64, width: 50, height: 36 }
   expect(captureRect).toHaveBeenCalledExactlyOnceWith(bounds, expect.any(AbortSignal), expect.any(Array), { x: 48, y: 64, windowId: null })
   expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ context: expect.objectContaining({ bounds }), jpeg: 'data:image/jpeg;base64,AA==' }), bounds)
+})
+
+it('routes the configured chord straight to Orbit and allocates picker windows only on request', () => {
+  const summon = vi.fn()
+  const route = bindOrbitPickerRoute(vi.fn(), summon)
+  const picker = createPointAndChatPicker({
+    preloadPath: '/picker.js',
+    platform: 'win32',
+    onPick: route.onPick,
+    inspector: { inspect: vi.fn(), captureRect: vi.fn(), haptic: vi.fn(), listenForKeys: vi.fn() }
+  })
+  const windowsBefore = state.windows.length
+  picker.toggle()
+  expect(summon).toHaveBeenCalledOnce()
+  expect(state.windows).toHaveLength(windowsBefore)
+  route.pick()
+  expect(state.windows).toHaveLength(windowsBefore + 1)
+  picker.cancel()
 })

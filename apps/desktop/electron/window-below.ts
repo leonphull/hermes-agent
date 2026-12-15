@@ -288,9 +288,8 @@ async function enumerateViaGetWindows(titlesAvailable: boolean): Promise<Enumera
  *
  * Hyprland first, and only ever on Hyprland — its own IPC sees native Wayland
  * windows, which the X11 enumerator cannot, and it answers null everywhere
- * else so the established path stays the default. Shared by the
- * read_window_below tool and the HUD's game-overlay watch, so the two can
- * never disagree about what the screen looks like.
+ * else so the established path stays the default. Used by the
+ * read_window_below tool.
  */
 export async function enumerateWindowsFrontToBack(
   selfPid: number,

@@ -1,241 +1,241 @@
-/* HUD mode in the redesign (`?win=hud`). The HUD is the app's own composer and transcript in a
-   chrome-free floating window, so the redesign's composer, type and controls reach it through the
-   shared components; this file is only what the HUD's floating layout (styles.css › HUD mode) has
-   to restate. Its mechanics stand untouched: the bar, the band that shows and melts, click-through,
-   edge mirroring. */
-
-/* The band is the redesign's dark canvas, not a neutral grey, at the HUD's own alphas. Your own
-   lines take the brand ink lightened for body text on it; the agent's stay white. */
-:root[data-shell='portal'] [data-hud-shell] {
-  --hud-sheet: var(--portal-raw-navy-channels);
-  /* Keep the bottom spectrum edge as the sole focus signal instead of a competing blue ring. */
-  --dt-composer-ring: var(--portal-stroke-strong);
+/* Orbit owns one opaque surface; the native window outside its hit targets stays clear. */
+[data-hud-shell] {
+  --orbit-fill: var(--portal-surface-elevated, var(--ui-bg-elevated));
+  --orbit-stroke: var(--portal-stroke-floating, var(--ui-stroke-secondary));
+  pointer-events: none;
 }
 
-:root[data-shell='portal'] [data-hud-shell] [data-slot='composer-bounds'] {
-  --hud-overlay-ink-user: var(--portal-hud-ink-user);
+[data-hud-shell] [data-chat-surface] { background: transparent !important; }
+
+[data-hud-shell] :is(header, [data-slot='composer-bounds'], [data-slot='chat-drop-overlay'], .coding-status-bar),
+[data-hud-shell] [data-slot='composer-dock'] > :not([data-slot='composer-root']),
+[data-hud-shell] [data-slot='composer-root'] > .pointer-events-none,
+[data-hud-shell] [data-slot='composer-surface'] > .pointer-events-none.absolute.inset-0 {
+  display: none !important;
 }
 
-/* The band is a few lines tall: a prompt and its reply keep the HUD's tight rhythm, not the
-   stage's. */
-:root[data-shell='portal'] [data-hud-shell] [data-slot='aui_turn-pair'] {
-  gap: var(--turn-block-gap);
+[data-hud-shell] [data-slot='composer-dock'] {
+  inset: 0 0 auto !important;
+  width: 100% !important;
+  max-width: none !important;
+  --orbit-dock-translate: 0;
+  translate: var(--orbit-dock-translate) !important;
+  transform: none !important;
+  padding: 0 !important;
 }
 
-:root[data-shell='portal'] [data-hud-shell] [data-slot='aui_user-message-root'] {
-  padding-block: 0;
-}
+[data-hud-shell] [data-slot='composer-root'] { width: 100% !important; padding: 0 !important; }
 
-/* One bar, so the model stays on it (composer/controls.tsx) and Send is its glyph alone: the
-   written label would take the room the message is typed in. Its name stays for assistive tech. */
-:root[data-shell='portal'] [data-hud-shell] [data-redesigned-composer] .composer-send-label > span {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* Keep stage-only dock spacing, fade curtains, and vertical landing centering out of the
-   chrome-free floating HUD bar. */
-:root[data-shell='portal'] [data-hud-shell] [data-slot='composer-dock'][data-redesigned-composer]:not([data-popped-out]),
-:root[data-shell='portal'] [data-hud-shell] [data-chat-landing='true'] [data-slot='composer-dock'][data-redesigned-composer]:not([data-popped-out]) {
-  top: auto;
-  bottom: 0;
-  width: 100%;
-  max-width: none;
-  padding-block: 0;
-  translate: none;
-}
-
-:root[data-shell='portal'] [data-hud-shell] [data-slot='composer-dock'][data-redesigned-composer]:not([data-popped-out])::before {
-  content: none;
-}
-
-/* Compact Spotlight bar proportions with crisp floating stroke, elevation, and full panel radius
-   so the spectrum edge clips cleanly inside the rounded bottom corners. */
-:root[data-shell='portal'] [data-hud-shell] [data-slot='composer-root'] {
-  border-radius: var(--portal-radius-panel);
-}
-
-:root[data-shell='portal'] [data-hud-shell] [data-slot='composer-fade'] {
-  min-height: 0;
-}
-
-:root[data-shell='portal'] [data-hud-shell] [data-slot='composer-surface'] {
-  --composer-surface-pad-x: 0.875rem;
-  --composer-surface-pad-y: 0.625rem;
-  --composer-row-gap: 0.5rem;
-  overflow: hidden;
-  border: 1px solid var(--portal-stroke-floating) !important;
-  border-radius: var(--portal-radius-panel);
-  box-shadow: var(--portal-shadow-floating);
-}
-
-/* Transcript scrim and completion drawer share the same floating panel geometry and hairline.
-   Scope the border to [data-hud-band] so an empty 0px band never paints a stray 1px line. */
-:root[data-shell='portal'] [data-hud-shell][data-hud-band] [data-hud-glass] {
-  border: 1px solid var(--portal-stroke-floating);
-  border-bottom-width: 0;
-  border-radius: var(--portal-radius-panel) var(--portal-radius-panel) 0 0;
-}
-
-:root[data-shell='portal'] [data-hud-shell][data-hud-band][data-hud-edge='top'] [data-hud-glass] {
-  border-top-width: 0;
-  border-bottom-width: 1px;
-  border-radius: 0 0 var(--portal-radius-panel) var(--portal-radius-panel);
-}
-
-:root[data-shell='portal'] [data-hud-shell] [data-slot='composer-completion-drawer'] {
-  border: 1px solid var(--portal-stroke-floating);
-  border-radius: var(--portal-radius-panel);
-  background: var(--portal-surface-elevated) !important;
-  box-shadow: var(--portal-shadow-floating);
-}
-
-/* Inline approval, clarify, and computer-use cards in HUD wear the same redesign surface tokens. */
-:root[data-shell='portal'] [data-hud-shell] :is([data-slot='card-stack-surface'], [data-slot='clarify-inline']) {
-  border: 1px solid var(--portal-stroke-floating);
-  border-radius: var(--portal-radius-surface);
-  background: var(--portal-surface-card-inline);
-}
-
-[data-hud-shell] [data-skydive-dock] {
-  --orbit-height: 36px;
-  --orbit-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+[data-hud-shell] [data-slot='composer-surface'],
+[data-hud-shell] [data-orbit-compact] {
   pointer-events: auto;
+  border: 1px solid var(--orbit-stroke) !important;
+  background: var(--orbit-fill) !important;
+  border-radius: var(--portal-radius-panel) !important;
+  box-shadow: none !important;
+}
+
+[data-hud-shell] [data-slot='composer-surface'] {
+  --composer-surface-pad-x: 0.625rem;
+  --composer-surface-pad-y: 0.375rem;
+  --composer-row-gap: 0.25rem;
+  animation: orbit-reveal var(--portal-motion-tab) ease-out both;
+}
+
+/* Answers and approvals must not compete for space. When input is required,
+   reveal only live approval/clarify controls from the existing thread owner. */
+[data-hud-shell][data-hud-awaiting] [data-slot='composer-bounds'] {
+  display: block !important;
+  position: absolute !important;
+  inset: 4.5rem 0.5rem 0.5rem;
+  background: transparent !important;
+  pointer-events: none;
+}
+
+[data-hud-awaiting] [data-slot='composer-bounds'] :is([data-slot='aui_thread-viewport'], [data-slot='aui_thread-content']) {
+  height: 100%;
+  width: 100%;
+  padding: 0;
+  overflow: auto;
+}
+
+[data-hud-awaiting] [data-slot='aui_thread-content'] :not(
+  :is([data-slot='clarify-inline']:not([data-clarify-settled]), [data-slot='tool-approval-stack']) *,
+  :is([data-slot='clarify-inline']:not([data-clarify-settled]), [data-slot='tool-approval-stack']),
+  :has(:is([data-slot='clarify-inline']:not([data-clarify-settled]), [data-slot='tool-approval-stack']))
+) { display: none !important; }
+
+[data-hud-awaiting] [data-slot='composer-bounds'] :is([data-slot='clarify-inline'], [data-slot='tool-approval-stack']) {
+  pointer-events: auto;
+  background: var(--orbit-fill);
+}
+
+[data-hud-awaiting] [data-orbit-reply-body] { display: none; }
+[data-hud-shell] [data-slot='composer-fade'] { opacity: 1 !important; }
+[data-hud-shell] [data-slot='composer-completion-drawer'] { top: 100%; bottom: auto; pointer-events: auto; }
+
+[data-hud-shell] [data-orbit-compact] {
   display: flex;
   align-items: center;
-  align-self: center;
-  flex: none;
-  height: var(--orbit-height);
-  max-width: 100%;
-  border: 1px solid var(--portal-stroke-floating, var(--ui-stroke-secondary));
-  border-radius: var(--portal-radius-round);
-  background: var(--portal-surface-elevated, var(--ui-bg-elevated));
-  box-shadow: var(--portal-shadow-floating);
-  transition: background-color var(--portal-motion-tab) var(--orbit-ease), border-color var(--portal-motion-tab) var(--orbit-ease);
-}
-
-/* Follow native bounds while a compact resize is pending or unavailable. */
-[data-hud-shell][data-native-notch][data-notch-tucked] [data-skydive-dock] {
-  width: 100%;
-}
-
-[data-hud-shell] [data-skydive-dock]:has(button:enabled:hover) {
-  background: color-mix(in srgb, var(--portal-surface-elevated, var(--ui-bg-elevated)) 94%, currentColor);
-}
-
-[data-hud-shell] [data-orbit-state='awaiting'] {
-  --orbit-attention: var(--portal-status-attention, var(--ui-status-warning));
-  border-color: color-mix(in srgb, var(--orbit-attention) 45%, transparent);
-  color: var(--orbit-attention);
-}
-
-[data-hud-shell] [data-notch-handle] {
-  flex: 1;
-  gap: 0.375rem;
-  min-width: 0;
+  padding-inline-end: 0.125rem;
+  justify-content: center;
   height: 100%;
-  padding-inline: 5px;
-  border-radius: inherit;
-  color: inherit;
+  border-radius: var(--portal-radius-round) !important;
 }
 
-[data-hud-shell] :is([data-notch-handle], [data-orbit-settings]):focus-visible {
-  outline-offset: -2px;
-}
-
+[data-hud-shell] [data-notch-handle] { gap: 0.375rem; }
+[data-hud-shell] [data-skydive-dock='tucked'] [data-notch-handle] { width: 100%; height: 100%; }
+[data-hud-shell] [data-notch-handle]:focus-visible { outline-offset: -2px; }
 [data-hud-shell] [data-orbit-label] {
-  max-width: 12rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-[data-hud-shell] [data-orbit-settings] {
+[data-hud-shell] [data-orbit-dot] {
   flex: none;
-  margin-inline-end: 4px;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  background: var(--ui-text-tertiary);
   border-radius: var(--portal-radius-round);
 }
 
-[data-orbit-popover] {
-  display: grid;
-  gap: 0.5rem;
-  border: 1px solid var(--portal-stroke-floating, var(--ui-stroke-secondary));
-  border-radius: var(--portal-radius-panel);
-  background: var(--portal-surface-elevated, var(--ui-bg-elevated));
-  box-shadow: var(--portal-shadow-floating);
+[data-hud-shell] [data-orbit-state='listening'] [data-orbit-dot] { background: var(--ui-status-success); }
+[data-hud-shell] [data-orbit-state='working'] [data-orbit-dot] { background: var(--ui-accent); }
+[data-hud-shell] [data-orbit-state='awaiting'] [data-orbit-dot] { background: var(--ui-status-warning); }
+
+[data-orbit-actions] { display: flex; align-items: center; gap: 0.25rem; flex-wrap: wrap; justify-content: flex-end; }
+[data-orbit-compact] [data-skydive-dock='tucked'] { flex: 1; min-width: 0; height: 100%; }
+[data-orbit-peek]:not(:focus-within) .composer-input-row { opacity: 0.75; }
+[data-orbit-reply] {
+  border-top: 1px solid var(--orbit-stroke);
+  padding-block-start: 0.375rem;
+  animation: orbit-reveal var(--portal-motion-tab) ease-out both;
 }
 
-[data-orbit-popover] label {
-  display: grid;
-  gap: 0.25rem;
-  min-width: 0;
-  font-size: var(--portal-type-meta-size);
-}
+[data-orbit-reply-body] { min-width: 0; overflow-wrap: anywhere; font-size: var(--portal-type-meta-size); }
+[data-orbit-reply-body] p { margin: 0; }
+[data-orbit-stage] { max-height: 7rem; overflow: auto; }
 
-[data-orbit-wave] {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  color: var(--portal-text-brand, var(--ui-accent));
-}
-
-[data-orbit-wave] i {
-  width: 2px;
-  height: 7px;
-  border-radius: var(--portal-radius-round);
-  background: currentColor;
-  animation: orbit-listen var(--portal-motion-spin) var(--orbit-ease) infinite alternate;
-}
-
-[data-orbit-wave] i:nth-child(2) { height: 12px; animation-delay: -270ms; }
-[data-orbit-wave] i:nth-child(3) { animation-delay: -540ms; }
-
-@keyframes orbit-listen {
-  from { transform: scaleY(0.5); }
-  to { transform: scaleY(1); }
-}
-
-[data-orbit-stop] {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--portal-radius-chip);
-  background: currentColor;
-  opacity: 0.45;
+@keyframes orbit-reveal {
+  from { opacity: 0; transform: translateY(-0.1875rem); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is([data-skydive-dock], [data-orbit-wave] i, [data-orbit-popover]) {
-    animation: none !important;
-    transition: none !important;
-  }
-  [data-hud-shell] {
-    --hud-reveal: 0ms !important;
-    --hud-collapse: 0ms !important;
-    --hud-fade: 0ms !important;
-    --hud-dim: 0ms !important;
-  }
+  [data-hud-shell] [data-slot='composer-surface'], [data-orbit-reply] { animation: none; }
 }
 
-/* Keep the ordinary chat transcript, including streamed answers and approvals. */
-[data-hud-shell] [data-slot='aui_voice-spoken-lines'] {
-  display: none;
-}
-
-
-/* The Wayland compositor owns the drag. A grip above the buttons leaves their click targets intact. */
-[data-hud-shell] [data-skydive-dock].orbit-native-drag {
+/* The Wayland compositor owns the drag; its grip is separate from buttons. */
+[data-hud-shell] .orbit-native-drag {
   position: relative;
   padding-top: 10px;
   -webkit-app-region: drag;
 }
 
-[data-hud-shell] [data-skydive-dock].orbit-native-drag::before {
-  top: 3px;
-  width: min(24px, 60%);
+[data-hud-shell] .hud-native-drag :is(button, input, [contenteditable]) { -webkit-app-region: no-drag; }
+
+.hud-native-drag::before {
+  content: '';
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 40px;
+  height: 4px;
+  border-radius: var(--portal-radius-round);
+  background: color-mix(in srgb, var(--ui-text-tertiary) 55%, transparent);
+  pointer-events: none;
+}
+
+[data-hud-shell] [data-hud-resize] {
+  position: absolute;
+  z-index: var(--portal-layer-stage-overlay);
+  pointer-events: none;
+  touch-action: none;
+}
+
+[data-hud-shell]:focus-within [data-hud-resize],
+[data-hud-shell][data-hud-input='solid'] [data-hud-resize],
+[data-hud-shell] [data-hud-resize][data-hud-grabbing] {
+  pointer-events: auto;
+}
+
+[data-hud-shell] [data-hud-resize='n'] {
+  top: 0;
+  right: 1.25rem;
+  left: 1.25rem;
+  height: 0.625rem;
+  cursor: ns-resize;
+}
+
+[data-hud-shell] [data-hud-resize='e'] {
+  top: 1.25rem;
+  right: 0;
+  bottom: 1.25rem;
+  width: 0.625rem;
+  cursor: ew-resize;
+}
+
+[data-hud-shell] [data-hud-resize='s'] {
+  right: 1.25rem;
+  bottom: 0;
+  left: 1.25rem;
+  height: 0.625rem;
+  cursor: ns-resize;
+}
+
+[data-hud-shell] [data-hud-resize='w'] {
+  top: 1.25rem;
+  bottom: 1.25rem;
+  left: 0;
+  width: 0.625rem;
+  cursor: ew-resize;
+}
+
+[data-hud-shell] [data-hud-resize='ne'],
+[data-hud-shell] [data-hud-resize='se'],
+[data-hud-shell] [data-hud-resize='sw'],
+[data-hud-shell] [data-hud-resize='nw'] {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+[data-hud-shell] [data-hud-resize='ne'] {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+
+[data-hud-shell] [data-hud-resize='se'] {
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+}
+
+[data-hud-shell] [data-hud-resize='sw'] {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+
+[data-hud-shell] [data-hud-resize='nw'] {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+
+html[data-hud-window] [data-slot='dropdown-menu-content'] [class*='max-h-'],
+html[data-hud-window] [data-slot='popover-content'] [class*='max-h-'] {
+  max-height: max(5rem, calc(100dvh - 9rem)) !important;
+}
+
+/* The menu panels themselves: never taller than the window minus the bar.
+   Portalled out of the shell, they must still take the pointer — the HUD
+   defaults to none and a right-click menu that cannot be clicked is dead. */
+html[data-hud-window] [data-slot='dropdown-menu-content'],
+html[data-hud-window] [data-slot='popover-content'] {
+  max-height: calc(100dvh - 4.5rem) !important;
+  overflow-y: auto;
+  pointer-events: auto;
 }

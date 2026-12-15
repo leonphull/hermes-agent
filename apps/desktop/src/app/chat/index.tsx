@@ -29,6 +29,7 @@ import { parkQueuedPrompts } from '@/store/composer-queue'
 import { $introSplash } from '@/store/intro-splash'
 import { $activeGatewayProfile, $gatewaySwapTarget, $hydrationSyncProfile } from '@/store/profile'
 import { $profileSwitchFailure } from '@/store/profile-switch-state'
+import { $activeSessionAwaitingInput } from '@/store/prompts'
 import {
   $connection,
   $contextSuggestions,
@@ -47,7 +48,7 @@ import { $focusedStoredSessionId } from '@/store/session-focus'
 import { $sessionStates, sessionTileDelegate } from '@/store/session-states'
 import { usePortalShell } from '@/store/shell-variant'
 import { $transcriptTailBySessionId, transcriptTailState } from '@/store/transcript-tail'
-import { isAuxiliaryWindow } from '@/store/windows'
+import { isAuxiliaryWindow, isHudWindow } from '@/store/windows'
 
 import { ChatDiscovery } from '../discovery/chat-discovery'
 import { useIntroUnlessHeld } from '../discovery/held-exchange'
@@ -744,7 +745,7 @@ const ChatViewContent = memo(function ChatViewContent({
           data-slot="composer-bounds"
           {...dropHandlers}
         >
-          <Thread
+          <DesktopThread
             clampToComposer={showChatBar}
             cwd={currentCwd}
             gateway={gateway}
@@ -816,3 +817,11 @@ const ChatViewContent = memo(function ChatViewContent({
     </div>
   )
 })
+
+/** Orbit shows only live approvals and questions; replies use the short card. */
+function OrbitBlockingThread(props: React.ComponentProps<typeof Thread>) {
+  const awaiting = useStore($activeSessionAwaitingInput)
+  return awaiting ? <Thread {...props} /> : null
+}
+
+const DesktopThread = isHudWindow() ? OrbitBlockingThread : Thread

@@ -168,6 +168,13 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       ipcRenderer.on('hermes:hud:expand', listener)
       return () => ipcRenderer.removeListener('hermes:hud:expand', listener)
     },
+    pick: () => ipcRenderer.invoke('hermes:hud:pick'),
+    onStageCard: callback => {
+      const channel = 'hermes:hud:stage-card'
+      const listener = (_event: Electron.IpcRendererEvent, card: Parameters<typeof callback>[0]) => callback(card)
+      ipcRenderer.on(channel, listener)
+      return () => ipcRenderer.removeListener(channel, listener)
+    },
     readPointedPick: () => ipcRenderer.invoke('hermes:hud:read-pointed-pick'),
     ackPointedPick: id => ipcRenderer.invoke('hermes:hud:ack-pointed-pick', id),
     onPointedPick: callback => {
@@ -218,15 +225,6 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       ipcRenderer.on('hermes:hud:cursor', listener)
 
       return () => ipcRenderer.removeListener('hermes:hud:cursor', listener)
-    },
-    // Main's game-overlay watch: whether a fullscreen app (a game) is under
-    // the HUD, so the renderer can step back to the low-opacity overlay
-    // treatment while one owns the screen.
-    onGameOverlay: callback => {
-      const listener = (_event, state) => callback(state)
-      ipcRenderer.on('hermes:hud:game-overlay', listener)
-
-      return () => ipcRenderer.removeListener('hermes:hud:game-overlay', listener)
     }
   },
   hudModifier: {

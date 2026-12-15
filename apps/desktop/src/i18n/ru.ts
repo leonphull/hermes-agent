@@ -2,6 +2,7 @@
 import { defineFieldCopy } from '@/app/settings/field-copy'
 
 import { defineLocale, type TranslationOverrides } from './define-locale'
+import { orbitTranslations } from './orbit'
 import { portalComposerCopy } from './portal-composer-copy'
 import { ruApproval } from './ru_approval'
 import { ruBoot } from './ru_boot'
@@ -34,6 +35,7 @@ import { ruUpdateWait } from './ru_update_wait'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const ruOverrides = {
+  orbit: orbitTranslations('ru'),
   githubPrLink: {
     stateMerged: 'Слит',
     stateOpen: 'Открыт',

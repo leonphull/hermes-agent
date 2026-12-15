@@ -1,7 +1,7 @@
 export const HUD_WIDTH = 620
 export const HUD_HEIGHT = 320
 export const HUD_BOTTOM_MARGIN = 72
-export const ORBIT_NOTCH_WIDTH = { rest: 36, listening: 158, working: 204, awaiting: 204 } as const
+export const ORBIT_NOTCH_WIDTH = { rest: 108, listening: 158, working: 204, awaiting: 204 } as const
 export type OrbitNotchMode = keyof typeof ORBIT_NOTCH_WIDTH
 
 export interface HudWorkArea {
@@ -9,6 +9,11 @@ export interface HudWorkArea {
   width: number
   x: number
   y: number
+}
+
+/** External displays normally have a 24-point menu bar, not a camera housing. */
+export function hasDisplayNotch(display: Pick<Electron.Display, 'bounds' | 'workArea'>): boolean {
+  return display.workArea.y - display.bounds.y > 28
 }
 
 /** Client placement uses global DIP coordinates, including negative display origins. */

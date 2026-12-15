@@ -91,6 +91,6 @@ test('normalizeHudResizeBounds rejects incomplete or non-finite native geometry'
 
 test('notch follows the work area on a raised secondary display and shrinks its native hit box', () => {
   const area = { x: -1280, y: -775, width: 1200, height: 750 }
-  assert.deepEqual(notchBounds(area, true), { x: -698, y: -775, width: 36, height: 36 })
+  assert.deepEqual(notchBounds(area, true), { x: -734, y: -775, width: 108, height: 36 })
   assert.deepEqual(notchBounds(area, false), { x: -990, y: -775, width: 620, height: 480 })
 })

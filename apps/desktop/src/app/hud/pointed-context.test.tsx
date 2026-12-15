@@ -8,6 +8,7 @@ import { $selectedStoredSessionId } from '@/store/session'
 import type { PointedPick } from '../../../electron/point-and-chat'
 
 import { HudShell } from './hud-shell'
+import { OrbitActions } from './orbit-actions'
 import { HudComposerChrome, usePointedComposer } from './pointed-context'
 
 vi.mock('../contrib/wiring', () => ({
@@ -19,7 +20,10 @@ vi.mock('../contrib/wiring', () => ({
       onRemoveAttachment: undefined,
       target: 'main'
     })
-    return <HudComposerChrome hudMode pointed={pointed} />
+    return <>
+      <HudComposerChrome hudMode pointed={pointed} />
+      <OrbitActions busy={false} canSubmit={false} conversationActive={false} disabled={false} hasComposerPayload={false} onListen={vi.fn()} onStopRun={vi.fn()} onStopVoice={vi.fn()} voiceStatus="idle" />
+    </>
   }
 }))
 
@@ -184,7 +188,7 @@ describe('Pointed HUD', () => {
     await act(async () => saves.forEach(save => save.finish(true)))
   })
 
-  it('holds the transcript across blur when pinned and hands off the exact active session', async () => {
+  it('hands off the exact active session without a pinned transcript', async () => {
     vi.stubGlobal(
       'ResizeObserver',
       class {
@@ -214,15 +218,9 @@ describe('Pointed HUD', () => {
     act(() => expand())
     expect(container.querySelector('[data-notch-tucked]')).toBeNull()
     expect(setTucked).toHaveBeenCalledExactlyOnceWith(true)
-    const pin = screen.getByRole('button', { name: 'Pin HUD' })
-    fireEvent.click(pin)
-    fireEvent.blur(window)
-    expect(pin.getAttribute('aria-pressed')).toBe('true')
-    expect(container.querySelector('[data-hud-shell]')?.hasAttribute('data-hud-held')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Pin HUD' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Open in Chat' }))
     expect(api.openInChat).toHaveBeenCalledExactlyOnceWith('stored-session-42')
-    fireEvent.click(pin)
-    expect(container.querySelector('[data-hud-shell]')?.hasAttribute('data-hud-held')).toBe(false)
   })
 
   it('supports Multi-Pick with individually removable items and per-pick attachment cleanup', async () => {

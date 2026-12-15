@@ -24,6 +24,8 @@ export interface CuaPoint {
   x: number
   y: number
   clicking?: boolean
+  action?: string
+  visualExpiresAt?: number
 }
 
 export interface CuaControlSnapshot {

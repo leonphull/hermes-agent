@@ -12,16 +12,17 @@ function svgEl(tag: string, attrs: Record<string, string | number>): SVGElement 
   return el
 }
 
-function appendLabel(container: HTMLElement, text: string, x: number, y: number, color: string) {
+function appendLabel(container: HTMLElement, text: string, x: number, y: number, color: string, actionPill = false) {
   const pill = document.createElement('div')
-  pill.className = 'item-label'
+  pill.className = actionPill ? 'item-label agent-cursor-pill' : 'item-label'
   pill.textContent = text
   pill.style.borderColor = color
   container.appendChild(pill)
-  const left = Math.max(8, Math.min(x - pill.offsetWidth / 2, innerWidth - pill.offsetWidth - 8))
-  const top = Math.max(8, Math.min(y - pill.offsetHeight - 10, innerHeight - pill.offsetHeight - 8))
+  const left = Math.max(8, Math.min(actionPill ? x : x - pill.offsetWidth / 2, innerWidth - pill.offsetWidth - 8))
+  const top = Math.max(8, Math.min(actionPill ? y : y - pill.offsetHeight - 10, innerHeight - pill.offsetHeight - 8))
   pill.style.left = `${left}px`
   pill.style.top = `${top}px`
+  return pill
 }
 
 function renderCursorItem(
@@ -43,16 +44,18 @@ function renderCursorItem(
     )
   }
   const wrap = document.createElement('div')
-  wrap.className = item.clicking ? 'agent-cursor clicking' : 'agent-cursor'
+  wrap.className = ['agent-cursor', item.clicking && 'clicking', item.visualExpiresAt && 'live'].filter(Boolean).join(' ')
+  const fadeDelay = Math.max(0, (item.visualExpiresAt ?? Date.now()) - Date.now())
+  wrap.style.animationDelay = `${fadeDelay}ms`
   wrap.style.transitionDuration = `${item.transitionMs}ms`
-  wrap.style.transform = `translate3d(${item.fromX - 6}px, ${item.fromY - 4}px, 0)`
-  const ptr = svgEl('svg', { viewBox: '0 0 36 36', width: 38, height: 38, fill: 'none' })
+  wrap.style.transform = `translate3d(${item.fromX - 10}px, ${item.fromY - 6}px, 0)`
+  const ptr = svgEl('svg', { viewBox: '0 0 36 36', width: 52, height: 52, fill: 'none' })
   ptr.appendChild(
     svgEl('path', {
       d: 'M7 4L28 17.5L18.2 19.6L14.3 29.5L7 4Z',
-      fill: '#0d0f15',
-      stroke: item.color,
-      'stroke-width': 2.5,
+      fill: item.isLiveCursor ? item.color : '#0d0f15',
+      stroke: item.isLiveCursor ? '#101218' : item.color,
+      'stroke-width': 3,
       'stroke-linejoin': 'round'
     })
   )
@@ -61,7 +64,7 @@ function renderCursorItem(
   labels.appendChild(wrap)
   if (item.fromX !== item.x || item.fromY !== item.y) {
     const move = () => {
-      wrap.style.transform = `translate3d(${item.x - 6}px, ${item.y - 4}px, 0)`
+      wrap.style.transform = `translate3d(${item.x - 10}px, ${item.y - 6}px, 0)`
     }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       wrap.style.transitionDuration = '0ms'
@@ -73,7 +76,8 @@ function renderCursorItem(
     }
   }
   if (item.label) {
-    appendLabel(labels, item.label, item.x + 14, item.y - 6, item.color)
+    const label = appendLabel(labels, item.label, item.x + 28, item.y + 21, item.color, item.isLiveCursor)
+    label.style.animationDelay = `${fadeDelay}ms`
   }
 }
 

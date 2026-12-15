@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 const { on, handle } = vi.hoisted(() => ({ on: vi.fn(), handle: vi.fn() }))
 vi.mock('electron', () => ({
   ipcMain: { on, handle },
-  screen: { getDisplayMatching: () => ({ workArea: { x: -1200, y: 20, width: 1200, height: 900 } }) }
+  screen: { getDisplayMatching: () => ({ bounds: { x: -1200, y: -10, width: 1200, height: 930 }, workArea: { x: -1200, y: 20, width: 1200, height: 900 } }) }
 }))
 
 import { registerHudIpc } from './hud-ipc'
@@ -22,17 +22,18 @@ function makeHud(platform: NodeJS.Platform) {
     setIgnoreMouseEvents: vi.fn(),
     webContents: { mainFrame: {} }
   }
+  const startOrbitPicker = vi.fn()
   registerHudIpc({
     isMac: platform === 'darwin',
     platform,
     getTranslucencyState: vi.fn(),
     getHudWindow: () => win as unknown as BrowserWindow,
-    openHudWindow: vi.fn(), closeHudWindow: vi.fn(), resetHudLayout: vi.fn(), setHudSessionId: vi.fn()
+    startOrbitPicker, openHudWindow: vi.fn(), closeHudWindow: vi.fn(), resetHudLayout: vi.fn(), setHudSessionId: vi.fn()
   })
   const event = { sender: win.webContents, senderFrame: win.webContents.mainFrame }
   const invoke = handle.mock.calls.find(([channel]) => channel === 'hermes:hud:tuck')![1]
   const ignore = on.mock.calls.find(([channel]) => channel === 'hermes:hud:ignore-mouse')![1]
-  return { win, invoke, ignore, event }
+  return { win, invoke, ignore, event, startOrbitPicker }
 }
 
 afterEach(() => {
@@ -51,12 +52,12 @@ it.each([
   const { win, invoke, ignore, event } = makeHud(platform)
   expect(invoke({ ...event, senderFrame: {} }, true, 'rest')).toBe(false)
   expect(invoke(event, true, 'invalid')).toBe(false)
-  for (const [mode, width] of [['rest', 36], ['listening', 158], ['working', 204], ['awaiting', 204]] as const) {
+  for (const [mode, width] of [['rest', 108], ['listening', 158], ['working', 204], ['awaiting', 204]] as const) {
     expect(invoke(event, true, mode)).toBe(placed)
     if (placed) {
       expect(win.getBounds()).toEqual({
-        x: session === 'wayland' ? original.x : -1200 + (1200 - width) / 2,
-        y: session === 'wayland' ? original.y : 20, width, height: 36
+        x: session === 'wayland' ? original.x : (platform === 'darwin' ? -600 : original.x + original.width / 2) - width / 2,
+        y: platform === 'darwin' ? 20 : original.y, width, height: 36
       })
     }
   }
@@ -73,4 +74,16 @@ it.each([
   } else {
     expect(win.setBounds).not.toHaveBeenCalled()
   }
+})
+
+it('only starts explicit picking from the expanded HUD main frame', () => {
+  const { event, invoke, startOrbitPicker } = makeHud('win32')
+  const pick = handle.mock.calls.find(([channel]) => channel === 'hermes:hud:pick')![1]
+  expect(pick({ ...event, senderFrame: {} })).toBe(false)
+  expect(startOrbitPicker).not.toHaveBeenCalled()
+  expect(pick(event)).toBe(true)
+  expect(startOrbitPicker).toHaveBeenCalledOnce()
+  expect(invoke(event, true)).toBe(true)
+  expect(pick(event)).toBe(false)
+  expect(startOrbitPicker).toHaveBeenCalledOnce()
 })

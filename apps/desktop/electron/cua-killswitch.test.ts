@@ -363,11 +363,11 @@ describe('CuaKillSwitchController live agent cursor wiring', () => {
       ctrl.applySafety('start')
       fs.writeFileSync(
         path.join(dir, 'cua-pointer.json'),
-        JSON.stringify({ clicking: true, expiresAt: now + 200, seq: 'seq-1', x: 420, y: 310 })
+        JSON.stringify({ clicking: true, expiresAt: now + 200, visual_expires_at: now + 3200, seq: 'seq-1', x: 420, y: 310 })
       )
       now += 50
       vi.advanceTimersByTime(50)
-      expect(events).toContainEqual({ clicking: true, x: 420, y: 310 })
+      expect(events).toContainEqual({ clicking: true, x: 420, y: 310, visualExpiresAt: 13_200 })
       ctrl.applySafety('pause')
       expect(events.at(-1)).toBeNull()
     } finally {
@@ -403,7 +403,7 @@ describe('CuaKillSwitchController window-scoped global cursor fallback', () => {
       cursorPos = { x: 880, y: 420 }
       now += 50
       vi.advanceTimersByTime(50)
-      expect(events).toContainEqual({ clicking: true, x: 880, y: 420 })
+      expect(events).toContainEqual({ clicking: true, x: 880, y: 420, visualExpiresAt: 22_400 })
     } finally {
       ctrl.dispose()
       vi.useRealTimers()
@@ -437,7 +437,7 @@ describe('CuaKillSwitchController single-emission and window-scoped CLI click in
       cursorPos = { x: 500, y: 300 }
       now += 50
       vi.advanceTimersByTime(50)
-      expect(events).toEqual([{ clicking: true, x: 500, y: 300 }])
+      expect(events).toEqual([{ clicking: true, x: 500, y: 300, visualExpiresAt: 32_400 }])
 
       // Window-scoped CLI click (point=null, clicking=true) emits clicking:true at global cursor landing
       events.length = 0

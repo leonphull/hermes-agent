@@ -267,7 +267,7 @@ describe('Orbit office voice: renderer ingress and rapid input', () => {
     await act(async () => {
       await Promise.all([result.current.input.submit('Typed price question'), push('Hey Alfred, was ist mit Versand?')])
     })
-    expect(onSubmit.mock.calls).toEqual([['Typed price question', undefined], ['was ist mit Versand?', { voiceTurn: true }]])
+    expect(onSubmit.mock.calls).toEqual([['Typed price question', { agentNote: expect.stringContaining('<orbit_response>') }], ['was ist mit Versand?', { agentNote: expect.stringContaining('<orbit_response>'), voiceTurn: true }]])
   })
 
   it('serializes competing text and voice configuration writes in gesture order', async () => {

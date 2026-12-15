@@ -1,11 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { Codicon } from '@/components/ui/codicon'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { isSlashCommandText } from '@/lib/chat-runtime'
 import { dataUrlToBlob } from '@/lib/embedded-images'
-import { ExternalLink as IconExternalLink, Pin as IconPin, X as IconX } from '@/lib/icons'
+import { X as IconX } from '@/lib/icons'
 import { $selectedStoredSessionId } from '@/store/session'
 
 import {
@@ -17,11 +18,9 @@ import {
   type PointedPick
 } from '../../../electron/point-and-chat'
 import type { ComposerTarget } from '../chat/composer/focus'
-import type { useComposerVoice } from '../chat/composer/hooks/use-composer-voice'
 import type { ChatBarProps } from '../chat/composer/types'
 
-import type { HudDisplayCard, HudVoicePhase } from './fast-voice-pipeline'
-import { HudVoiceIndicator } from './voice-indicator'
+import type { OrbitVisualState } from './skydive-voice-orb'
 
 interface PickEntry {
   key: number
@@ -30,14 +29,16 @@ interface PickEntry {
 
 const HudControls = createContext<{
   expand: () => void
-  pinned: boolean
-  togglePin: () => void
+  tuck?: () => void
+  tuckDisabled?: boolean
+  visualState?: OrbitVisualState
   openInChat: () => void
   openPanel?: boolean
 } | null>(null)
 
 export const HudControlsProvider = HudControls.Provider
-export const useOrbitOpenPanel = () => useContext(HudControls)?.openPanel
+export const useHudControls = () => useContext(HudControls)
+export const useOrbitOpenPanel = () => useHudControls()?.openPanel
 
 function pickSummary(pick: PointedPick): string {
   const context = pick.context
@@ -236,65 +237,6 @@ export function usePointedComposer({
   }
 }
 
-interface HudVoiceControls {
-  active: boolean
-  listening: boolean
-  autoSpeak: boolean
-  disabled: boolean
-  end: () => void
-  start: () => void
-  toggleSpeech: () => void
-}
-
-export function hudVoiceControls(
-  voice: ReturnType<typeof useComposerVoice>,
-  autoSpeak: boolean,
-  disabled: boolean
-): HudVoiceControls {
-  return {
-    active: voice.voiceConversationActive,
-    listening: voice.voiceConversationActive && voice.conversation.status === 'listening',
-    autoSpeak,
-    disabled: disabled || voice.voiceStatus !== 'idle',
-    end: voice.endConversation,
-    start: voice.startConversation,
-    toggleSpeech: voice.handleToggleAutoSpeak
-  }
-}
-
-function HudVoiceActions({ voice }: { voice: HudVoiceControls }) {
-  const { t } = useI18n()
-  const copy = t.settings.orbit
-
-  return (
-    <>
-      <Button
-        aria-pressed={voice.autoSpeak}
-        disabled={voice.active || voice.disabled}
-        onClick={voice.toggleSpeech}
-        size="xs"
-        type="button"
-        variant={voice.autoSpeak ? 'secondary' : 'ghost'}
-      >
-        {t.composer.speakReplies}
-      </Button>
-      <Button
-        aria-label={voice.listening ? `${copy.listening} · ${t.composer.endConversation}` : voice.active ? t.composer.endConversation : copy.listen}
-        aria-pressed={voice.active}
-        data-hud-call={voice.active ? 'active' : 'idle'}
-        disabled={!voice.active && voice.disabled}
-        onClick={voice.active ? voice.end : voice.start}
-        size="xs"
-        type="button"
-        variant={voice.active ? 'secondary' : 'ghost'}
-      >
-        {voice.listening && <span aria-hidden className="size-2 rounded-full bg-emerald-500 motion-safe:animate-pulse" />}
-        {voice.active ? (voice.listening ? copy.listening : t.composer.endConversation) : copy.listen}
-      </Button>
-    </>
-  )
-}
-
 const isPermissionIssue = (issue: PointedPick['issue']) => issue === 'accessibility' || issue === 'screen-permission'
 
 function requestPointedPermission(issue: PointedPick['issue']) {
@@ -307,26 +249,12 @@ function requestPointedPermission(issue: PointedPick['issue']) {
   }
 }
 
-export function HudComposerChrome({
-  hudMode,
-  onDismissVoiceCard,
-  onStopVoice,
-  pointed,
-  voice,
-  voiceCard,
-  voicePhase = 'idle'
-}: {
-  voice?: HudVoiceControls
+export function HudComposerChrome({ hudMode, pointed }: {
   hudMode: boolean
-  onDismissVoiceCard?: () => void
-  onStopVoice?: () => void
   pointed: ReturnType<typeof usePointedComposer>
-  voiceCard?: HudDisplayCard | null
-  voicePhase?: HudVoicePhase
 }) {
-  const hud = useContext(HudControls)
   const { t } = useI18n()
-  if (!hudMode || !hud) {
+  if (!hudMode || !pointed.pick) {
     return null
   }
 
@@ -344,35 +272,33 @@ export function HudComposerChrome({
           : primaryIssue === 'unavailable'
             ? copy.unavailable
             : null
+  // Ask is the default. Forwarding a window handle stays one explicit, opt-in toggle.
+  const pickControls = (
+    <>
+      {hasActTarget && (
+        <Tip label={copy.actTarget} placement="control">
+          <Button
+            aria-label={copy.act}
+            aria-pressed={mode === 'act'}
+            onClick={() => setMode(mode === 'act' ? 'ask' : 'act')}
+            size="icon-xs"
+            type="button"
+            variant={mode === 'act' ? 'secondary' : 'ghost'}
+          >
+            <Codicon name="play" />
+          </Button>
+        </Tip>
+      )}
+      <Tip label={copy.clearContext} placement="control">
+        <Button aria-label={copy.clearContext} onClick={clear} size="icon-xs" type="button" variant="ghost">
+          <IconX aria-hidden />
+        </Button>
+      </Tip>
+    </>
+  )
 
   return (
     <div className="flex min-w-0 flex-col gap-1" data-hud-composer-chrome>
-      <div className="flex flex-wrap items-center justify-between gap-1">
-        <HudVoiceIndicator
-          displayCard={voiceCard}
-          onDismissCard={onDismissVoiceCard}
-          onStop={onStopVoice}
-          phase={voicePhase}
-        />
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
-          {voice && <HudVoiceActions voice={voice} />}
-          <Tip label={copy.pin} placement="control">
-            <Button
-              aria-label={copy.pin}
-              aria-pressed={hud.pinned}
-              onClick={hud.togglePin}
-              size="icon-sm"
-              type="button"
-              variant={hud.pinned ? 'secondary' : 'ghost'}
-            >
-              <IconPin aria-hidden />
-            </Button>
-          </Tip>
-          <Button onClick={hud.openInChat} size="sm" type="button" variant="secondary">
-            <IconExternalLink aria-hidden /> {copy.openInChat}
-          </Button>
-        </div>
-      </div>
       {pick && (
         <div className="min-w-0 rounded-md bg-muted px-2 py-1 text-xs" data-pointed-context>
           {picks.length === 1 ? (
@@ -381,38 +307,7 @@ export function HudComposerChrome({
               <span className="min-w-0 flex-1 truncate" title={pickSummary(pick) || copy.region}>
                 {pickSummary(pick) || copy.region}
               </span>
-              <Button
-                aria-pressed={mode === 'ask'}
-                onClick={() => setMode('ask')}
-                size="xs"
-                type="button"
-                variant={mode === 'ask' ? 'secondary' : 'ghost'}
-              >
-                {copy.ask}
-              </Button>
-              <Tip label={copy.actTarget} placement="control">
-                <Button
-                  aria-pressed={mode === 'act'}
-                  disabled={!hasActTarget}
-                  onClick={() => setMode('act')}
-                  size="xs"
-                  type="button"
-                  variant={mode === 'act' ? 'secondary' : 'ghost'}
-                >
-                  {copy.act}
-                </Button>
-              </Tip>
-              <Tip label={copy.clearContext} placement="control">
-                <Button
-                  aria-label={copy.clearContext}
-                  onClick={clear}
-                  size="icon-xs"
-                  type="button"
-                  variant="ghost"
-                >
-                  <IconX aria-hidden />
-                </Button>
-              </Tip>
+              {pickControls}
             </div>
           ) : (
             <div className="flex min-w-0 flex-col gap-1">
@@ -420,38 +315,7 @@ export function HudComposerChrome({
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {copy.context} ({picks.length})
                 </span>
-                <Button
-                  aria-pressed={mode === 'ask'}
-                  onClick={() => setMode('ask')}
-                  size="xs"
-                  type="button"
-                  variant={mode === 'ask' ? 'secondary' : 'ghost'}
-                >
-                  {copy.ask}
-                </Button>
-                <Tip label={copy.actTarget} placement="control">
-                  <Button
-                    aria-pressed={mode === 'act'}
-                    disabled={!hasActTarget}
-                    onClick={() => setMode('act')}
-                    size="xs"
-                    type="button"
-                    variant={mode === 'act' ? 'secondary' : 'ghost'}
-                  >
-                    {copy.act}
-                  </Button>
-                </Tip>
-                <Tip label={copy.clearContext} placement="control">
-                  <Button
-                    aria-label={copy.clearContext}
-                    onClick={clear}
-                    size="icon-xs"
-                    type="button"
-                    variant="ghost"
-                  >
-                    <IconX aria-hidden />
-                  </Button>
-                </Tip>
+                {pickControls}
               </div>
               <div className="flex min-w-0 flex-col gap-0.5">
                 {picks.map((item, index) => {

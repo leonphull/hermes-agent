@@ -90,10 +90,10 @@ it.each([false, true])('uses cursor duration and respects reduced motion (%s)', 
     transitionMs: 700, clicking: false, color: '#123456', label: '' }], caption: '' })
   const cursor = document.querySelector<HTMLElement>('.agent-cursor')!
   expect(cursor.style.transitionDuration).toBe(reduced ? '0ms' : '700ms')
-  expect(cursor.style.transform).toBe(reduced ? 'translate3d(94px, 196px, 0)' : 'translate3d(4px, 16px, 0)')
+  expect(cursor.style.transform).toBe(reduced ? 'translate3d(90px, 194px, 0)' : 'translate3d(0px, 14px, 0)')
   expect(frames).toHaveLength(reduced ? 0 : 1)
   frames.forEach(callback => callback(0))
-  expect(cursor.style.transform).toBe('translate3d(94px, 196px, 0)')
+  expect(cursor.style.transform).toBe('translate3d(90px, 194px, 0)')
   vi.unstubAllGlobals()
 })
 

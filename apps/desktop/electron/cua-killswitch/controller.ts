@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { CuaKillSwitch, type CuaPoint, type CuaSafetyAction } from '../cua-killswitch'
+import { type OrbitCursorReceipt, orbitPointerAppearance } from '../orbit-pointer-receipt'
 
 export interface CuaKillSwitchControllerDeps {
   hermesHome: string
@@ -25,7 +26,7 @@ export class CuaKillSwitchController {
   private expectedMotion: { point: CuaPoint | null; expiresAt: number } | null = null
   private localReceipt = 0
   private lastPointerSeq: string | null = null
-  private pendingOpaquePointer: { clicking: boolean } | null = null
+  private pendingOpaquePointer: OrbitCursorReceipt | null = null
   private lastCursor: CuaPoint | null = null
   private readonly now: () => number
 
@@ -66,7 +67,7 @@ export class CuaKillSwitchController {
       }
     } else if (action === 'finish') {
       this.machine.finishActivity()
-      this.deps.onAgentPointer?.(null)
+      // A completed action gets its visual hold; pause, stop and reset clear immediately.
     } else {
       if ((action === 'pause' || action === 'stop') && this.machine.getSnapshot().status === 'idle') {
         this.machine.startActivity()
@@ -126,13 +127,14 @@ export class CuaKillSwitchController {
   private localPointerGrace(now: number): number {
     try {
       const value = JSON.parse(fs.readFileSync(path.join(this.deps.hermesHome, 'cua-pointer.json'), 'utf8'))
-      const expiresAt = value?.expiresAt
+      const expiresAt = value?.expires_at ?? value?.expiresAt
       // A receipt cannot disable takeover detection indefinitely.
       const valid = typeof expiresAt === 'number' && expiresAt > now && expiresAt <= now + 250 ? expiresAt : 0
       if (valid > 0) {
         const seq = typeof value?.seq === 'string' && value.seq ? value.seq : String(expiresAt)
         if (seq !== this.lastPointerSeq) {
           this.lastPointerSeq = seq
+          const appearance = orbitPointerAppearance(value, now)
           if (
             typeof value?.x === 'number' &&
             Number.isFinite(value.x) &&
@@ -142,11 +144,17 @@ export class CuaKillSwitchController {
             this.pendingOpaquePointer = null
             this.deps.onAgentPointer?.({
               clicking: value.clicking === true,
+              ...appearance,
               x: value.x,
               y: value.y
             })
           } else {
-            this.pendingOpaquePointer = { clicking: value?.clicking === true }
+            if (appearance.action && this.lastCursor) {
+              this.pendingOpaquePointer = null
+              this.deps.onAgentPointer?.({ x: this.lastCursor.x, y: this.lastCursor.y, ...appearance })
+            } else {
+              this.pendingOpaquePointer = appearance
+            }
           }
         }
       }
@@ -175,7 +183,7 @@ export class CuaKillSwitchController {
       if (this.pendingOpaquePointer) {
         const pending = this.pendingOpaquePointer
         this.pendingOpaquePointer = null
-        this.deps.onAgentPointer?.({ clicking: pending.clicking, x: point.x, y: point.y })
+        this.deps.onAgentPointer?.({ ...pending, x: point.x, y: point.y })
       }
     }
     const result = this.machine.recordUserMouseMove(point, { synthetic: Boolean(synthetic) })

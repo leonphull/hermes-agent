@@ -56,7 +56,7 @@ describe('HudShell resize-frame engagement gates', () => {
     })
   })
 
-  it('focus in the composer arms the typing gate the frame re-arms on', () => {
+  it('focus in the composer arms the resize frame', () => {
     const { container } = render(
       <MemoryRouter>
         <HudShell />
@@ -65,8 +65,7 @@ describe('HudShell resize-frame engagement gates', () => {
 
     const shell = shellOf(container)
 
-    // useHudGlass stamps data-hud-typing live from the :focus query — the
-    // same gate the frost and the scrim run on.
+    // The resize frame arms from the shell's :focus-within state.
     const composer = document.createElement('input')
 
     composer.setAttribute('data-slot', 'composer-rich-input')
@@ -76,7 +75,7 @@ describe('HudShell resize-frame engagement gates', () => {
       composer.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     })
 
-    expect(shell.hasAttribute('data-hud-typing')).toBe(true)
+    expect(shell.matches(':focus-within')).toBe(true)
   })
 
   it('a solid-input host keeps the frame live unconditionally', () => {

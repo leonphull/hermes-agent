@@ -12,6 +12,7 @@ interface Options {
   preferencesPath: string
   getIconPath: () => string | undefined
   restoreMainWindow: () => void
+  toggleOrbit?: () => void
   isQuittingForHandoff: () => boolean
   log: (message: string) => void
 }
@@ -187,6 +188,7 @@ export function createMinimizeToTray(options: Options) {
         tray.setContextMenu(
           Menu.buildFromTemplate([
             { label: 'Show Hermes', click: restore },
+            ...(options.toggleOrbit ? [{ label: 'Hermes Orbit', click: options.toggleOrbit }] : []),
             { type: 'separator' },
             // Do not bypass the ordinary active-work confirmation or teardown.
             { label: 'Quit Hermes', click: () => app.quit() }

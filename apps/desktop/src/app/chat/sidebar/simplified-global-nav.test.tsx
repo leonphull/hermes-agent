@@ -20,6 +20,7 @@ import {
   globalNavRubberWidth,
   setGlobalNavWidth
 } from '@/store/global-nav'
+import { $hudActive } from '@/store/hud'
 import { $inboxAvailable, $inboxUnreadCount } from '@/store/inbox'
 import { $sidebarOpen, setSidebarOpen } from '@/store/layout'
 import { $selectedStoredSessionId } from '@/store/session'
@@ -77,6 +78,25 @@ function mount(route = '/', page?: ReactNode) {
 
   return navigate
 }
+
+it('launches Orbit in one click and shows the active dot from native state', () => {
+  const open = vi.fn(async () => ({ ok: true }))
+  vi.stubGlobal('hermesDesktop', { hud: { open } })
+  try {
+    const navigate = mount()
+    const orbit = screen.getByRole('button', { name: 'Hermes Orbit' })
+    expect(orbit.querySelector('[data-slot="rail-alert"]')).toBeNull()
+    fireEvent.click(orbit)
+    expect(open).toHaveBeenCalledExactlyOnceWith()
+    expect(navigate).not.toHaveBeenCalled()
+    act(() => $hudActive.set(true))
+    expect(orbit.querySelector('[data-slot="rail-alert"]')).not.toBeNull()
+  } finally {
+    cleanup()
+    $hudActive.set(false)
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each([
   [en.profiles.title, '/profiles'],

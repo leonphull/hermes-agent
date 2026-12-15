@@ -4,7 +4,14 @@ import { StrictMode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../contrib/wiring', () => ({ WiredPane: () => null }))
+vi.mock('../contrib/wiring', async () => {
+  const { useHudControls } = await import('./pointed-context')
+  const { SkydiveVoiceOrb } = await import('./skydive-voice-orb')
+  return { WiredPane: function MockOrbitComposer() {
+    const hud = useHudControls()
+    return hud?.openPanel && hud.tuck ? <SkydiveVoiceOrb compactOrb={false} onToggleCompactOrb={hud.tuck} tuckDisabled={hud.tuckDisabled} visualState={hud.visualState ?? 'chat'} /> : null
+  } }
+})
 
 class ResizeObserverStub {
   observe() {}
@@ -17,45 +24,13 @@ import { resetCuaControl, startCuaActivity } from '@/store/cua-control'
 
 import { HudShell } from './hud-shell'
 
-const EDGE_POLL_MS = 300
-
-/** Count callbacks of the edge-measure poll only (the transcript band arms an
- *  unrelated 500ms mount probe), so the assertion is about this timer. */
-function countEdgePollFires(): { fires: number } {
-  const counter = { fires: 0 }
-  const real = window.setInterval.bind(window)
-
-  vi.spyOn(window, 'setInterval').mockImplementation(((cb: TimerHandler, ms?: number, ...rest: unknown[]) => {
-    if (typeof cb !== 'function' || ms !== EDGE_POLL_MS) {
-      return real(cb, ms, ...rest)
-    }
-
-    return real(
-      () => {
-        counter.fires += 1
-        cb()
-      },
-      ms,
-      ...rest
-    )
-  }) as typeof window.setInterval)
-
-  return counter
-}
-
-let visibility: DocumentVisibilityState = 'visible'
-let focused = true
-
-describe('HudShell edge poll', () => {
+describe('HudShell native compact state', () => {
   beforeEach(() => {
-    vi.useFakeTimers()
-    vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility)
-    vi.spyOn(document, 'hasFocus').mockImplementation(() => focused)
+    vi.spyOn(window.document, 'hasFocus').mockReturnValue(true)
   })
 
   afterEach(() => {
     cleanup()
-    vi.useRealTimers()
     vi.restoreAllMocks()
   })
 
@@ -93,9 +68,6 @@ describe('HudShell edge poll', () => {
     }
   })
 
-  // #88275: the window's screen position only moves while someone can see the
-  // window, so the 300ms edge poll must park while the document is hidden and
-  // run while it is viewed — an ungated interval keeps the idle renderer hot.
   it('untucks the native HUD window when CUA activity starts so CuaControlBar is never clipped', () => {
     const setTucked = vi.fn(async () => true)
     const previous = window.hermesDesktop
@@ -162,38 +134,4 @@ describe('HudShell edge poll', () => {
     }
   })
 
-  it('parks while the window is hidden and runs while it is viewed', async () => {
-    visibility = 'hidden'
-    focused = false
-    const hidden = countEdgePollFires()
-
-    render(
-      <MemoryRouter>
-        <HudShell />
-      </MemoryRouter>
-    )
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000)
-    })
-
-    expect(hidden.fires).toBe(0)
-
-    cleanup()
-    vi.mocked(window.setInterval).mockRestore()
-
-    visibility = 'visible'
-    focused = true
-    const viewed = countEdgePollFires()
-
-    render(
-      <MemoryRouter>
-        <HudShell />
-      </MemoryRouter>
-    )
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3_000)
-    })
-
-    expect(viewed.fires).toBeGreaterThan(0)
-  })
 })

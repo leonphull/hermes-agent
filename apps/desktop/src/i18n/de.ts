@@ -33,10 +33,12 @@ import { deUpdateChannel } from './de_update_channel'
 import { deUpdateWait } from './de_update_wait'
 import { defineLocale, type TranslationOverrides } from './define-locale'
 import { introDe } from './intro-de'
+import { orbitTranslations } from './orbit'
 import { portalComposerCopy } from './portal-composer-copy'
 import { simplifiedAgentsCopy } from './simplified-agents'
 
 export const deOverrides = {
+  orbit: orbitTranslations('de'),
   catalog: {
     searchCategories: 'Kategorien suchen',
     noCategoryMatches: (query: string) => `Keine Kategorien entsprechen „${query}“.`,

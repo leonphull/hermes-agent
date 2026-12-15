@@ -1,9 +1,11 @@
 import { useCallback } from 'react'
 
+import { isSlashCommandText } from '@/lib/chat-runtime'
 import type { BusyInputMode } from '@/store/busy-input-mode'
 import { clearQueuedPrompts } from '@/store/composer-queue'
 import { notify } from '@/store/notifications'
 
+import { ORBIT_REPLY_NOTE } from '../../../electron/point-and-chat'
 import type { ChatBarProps } from '../chat/composer/types'
 
 import { executeOrbitCommand } from './orbit-command-actions'
@@ -26,6 +28,13 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
   onBargeIn?: () => void
   onStop?: () => boolean | Promise<boolean>
 }) {
+  const submitTurn = useCallback<ChatBarProps['onSubmit']>((text, options) => {
+    if (!enabled || isSlashCommandText(text)) {
+      return onSubmit(text, options)
+    }
+    return onSubmit(text, { ...options, agentNote: (options?.agentNote ?? '') + ORBIT_REPLY_NOTE })
+  }, [enabled, onSubmit])
+
   const dispatch = useCallback(async (input: string | TranscriptEvent, options?: Parameters<ChatBarProps['onSubmit']>[1]) => {
     const typed = typeof input === 'string'
     const text = typed ? input : input.text
@@ -54,22 +63,23 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
       sessionId: () => sessionId,
       discardQueuedActions: () => clearQueuedPrompts(queueKey),
       // The composer's correction action captures the session's owner and recovers runtime IDs.
+      // A redirect becomes a visible user message, so the hidden Orbit note rides only on submits.
       redirect: onSteer ? (_id, text) => onSteer(text, 'interrupt') : undefined,
-      submit: async text => { accepted = await onSubmit(text, options) }
+      submit: async text => { accepted = await submitTurn(text, options) }
     })
     const decision = typeof input === 'string'
       ? await controller.handleTypedInput(input)
       : await controller.handleTranscript(input)
     return { accepted: accepted ?? (decision.route === 'session.redirect'), decision }
-  }, [agentNames, busy, enabled, onBargeIn, onSteer, onStop, onSubmit, queueKey, sessionId])
+  }, [agentNames, busy, enabled, onBargeIn, onSteer, onStop, onSubmit, queueKey, sessionId, submitTurn])
 
   const submit = useCallback<ChatBarProps['onSubmit']>(async (text, options) => {
     // Send attachments normally, but never send a local command (or clear its draft attachments).
     if (!enabled || options?.fromQueue || (options?.attachments?.length && !parseOrbitCommand(text, agentNames))) {
-      return onSubmit(text, options)
+      return submitTurn(text, options)
     }
     return (await dispatch(text, options)).accepted
-  }, [agentNames, dispatch, enabled, onSubmit])
+  }, [agentNames, dispatch, enabled, submitTurn])
 
   const steer = useCallback<NonNullable<ChatBarProps['onSteer']>>(async (text, mode, aside) => {
     if (!enabled) {

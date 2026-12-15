@@ -11,6 +11,8 @@ vi.mock('@/store/session-states', async original => ({
 }))
 vi.mock('@/lib/guarded-model-switch', () => ({ surfaceModelSwitchConfirm: confirm }))
 
+import { ORBIT_REPLY_NOTE } from '../../../electron/point-and-chat'
+
 import { $orbitReplyMode, $orbitSpeechPaused, $orbitSpeedMode } from './orbit-prefs'
 import { useHudInput } from './use-hud-input'
 
@@ -40,12 +42,13 @@ describe('live HUD input routing seam', () => {
     onBargeIn.mockClear()
     onSteer.mockResolvedValueOnce(false)
     await act(async () => { await result.current.dispatch({ text: 'Final correction', isFinal: true }) })
+    // A redirect is shown as the user's own message, so it never carries the hidden Orbit note.
     expect(onSteer).toHaveBeenLastCalledWith('Final correction', 'interrupt')
     expect(onBargeIn).not.toHaveBeenCalled()
     expect(clearQueue).not.toHaveBeenCalled()
     rerender({ busy: false })
-    await act(async () => { await result.current.submit('New prompt', { voiceTurn: true }) })
-    expect(onSubmit).toHaveBeenLastCalledWith('New prompt', { voiceTurn: true })
+    await act(async () => { await result.current.submit('New prompt', { agentNote: '\n\nPointed context', voiceTurn: true }) })
+    expect(onSubmit).toHaveBeenLastCalledWith('New prompt', { agentNote: '\n\nPointed context' + ORBIT_REPLY_NOTE, voiceTurn: true })
   })
 
   it('submits an attachment-only draft intact and propagates a refusal', async () => {
@@ -55,7 +58,7 @@ describe('live HUD input routing seam', () => {
     const options = { attachments: [{ id: 'notes', kind: 'file' as const, label: 'notes.txt' }] }
 
     expect(await result.current.submit('', options)).toBe(false)
-    expect(onSubmit).toHaveBeenCalledWith('', options)
+    expect(onSubmit).toHaveBeenCalledWith('', { ...options, agentNote: ORBIT_REPLY_NOTE })
     onSubmit.mockResolvedValueOnce(true)
     expect(await result.current.submit('', options)).toBe(true)
     expect(onSteer).not.toHaveBeenCalled()

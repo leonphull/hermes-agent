@@ -323,11 +323,10 @@ import { isHermesProcess } from './hermes-process'
 import { assertNotPassiveSpawn } from './host-backend-singleton'
 import { requestHudClose } from './hud-close'
 import { startHudCursorFeed } from './hud-cursor/feed'
-import { startHudGameOverlayWatch } from './hud-game-overlay'
 import { applyHudResetBounds, defaultHudBounds } from './hud-geometry'
 import { registerHudIpc } from './hud-ipc'
 import { installHudModifierTap } from './hud-modifier'
-import { createHudNativeWindow, showHudNativeWindow } from './hud-native-window'
+import { createHudNativeWindow, showHudNativeWindow, toggleNativeOrbit } from './hud-native-window'
 import { promoteHudOverlay } from './hud-overlay'
 import { bindNotchDisplay, hudLaunchBounds, isNotchTucked, placeOpenHud, readHudState, setNotchTucked, snapHudToPointer } from './hud-placement'
 import { createHudSnapShortcut } from './hud-snap-shortcut'
@@ -435,6 +434,7 @@ import {
 } from './oauth-rest-request'
 import { requestWithSessionCookieRecovery, type SessionCookieOwner } from './oauth-session-recovery'
 import { wireOauthSessionResponse } from './oauth-session-response'
+import { readLegacyOrbitPointer } from './orbit-pointer-receipt'
 import { listWindowsProcesses, reapPackageRootedProcesses } from './package-process-reap'
 import {
   bundledPayload,
@@ -456,6 +456,7 @@ import {
 } from './plugin-profile-routes'
 import type { QuickEntryPresentation, ScreenBounds } from './point-and-chat'
 import { createPointAndChatHost } from './point-and-chat-host'
+import { bindOrbitPickerRoute } from './point-and-chat-pick-overlay'
 import { resolvePortalBaseUrl } from './portal-session'
 import { readPreUpdateBackupEnabled } from './pre-update-backup-config'
 import { registerPreparedSubmissions } from './prepared-submissions'
@@ -694,7 +695,7 @@ import { isExternalVenvHolder, isHermesOwnedVenvDaemon } from './venv-holder-sel
 import { createWakeIndicatorWindowController } from './wake-indicator-window'
 import { dirWatchSnapshot, fileWatchSnapshot, guardedWatch } from './watch-storm-breaker'
 import { windowAcceleratorAction } from './window-accelerator'
-import { enumerateWindowsFrontToBack, enumerationFailed, readWindowBelow } from './window-below'
+import { readWindowBelow } from './window-below'
 import { type WindowChromeKind } from './window-chrome'
 import { createWindowChromeBands } from './window-chrome-bands'
 import { bindWindowChromeEvents } from './window-chrome-events'
@@ -11463,8 +11464,7 @@ const sessionWindows = createSessionWindowRegistry()
 const minimizeToTray = createMinimizeToTray({
   preferencesPath: path.join(app.getPath('userData'), 'minimize-to-tray.json'),
   getIconPath: getAppIconPath,
-  // A tray click is an explicit relaunch gesture (#130810): restore with
-  // activation (show + focus), not the ambient showInactive path.
+  toggleOrbit,
   restoreMainWindow: () =>
     ensureMainWindow(mainWindow, { isReady: app.isReady(), createWindow, focusWindow: activateWindow }),
   isQuittingForHandoff: () => isQuittingForHandoff,
@@ -12066,10 +12066,6 @@ let hudSessionId: string | null = null
 // must be respawned against the new profile's backend (see openHudWindow).
 let hudProfile: string | null = null
 
-// A wide, short bar parked near the bottom of the active display — the shape
-// of a game chat frame, and where one belongs. Defaults only: once the user
-// moves or resizes the HUD, hud-state.json wins (same pattern as the main
-// window's window-state.json).
 const HUD_STATE_PATH = path.join(app.getPath('userData'), 'hud-state.json')
 
 function persistHudState() {
@@ -12133,67 +12129,6 @@ function registerHudSnapShortcut() {
   }
 }
 
-/**
- * Watch for a fullscreen app under the HUD (the Discord-style game overlay
- * cue) and feed the answer to its renderer. Pure detection lives in
- * hud-game-overlay.ts; enumeration is the same front-to-back walk the
- * read_window_below tool uses. The renderer answers with the low-opacity
- * treatment (`data-hud-game`), so main stays out of the styling business.
- */
-function startHudGameOverlayFeed(win: BrowserWindow) {
-  const titlesAvailable = IS_MAC ? systemPreferences.getMediaAccessStatus?.('screen') === 'granted' : true
-
-  let last = { active: false, app: '' }
-
-  const push = (state: { active: boolean; app: string }) => {
-    if (!win.isDestroyed()) {
-      win.webContents.send('hermes:hud:game-overlay', state)
-    }
-  }
-
-  // Replay the latest state to every load of this window. The watch pushes only
-  // on CHANGE and its first tick fires the moment the window is created — well
-  // before the renderer has mounted its listener — so a HUD opened over a game
-  // that is already fullscreen would hear the one and only message before it
-  // could receive it, then sit at "no game" forever while main was certain it
-  // had reported one. (Same reason quick entry caches its last state push.)
-  // did-finish-load also covers HMR full reloads during development.
-  win.webContents.on('did-finish-load', () => push(last))
-
-  // The watch gives up after two failed enumerations and never says so, which
-  // is how a HUD that cannot see the screen at all — no game cue, and
-  // read_window_below failing beside it — leaves nothing in the log to explain
-  // itself. Report the reason once; the null keeps the watch's contract.
-  let reported = false
-
-  const enumerate = async () => {
-    const windows = await enumerateWindowsFrontToBack(process.pid, titlesAvailable)
-
-    if (!enumerationFailed(windows)) {
-      return windows
-    }
-
-    if (!reported) {
-      reported = true
-      console.warn(`[hermes] HUD cannot enumerate windows: ${windows.reason}`)
-    }
-
-    return null
-  }
-
-  const dispose = startHudGameOverlayWatch({
-    enumerate,
-    displayBounds: () => screen.getDisplayMatching(win.getBounds()).bounds,
-    selfPid: process.pid,
-    send: state => {
-      last = state
-      push(state)
-    }
-  })
-
-  win.on('closed', dispose)
-}
-
 function hudUrl(sessionId, profile) {
   // The profile rides the query string next to `win=hud` (BEFORE the '#', so
   // HashRouter never sees it). The HUD renderer's gateway boot reads it and
@@ -12226,9 +12161,6 @@ function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = fals
   const bounds = hudLaunchBounds(IS_MAC, () => readHudState(HUD_STATE_PATH), target)
   const win = createHudNativeWindow(bounds, IS_MAC, HUD_WINDOW_TITLE, chatWindowWebPreferences(PRELOAD_PATH))
 
-  // Streaming into a window that is ALWAYS blurred (the user is in another
-  // app) is the entire feature, so it gets the same stream-aware unthrottling
-  // every chat window does.
   streamThrottle.register(win)
   hudWindows.add(win)
   wireCommonWindowHandlers(win, zoomWiringForWindowKind('chat'))
@@ -12242,7 +12174,6 @@ function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = fals
 
   const tuckedAtLaunch = startTucked && setNotchTucked(win, true, 'rest', { isMac: IS_MAC, ignoreMouse, clientPlacement })
   startHudCursorFeed(win)
-  startHudGameOverlayFeed(win)
 
   wireWindowReveal(win, {
     show: () => showHudNativeWindow(win, IS_MAC, tuckedAtLaunch, Boolean(sessionId || target || summon)),
@@ -12252,8 +12183,6 @@ function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = fals
         mainWindow.hide()
       }
 
-      // Compositor overlay adapters (Hyprland float+pin today). Electron
-      // alwaysOnTop is already set; this is the dialect some WMs actually hear.
       void promoteHudOverlay({ title: HUD_WINDOW_TITLE })
     },
     // #108230: the HUD is born `show: false` + transparent, and its renderer
@@ -12278,10 +12207,6 @@ function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = fals
       return
     }
 
-    // Whether the close came from closeHudWindow() or from the window's own
-    // side (a crashed renderer, a native close), this is the one teardown:
-    // release the global snap shortcut, put the app back so the user is never
-    // left with no surface, and correct every window's toggle.
     hudSnapShortcut.dispose()
     restoreMainWindowFromHud()
     broadcastHudState(false)
@@ -12303,10 +12228,6 @@ function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = fals
   return win
 }
 
-// Put the app window back, and give it the keyboard. `focusWindow`, not a bare
-// `show()`: show() alone leaves a minimized window minimized, and on macOS a
-// shown-but-not-key window means the user is looking at the app with the
-// caret still belonging to whatever the HUD was floating over.
 function restoreMainWindowFromHud() {
   if (!hudRestoreMainWindow) {
     return
@@ -12316,12 +12237,6 @@ function restoreMainWindowFromHud() {
   focusWindow(mainWindow)
 }
 
-// Take the HUD window down. The 'closed' handler stays attached so ONE path
-// owns the teardown (snap shortcut, main-window restore, close broadcast)
-// whether the window went via the exit button, ⌘W, a profile respawn, or the
-// grace deadline — detaching it before close() was how a renderer that never
-// answered the close left an always-on-top HUD nobody could dismiss and no
-// broadcast to correct the toggles.
 function destroyHudWindow(win: BrowserWindow) {
   if (hudWindow === win) {
     hudWindow = null
@@ -12373,7 +12288,7 @@ function openHudWindow(sessionId, profile, target?: ScreenBounds, summon = false
     return hudWindow
   }
 
-  hudRestoreMainWindow = !orbitAlwaysOnActive && Boolean(mainWindow && !mainWindow.isDestroyed())
+  hudRestoreMainWindow = !summon && !orbitAlwaysOnActive && Boolean(mainWindow && !mainWindow.isDestroyed())
   hudSessionId = sessionId || null
   hudProfile = profileKey
   hudWindow = spawnHudWindow(sessionId, profileKey, target, summon)
@@ -12410,15 +12325,15 @@ function syncAlwaysOnOrbit(active: boolean) {
 
 function handoffHudToMain(sessionId: string | null) {
   hudSessionId = sessionId
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+  }
   if (!orbitAlwaysOnActive) {
+    hudRestoreMainWindow = true
     closeHudWindow()
     return
   }
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createWindow()
-  } else {
-    activateWindow(mainWindow)
-  }
+  activateWindow(mainWindow)
   tuckOrbitOnMainFocus()
   broadcastHudState(true, true)
 }
@@ -12455,6 +12370,19 @@ let quickEntryPainted = false
 let quickEntryRendererReady = false
 let quickEntryPresentation: QuickEntryPresentation | null = null
 
+function toggleOrbit() {
+  if (isQuittingForHandoff || backendShutdown.hasStarted()) {
+    return
+  }
+  pointAndChatHost.cancelPicker()
+  toggleNativeOrbit(hudWindow, () => openHudWindow(null, null, undefined, true))
+}
+
+const orbitPicker = bindOrbitPickerRoute((pick, bounds) => {
+  const win = openHudWindow(null, null, bounds, true)
+  hudIpc.offerPointedPick(win, pick)
+}, toggleOrbit)
+
 const pointAndChatHost = createPointAndChatHost({
   appRoot: APP_ROOT,
   isMac: IS_MAC,
@@ -12468,12 +12396,17 @@ const pointAndChatHost = createPointAndChatHost({
   getQuickEntryWindow: () => quickEntryWindow,
   getQuickEntryPresentation: () => quickEntryPresentation,
   onAlwaysOnChanged: syncAlwaysOnOrbit,
-  openPointedHud: (pick, bounds) => {
-    const win = openHudWindow(null, null, bounds)
-    hudIpc.offerPointedPick(win, pick)
-  },
+  openPointedHud: orbitPicker.onPick,
   log: rememberLog
 }, HERMES_HOME)
+pointAndChatHost.annotations.bindOrbitHud({
+  legacyPointer: point => readLegacyOrbitPointer(HERMES_HOME, point),
+  stage: sender => hudWindow?.webContents === sender ? card => {
+    if (!sender.isDestroyed()) {
+      sender.send('hermes:hud:stage-card', card)
+    }
+  } : undefined
+})
 
 // Latest state push from the primary renderer (connection + recent sessions),
 // replayed to a quick window that spawns after the push happened.
@@ -13432,7 +13365,8 @@ const hudIpc = registerHudIpc({
   isMac: IS_MAC,
   getTranslucencyState: () => translucencyState,
   getHudWindow: () => hudWindow,
-  openHudWindow,
+  startOrbitPicker: orbitPicker.pick,
+  openHudWindow: (sessionId, profile) => openHudWindow(sessionId, profile, undefined, !sessionId && !profile),
   closeHudWindow,
   handoffHudToMain,
   resetHudLayout: resetHudWindowLayout,
@@ -16133,7 +16067,7 @@ const cuaKillSwitch = new CuaKillSwitchController({
   notify: action => {
     hudWindow?.webContents.send('hermes:hud:cua-safety-changed', action)
   },
-  onAgentPointer: point => pointAndChatHost.emitAgentCursor(point)
+  onAgentPointer: point => pointAndChatHost.annotations.setAgentCursor(point)
 })
 
 // "Execution on this computer" (hermes:user-device:*) — see user-device/ipc.ts.

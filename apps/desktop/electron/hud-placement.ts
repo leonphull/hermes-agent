@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 
 import { type BrowserWindow, screen } from 'electron'
 
-import { applyHudResetBounds, defaultHudBounds, hudBoundsBelowPick, notchBounds, type OrbitNotchMode } from './hud-geometry'
+import { applyHudResetBounds, defaultHudBounds, hasDisplayNotch, hudBoundsBelowPick, notchBounds, type OrbitNotchMode } from './hud-geometry'
 import { snapHudBounds } from './hud-snap'
 
 interface TuckedHud {
@@ -40,14 +40,27 @@ export function isNotchTucked(win: BrowserWindow): boolean {
   return tucked.has(win)
 }
 
-function workArea(target?: Electron.Rectangle) {
-  return target
-    ? screen.getDisplayMatching(target).workArea
-    : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+function displayFor(target?: Electron.Rectangle) {
+  return target ? screen.getDisplayMatching(target) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
 }
 
-function belowPickBounds(target: Electron.Rectangle) {
-  return hudBoundsBelowPick(target, workArea(target))
+function expandedOnDisplay(display: Electron.Display, isMac: boolean, target?: Electron.Rectangle): Electron.Rectangle {
+  const area = display.workArea
+  if (isMac && hasDisplayNotch(display)) {
+    return notchBounds(area, false)
+  }
+  if (target) {
+    return hudBoundsBelowPick(target, area)
+  }
+  return { ...area, ...defaultHudBounds(area) } as Electron.Rectangle
+}
+
+function compactOnDisplay(display: Electron.Display, expanded: Electron.Rectangle, isMac: boolean, orbit: OrbitNotchMode) {
+  const area = display.workArea
+  const compact = notchBounds(area, true, orbit)
+  return isMac && hasDisplayNotch(display) ? compact : anchorBounds(area, compact, {
+    x: expanded.x + expanded.width / 2, y: expanded.y
+  })
 }
 
 export function readHudState(statePath: string): Electron.Rectangle | null {
@@ -69,11 +82,9 @@ export function readHudState(statePath: string): Electron.Rectangle | null {
 }
 
 export function hudLaunchBounds(isMac: boolean, readSaved: () => Electron.Rectangle | null, target?: Electron.Rectangle) {
-  if (isMac) {
-    return notchBounds(workArea(target), false)
-  }
-  if (target) {
-    return belowPickBounds(target)
+  const display = displayFor(target)
+  if (isMac || target) {
+    return expandedOnDisplay(display, isMac, target)
   }
 
   // Remembered spot first — validated against the LIVE displays so a HUD
@@ -97,10 +108,7 @@ export function hudLaunchBounds(isMac: boolean, readSaved: () => Electron.Rectan
     }
   }
 
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const area = display?.workArea
-
-  return defaultHudBounds(area)
+  return defaultHudBounds(display.workArea)
 }
 
 function placeExpanded(win: BrowserWindow, bounds: Electron.Rectangle, ignoreMouse: boolean): boolean {
@@ -119,15 +127,16 @@ export function setNotchTucked(
 ): boolean {
   const previous = tucked.get(win)
   const bounds = win.getBounds()
-  const area = workArea(bounds)
+  const display = displayFor(bounds)
+  const area = display.workArea
   const place = (next: Electron.Rectangle) => clientPlacement
     ? keepDraggedAnchor(win, area, next)
     : { ...next, x: bounds.x, y: bounds.y }
   if (!compact) {
-    const expanded = isMac ? notchBounds(area, false) : previous?.expanded
+    const expanded = previous?.expanded
     return !expanded || placeExpanded(win, place(expanded), ignoreMouse)
   }
-  if (!applyHudResetBounds(win, place(notchBounds(area, true, orbit)))) {
+  if (!applyHudResetBounds(win, place(compactOnDisplay(display, previous?.expanded ?? bounds, isMac, orbit)))) {
     return false
   }
   if (!previous) {
@@ -152,8 +161,9 @@ export function placeOpenHud(
   clientPlacement = true
 ): boolean {
   const wasTucked = isNotchTucked(win)
-  const area = workArea(target ?? (draggedAnchor.has(win) ? win.getBounds() : undefined))
-  const bounds = isMac ? notchBounds(area, false) : clientPlacement && target && belowPickBounds(target)
+  const display = displayFor(target ?? (draggedAnchor.has(win) ? win.getBounds() : undefined))
+  const area = display.workArea
+  const bounds = clientPlacement && (isMac || target) && expandedOnDisplay(display, isMac, target)
   const placement = bounds && (target ? bounds : keepDraggedAnchor(win, area, bounds))
   const placed = placement
     ? placeExpanded(win, placement, ignoreMouse)
@@ -164,7 +174,7 @@ export function placeOpenHud(
   if (placed && target) {
     draggedAnchor.delete(win)
   }
-  if (placed && (isMac || wasTucked)) {
+  if (placed && (isMac || wasTucked || focus)) {
     win.webContents.send('hermes:hud:expand')
   }
   return placed
@@ -174,8 +184,15 @@ export function bindNotchDisplay(win: BrowserWindow, anchorExpanded = true): voi
   const reposition = () => {
     const state = tucked.get(win)
     if (!win.isDestroyed() && (state || anchorExpanded)) {
-      const area = workArea(win.getBounds())
-      applyHudResetBounds(win, keepDraggedAnchor(win, area, notchBounds(area, Boolean(state), state?.orbit)))
+      const display = displayFor(win.getBounds())
+      const expanded = anchorExpanded ? expandedOnDisplay(display, true) : state?.expanded
+      if (!expanded) {
+        return
+      }
+      const bounds = state ? compactOnDisplay(display, expanded, anchorExpanded, state.orbit) : expanded
+      if (applyHudResetBounds(win, keepDraggedAnchor(win, display.workArea, bounds)) && state) {
+        state.expanded = expanded
+      }
     }
   }
   screen.on('display-metrics-changed', reposition)
@@ -198,7 +215,7 @@ export function snapHudToPointer(win: BrowserWindow, isMac: boolean): void {
   const area = display?.workArea ?? bounds
   const compact = tucked.get(win)
   if (compact) {
-    applyHudResetBounds(win, notchBounds(area, true, compact.orbit))
+    applyHudResetBounds(win, compactOnDisplay(display, compact.expanded, false, compact.orbit))
     return
   }
   const anchor = { x: Math.round(bounds.width / 2), y: 48 }

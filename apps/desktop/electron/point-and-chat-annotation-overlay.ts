@@ -1,5 +1,6 @@
 import { BrowserWindow, ipcMain, screen } from 'electron'
 
+import { ORBIT_CURSOR_FADE_MS, ORBIT_CURSOR_HOLD_MS, orbitCursorLabel, type OrbitCursorReceipt } from './orbit-pointer-receipt'
 import { intersectScreenBounds, type ScreenBounds } from './point-and-chat'
 import { configureOverlayWindow, overlayWindowOptions, showPassiveOverlay } from './point-and-chat-overlay-window'
 import { extractMacWindowId } from './point-and-chat-pick-overlay'
@@ -115,7 +116,7 @@ export type SanitizedAnnotationItem =
   | { type: 'ring'; x: number; y: number; radius: number; color: string; label: string }
   | { type: 'arrow'; fromX: number; fromY: number; toX: number; toY: number; color: string; label: string }
   | { type: 'rect'; x: number; y: number; width: number; height: number; color: string; label: string }
-  | { type: 'cursor'; x: number; y: number; fromX: number; fromY: number; clicking: boolean; transitionMs: number; color: string; label: string; isLiveCursor?: true }
+  | { type: 'cursor'; x: number; y: number; fromX: number; fromY: number; clicking: boolean; transitionMs: number; color: string; label: string; isLiveCursor?: true; visualExpiresAt?: number }
 
 export interface SanitizedAnnotationPayload {
   items: SanitizedAnnotationItem[]
@@ -143,10 +144,13 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
   100% { transform: scale(1.25); opacity: 0; }
 }
 .agent-cursor {
-  position: fixed; left: 0; top: 0; width: 40px; height: 40px; pointer-events: none;
+  position: fixed; left: 0; top: 0; width: 52px; height: 52px; pointer-events: none;
   transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
-  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.42));
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.75));
 }
+.agent-cursor.live, .agent-cursor-pill { animation: orbit-cursor-fade 180ms ease-in forwards; }
+@keyframes orbit-cursor-fade { to { opacity: 0; } }
+.agent-cursor-pill { padding: 3px 8px; background: #101218; font-size: 12px; font-weight: 600; }
 .agent-cursor.clicking svg { animation: hermes-click-press 220ms ease-out; }
 @keyframes hermes-click-press {
   0% { transform: scale(1); }
@@ -705,6 +709,9 @@ export function createAnnotationOverlay({
   let latestPayload: SanitizedAnnotationPayload | null = null
   let latestCursor: Extract<SanitizedAnnotationItem, { type: 'cursor' }> | null = null
   let ipcRegistered = false
+  let readLegacyPointer: ((point: AnnotationCursorItem) => OrbitCursorReceipt | undefined) | undefined
+  let stageSink: ((sender: Electron.WebContents) => ((card: AnnotationCardItem | null) => void) | undefined) | undefined
+  let activeStage: ((card: AnnotationCardItem | null) => void) | undefined
 
   const destroyPanels = () => {
     for (const { window } of panels.values()) {
@@ -739,7 +746,13 @@ export function createAnnotationOverlay({
     ensurePanels(screen.getPrimaryDisplay().id)
   }
 
+  const clearStage = () => {
+    activeStage?.(null)
+    activeStage = undefined
+  }
+
   const clearAnnotationsOnly = () => {
+    clearStage()
     clearTimeout(clearTimer)
     clearTimer = undefined
     latestPayload = null
@@ -757,6 +770,7 @@ export function createAnnotationOverlay({
   }
 
   const clear = () => {
+    clearStage()
     clearTimeout(clearTimer)
     clearTimer = undefined
     clearTimeout(cursorClearTimer)
@@ -836,14 +850,21 @@ export function createAnnotationOverlay({
     }
   }
 
-  const show = (raw: unknown): { ok: true } | { ok: false; error: 'invalid' } => {
+  const show = (raw: unknown, sender?: Electron.WebContents): { ok: true } | { ok: false; error: 'invalid' } => {
     const payload = sanitizeAnnotationPayload(raw, clampCursorTransitionMs(getCursorTransitionMs?.()))
     if (!payload || payload.items.some(item =>
       (item.type === 'card' || item.type === 'text') && !screen.getAllDisplays().some(display => pointInBounds(item, display.bounds))
     )) {
       return { ok: false, error: 'invalid' }
     }
-    latestPayload = payload
+    clearStage()
+    const stage = payload.items.findLast(item => item.type === 'card')
+    if (sender && stage?.type === 'card') {
+      activeStage = stageSink?.(sender)
+      activeStage?.(stage)
+    }
+    const items = activeStage ? payload.items.filter(item => item.type !== 'card') : payload.items
+    latestPayload = items.length || payload.caption ? { ...payload, items } : null
     clearTimeout(clearTimer)
     clearTimer = setTimeout(clearAnnotationsOnly, payload.ttlMs)
     refreshPanels()
@@ -852,21 +873,27 @@ export function createAnnotationOverlay({
 
   const setCursor = (
     raw: AnnotationCursorItem | null,
-    ttlMs = DEFAULT_ANNOTATION_TTL_MS
+    ttlMs?: number,
+    appearance?: OrbitCursorReceipt
   ): { ok: true } | { ok: false; error: 'invalid' } => {
     if (raw === null) {
       clearCursorOnly()
       return { ok: true }
     }
+    const now = Date.now()
+    const receipt = appearance ?? (ttlMs === undefined ? readLegacyPointer?.(raw) : undefined) ?? raw
+    const hold = ttlMs ?? Math.max(MIN_ANNOTATION_TTL_MS, Math.round(('visualExpiresAt' in receipt && typeof receipt.visualExpiresAt === 'number'
+      ? receipt.visualExpiresAt - now
+      : ORBIT_CURSOR_HOLD_MS) + ORBIT_CURSOR_FADE_MS))
     const sanitized = sanitizeAnnotationPayload(
-      { items: [raw], ttlMs },
+      { items: [{ ...raw, label: raw.label || orbitCursorLabel(receipt) }], ttlMs: hold },
       clampCursorTransitionMs(getCursorTransitionMs?.())
     )
     const cursorItem = sanitized?.items[0]
     if (!sanitized || !cursorItem || cursorItem.type !== 'cursor') {
       return { ok: false, error: 'invalid' }
     }
-    latestCursor = cursorItem
+    latestCursor = { ...cursorItem, visualExpiresAt: now + Math.max(0, sanitized.ttlMs - ORBIT_CURSOR_FADE_MS) }
     clearTimeout(cursorClearTimer)
     cursorClearTimer = setTimeout(clearCursorOnly, sanitized.ttlMs)
     refreshPanels()
@@ -898,7 +925,7 @@ export function createAnnotationOverlay({
       if (!validateSender(event)) {
         return { ok: false, error: 'unauthorized' }
       }
-      return show(payload)
+      return show(payload, event.sender)
     })
     ipcMain.handle(ANNOTATION_CLEAR_CHANNEL, event => {
       if (!validateSender(event)) {
@@ -923,6 +950,17 @@ export function createAnnotationOverlay({
   return {
     show,
     setCursor,
+    setAgentCursor(point: (OrbitCursorReceipt & { x: number; y: number }) | null) {
+      if (!point) {
+        return setCursor(null)
+      }
+      const { x, y, clicking } = point
+      return setCursor({ type: 'cursor', x, y, clicking, fromX: latestCursor?.x ?? x, fromY: latestCursor?.y ?? y }, undefined, point)
+    },
+    bindOrbitHud({ legacyPointer, stage }: { legacyPointer: typeof readLegacyPointer; stage: typeof stageSink }) {
+      readLegacyPointer = legacyPointer
+      stageSink = stage
+    },
     clear,
     dispose: clear,
     getWindowIds,

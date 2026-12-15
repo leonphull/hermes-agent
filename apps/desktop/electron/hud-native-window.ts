@@ -64,6 +64,14 @@ export function createHudNativeWindow(
   return win
 }
 
+export function toggleNativeOrbit(win: BrowserWindow | null, summon: () => void): void {
+  if (win?.isFocused() && !isNotchTucked(win)) {
+    win.webContents.send('hermes:hud:request-tuck')
+  } else {
+    summon()
+  }
+}
+
 export function showHudNativeWindow(win: BrowserWindow, isMac: boolean, tuckedAtLaunch: boolean, explicitOpen: boolean): void {
   if (tuckedAtLaunch && isNotchTucked(win)) {
     win.showInactive()

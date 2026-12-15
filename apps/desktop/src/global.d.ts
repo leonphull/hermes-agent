@@ -19,7 +19,7 @@ import type {
   PointedPick,
   QuickEntryPresentation
 } from '../electron/point-and-chat'
-import type { AnnotationShowPayload } from '../electron/point-and-chat-annotation-overlay'
+import type { AnnotationCardItem, AnnotationShowPayload } from '../electron/point-and-chat-annotation-overlay'
 import type { KeepAwakeMode } from '../electron/power-save'
 import type { PresenceSnapshot } from '../electron/presence'
 import type { UpdateHoldWire } from '../electron/update-hold-types'
@@ -206,6 +206,8 @@ declare global {
         initialTucked?: boolean
         onExpand?: (callback: () => void) => () => void
         onTuckRequested?: (callback: () => void) => () => void
+        pick?: () => Promise<boolean>
+        onStageCard?: (callback: (card: AnnotationCardItem | null) => void) => () => void
         readPointedPick: () => Promise<{ id: number; pick: PointedPick } | null>
         ackPointedPick: (id: number) => Promise<void>
         onPointedPick: (callback: () => void) => () => void
@@ -223,7 +225,6 @@ declare global {
         onGoto: (callback: (sessionId: string) => void) => () => void
         onChanged: (callback: (state: { handoff?: boolean; open: boolean; sessionId: null | string }) => void) => () => void
         onCursor: (callback: (point: { x: number; y: number } | null) => void) => () => void
-        onGameOverlay: (callback: (state: { active: boolean; app: string }) => void) => () => void
       }
       // macOS native screenshot gesture; absent on other platforms.
       screenshot?: ScreenshotApi

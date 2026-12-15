@@ -15,17 +15,19 @@ vi.mock('electron', async () => {
   return {
     screen: Object.assign(new events.EventEmitter(), {
       getCursorScreenPoint: () => ({ x: 20, y: 50 }),
-      getDisplayNearestPoint: () => ({ workArea: displays.cursor }),
-      getDisplayMatching: ({ x }: { x: number }) => ({ workArea: x < 0 ? displays.target : displays.cursor })
+      getDisplayNearestPoint: () => ({ bounds: { ...displays.cursor, y: 0 }, workArea: displays.cursor }),
+      getDisplayMatching: ({ x }: { x: number }) => x < 0
+        ? { bounds: { ...displays.target, y: -224 }, workArea: displays.target }
+        : { bounds: { ...displays.cursor, y: 0 }, workArea: displays.cursor }
     })
   }
 })
 
 const pick = { x: -400, y: 100, width: 80, height: 50 }
 
-it('uses the picked display even when the pointer has returned to the primary display', () => {
+it('docks below the notch but floats by the pick on a non-notched external display', () => {
   expect(hudLaunchBounds(true, () => pick)).toEqual({ x: 410, y: 30, width: 620, height: 480 })
-  expect(hudLaunchBounds(true, () => null, pick)).toEqual({ x: -910, y: -200, width: 620, height: 480 })
+  expect(hudLaunchBounds(true, () => null, pick)).toEqual({ x: -670, y: 162, width: 620, height: 320 })
   expect(hudLaunchBounds(false, () => null, pick)).toEqual({ x: -670, y: 162, width: 620, height: 320 })
 })
 
@@ -45,7 +47,7 @@ it('expands on the target display, releases the handle and retires display liste
   bindNotchDisplay(win)
   expect(setNotchTucked(win, true)).toBe(true)
   expect(isNotchTucked(win)).toBe(true)
-  expect(bounds).toEqual({ x: 702, y: 30, width: 36, height: 36 })
+  expect(bounds).toEqual({ x: 666, y: 30, width: 108, height: 36 })
   expect(setNotchTucked(win, true, 'listening')).toBe(true)
   screen.emit('display-metrics-changed')
   expect(bounds).toEqual({ x: 641, y: 30, width: 158, height: 36 })
@@ -55,7 +57,7 @@ it('expands on the target display, releases the handle and retires display liste
   expect(isNotchTucked(win)).toBe(true)
   expect(win.webContents.send).not.toHaveBeenCalled()
   const focus = vi.fn(() => {
-    expect(bounds.x).toBe(-910)
+    expect(bounds.x).toBe(-670)
     expect(win.webContents.send).not.toHaveBeenCalled()
   })
   expect(placeOpenHud(win, true, pick, focus)).toBe(true)
@@ -64,7 +66,7 @@ it('expands on the target display, releases the handle and retires display liste
   expect(win.webContents.send).toHaveBeenCalledWith('hermes:hud:expand')
   expect(win.setIgnoreMouseEvents).toHaveBeenLastCalledWith(true, { forward: true })
   screen.emit('display-removed')
-  expect(bounds).toEqual({ x: -910, y: -200, width: 620, height: 480 })
+  expect(bounds).toEqual({ x: -910, y: 308, width: 620, height: 320 })
   win.emit('closed')
   setBounds.mockClear()
   screen.emit('display-metrics-changed')
@@ -73,7 +75,7 @@ it('expands on the target display, releases the handle and retires display liste
 })
 
 
-it('keeps the dragged anchor after a 36 → 158 → 204 → 36 morph, including an edge clamp', () => {
+it('keeps the dragged anchor after a 108 → 158 → 204 → 108 morph, including an edge clamp', () => {
   let bounds = displays.cursor
   const win = {
     getBounds: () => bounds, isFocused: () => false, isResizable: () => true,
@@ -81,13 +83,13 @@ it('keeps the dragged anchor after a 36 → 158 → 204 → 36 morph, including 
   } as unknown as BrowserWindow
   expect(setNotchTucked(win, true)).toBe(true)
   moveOrbitWindow(win, { x: 1395, y: 200 }, { x: 1380, y: 200 })
-  expect(bounds).toEqual({ x: 1377, y: 200, width: 36, height: 36 })
+  expect(bounds).toEqual({ x: 1332, y: 200, width: 108, height: 36 })
   expect(setNotchTucked(win, true, 'listening')).toBe(true)
   expect(bounds.x).toBe(1282)
   expect(setNotchTucked(win, true, 'working')).toBe(true)
   expect(bounds.x).toBe(1236)
   expect(setNotchTucked(win, true, 'rest')).toBe(true)
-  expect(bounds).toEqual({ x: 1377, y: 200, width: 36, height: 36 })
+  expect(bounds).toEqual({ x: 1332, y: 200, width: 108, height: 36 })
   moveOrbitWindow(win, { x: 700, y: 420 }, { x: 700, y: 420 })
   expect(setNotchTucked(win, true, 'working')).toBe(true)
   expect(bounds).toEqual({ x: 598, y: 420, width: 204, height: 36 })

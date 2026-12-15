@@ -8,6 +8,7 @@ import type { TipId } from '@/lib/tips/catalog'
 // surface. Fully translated locale files may satisfy this interface directly;
 // partial locales should use `defineLocale()` so missing desktop-only strings
 // fall back to English while new keys remain type-checked.
+import type { orbitTranslations } from './orbit'
 import type { PortalComposerCopy } from './portal-composer-types'
 import type { SimplifiedAgentsCopy } from './simplified-agents'
 import type { AppTourTranslations } from './types_app_tour'
@@ -108,6 +109,7 @@ interface ModeOptionCopy {
 }
 
 export interface Translations extends NoticeTranslations, BillingTranslations {
+  orbit: ReturnType<typeof orbitTranslations>
   simplifiedAgents: SimplifiedAgentsCopy
   /** Shared-metrics consent: first-run dialog + Settings › Safety toggles. */
   sharedMetrics: SharedMetricsTranslations

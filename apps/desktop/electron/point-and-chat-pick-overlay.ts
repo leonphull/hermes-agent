@@ -135,6 +135,20 @@ function cursorMatchesHover(point: Point, displayId: number): boolean {
   return screen.getDisplayNearestPoint(cursor).id === displayId && Math.hypot(cursor.x - point.x, cursor.y - point.y) <= 2
 }
 
+interface OrbitPickerRoute {
+  summon: () => void
+  togglePicker?: () => void
+}
+
+const orbitPickerRoutes = new WeakMap<PickOverlayOptions['onPick'], OrbitPickerRoute>()
+
+/** Bind the host-owned accelerator to Orbit and reserve the picker for an explicit HUD gesture. */
+export function bindOrbitPickerRoute(onPick: PickOverlayOptions['onPick'], summon: () => void) {
+  const route: OrbitPickerRoute = { summon }
+  orbitPickerRoutes.set(onPick, route)
+  return { onPick, pick: () => route.togglePicker?.() }
+}
+
 /** Each pick owns its panels, warm native helper session, temporary keyboard hook, and in-flight work. */
 export function createPointAndChatPicker({
   inspector, preloadPath, onPick, getExcludeWindowIds, platform = process.platform
@@ -540,14 +554,16 @@ export function createPointAndChatPicker({
     }
   }
 
-  return {
-    cancel: () => stop?.(),
-    toggle: () => {
-      if (stop) {
-        stop()
-      } else {
-        start()
-      }
+  const togglePicker = () => {
+    if (stop) {
+      stop()
+    } else {
+      start()
     }
   }
+  const route = orbitPickerRoutes.get(onPick)
+  if (route) {
+    route.togglePicker = togglePicker
+  }
+  return { cancel: () => stop?.(), toggle: route?.summon ?? togglePicker }
 }

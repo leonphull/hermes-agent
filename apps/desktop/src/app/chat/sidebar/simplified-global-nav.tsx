@@ -43,6 +43,7 @@ import {
   setGlobalNavCollapsed,
   setGlobalNavWidth
 } from '@/store/global-nav'
+import { $hudActive, canUseHud } from '@/store/hud'
 import { recordIaAction } from '@/store/ia-metrics'
 import type { IaAction } from '@/store/ia-metrics-contract'
 import { $inboxAvailable, $inboxUnreadCount } from '@/store/inbox'
@@ -269,6 +270,29 @@ function GlobalNavWingBadge({
         {glyph}
       </button>
     </Tip>
+  )
+}
+
+/** One click opens or focuses Orbit directly; picking a screen target stays inside Orbit. */
+function OrbitRailButton({ collapsed }: { collapsed: boolean }) {
+  const { t } = useI18n()
+  const active = useStore($hudActive)
+  if (!canUseHud()) {
+    return null
+  }
+  return (
+    <RailButton
+      active={false}
+      alert={active ? t.orbit.sidebarLaunch.active : undefined}
+      area="orbit"
+      collapsed={collapsed}
+      label={t.orbit.sidebarLaunch.label}
+      onNavigate={() => void window.hermesDesktop?.hud?.open()}
+      panel={null}
+      spot={null}
+    >
+      <Codicon name="broadcast" />
+    </RailButton>
   )
 }
 
@@ -1024,6 +1048,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
         </>
       )}
       <div className="portal-rail-group portal-rail-foot">
+        <OrbitRailButton collapsed={collapsed} />
         {footer}
         <PortalUpdateRow />
         <PortalSettingsMenu active={view === 'settings'} />

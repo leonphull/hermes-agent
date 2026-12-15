@@ -19,6 +19,7 @@ export interface HudIpcDeps {
   getTranslucencyState: () => TranslucencyState
   getHudWindow: () => BrowserWindow | null
   openHudWindow: (sessionId: null | string, profile: null | string) => void
+  startOrbitPicker?: () => void
   closeHudWindow: () => void
   handoffHudToMain?: (sessionId: string | null) => void
   resetHudLayout: () => boolean
@@ -32,6 +33,7 @@ export function registerHudIpc({
   getTranslucencyState,
   getHudWindow,
   openHudWindow,
+  startOrbitPicker,
   closeHudWindow,
   handoffHudToMain,
   resetHudLayout,
@@ -63,6 +65,15 @@ export function registerHudIpc({
       return false
     }
     return setNotchTucked(win, value, orbit as OrbitNotchMode | undefined, { isMac, ignoreMouse: windowing.ignoreMouse, clientPlacement: windowing.clientPlacement })
+  })
+
+  ipcMain.handle('hermes:hud:pick', event => {
+    const win = getHudWindow()
+    if (!isHudFrame(event, win) || isNotchTucked(win) || !startOrbitPicker) {
+      return false
+    }
+    startOrbitPicker()
+    return true
   })
 
   ipcMain.handle('hermes:hud:read-pointed-pick', event => {

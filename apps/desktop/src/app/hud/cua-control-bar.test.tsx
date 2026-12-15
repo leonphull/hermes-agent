@@ -14,7 +14,13 @@ import {
 } from '@/store/cua-control'
 import { $activeSessionId, $busy, $messages } from '@/store/session'
 
-import { CuaControlBar } from './cua-control-bar'
+import { useCuaSafetySync } from './cua-control-bar'
+import { OrbitActions } from './orbit-actions'
+
+function OrbitSafetyFixture() {
+  useCuaSafetySync()
+  return <OrbitActions busy canSubmit conversationActive disabled={false} hasComposerPayload={false} onListen={vi.fn()} onStopRun={vi.fn()} onStopVoice={vi.fn()} voiceStatus="idle" />
+}
 
 describe('CuaControlBar', () => {
   const cuaSafety = vi.fn()
@@ -71,7 +77,7 @@ describe('CuaControlBar', () => {
   it('keeps the lock and surfaces a failed interrupt even when idle is observed', async () => {
     interruptEmitter.mockRejectedValueOnce(new Error('gateway unavailable'))
     startCuaActivity()
-    render(<CuaControlBar />)
+    render(<OrbitSafetyFixture />)
     await act(async () => { stopCuaControl(); await Promise.resolve() })
     syncCuaActivityFromMessages([], false)
     expect($cuaControl.get().status).toBe('stopped')
@@ -86,19 +92,18 @@ describe('CuaControlBar', () => {
   })
 
   it('stays hidden when Computer Use is idle', () => {
-    const { container } = render(<CuaControlBar />)
+    const { container } = render(<OrbitSafetyFixture />)
 
-    expect(container.querySelector('[data-hud-cua-pill]')).toBeNull()
+    expect(container.querySelector('[data-cua-action]')).toBeNull()
   })
 
-  it('shows Moving / Pause / Stop while active and switches to Paused / Resume / Stop on Pause', () => {
+  it('shows only one Stop alongside Pause or Resume', () => {
     act(() => {
       startCuaActivity('moving')
     })
 
-    render(<CuaControlBar />)
+    render(<OrbitSafetyFixture />)
 
-    expect(screen.getByText('Moving')).toBeTruthy()
     const pauseBtn = screen.getByRole('button', { name: 'Pause' })
     const stopBtn = screen.getByRole('button', { name: 'Stop' })
     expect(pauseBtn).toBeTruthy()
@@ -108,7 +113,6 @@ describe('CuaControlBar', () => {
 
     expect(cuaSafety).toHaveBeenCalledWith('pause')
     expect($cuaControl.get().status).toBe('paused')
-    expect(screen.getByText('Paused')).toBeTruthy()
     const resumeBtn = screen.getByRole('button', { name: 'Resume' })
     expect(resumeBtn).toBeTruthy()
 
@@ -117,7 +121,6 @@ describe('CuaControlBar', () => {
     expect(cuaSafety).toHaveBeenCalledWith('resume')
     expect($cuaControl.get().status).toBe('thinking')
     expect($cuaControl.get().requiresFreshCapture).toBe(true)
-    expect(screen.getByText('Thinking')).toBeTruthy()
   })
 
   it('locks locally and emits session.interrupt on Double-Esc within 600ms', async () => {
@@ -128,7 +131,7 @@ describe('CuaControlBar', () => {
       startCuaActivity('moving')
     })
 
-    render(<CuaControlBar />)
+    render(<OrbitSafetyFixture />)
 
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(interruptEmitter).not.toHaveBeenCalled()
@@ -148,7 +151,7 @@ describe('CuaControlBar', () => {
       startCuaActivity('moving')
     })
 
-    render(<CuaControlBar />)
+    render(<OrbitSafetyFixture />)
 
     act(() => { pushSafety?.('pause') })
     expect($cuaControl.get().status).toBe('paused')
@@ -175,7 +178,7 @@ describe('CuaControlBar', () => {
     })
     expect($cuaControl.get().status).toBe('moving')
 
-    render(<CuaControlBar />)
+    render(<OrbitSafetyFixture />)
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     expect($cuaControl.get().status).toBe('paused')
 

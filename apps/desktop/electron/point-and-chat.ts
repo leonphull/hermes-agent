@@ -21,6 +21,8 @@ export interface PointedContext {
   bounds: ScreenBounds | null
 }
 
+export const ORBIT_REPLY_NOTE = '\n\n<orbit_response>Act directly when the request is clear and authorized. For references to the current screen, use available screen context without asking for a pick. Reply in at most two short sentences, with the result first. Skip recaps, work logs, and essays. Ask one short question if blocked.</orbit_response>'
+
 export type PointAndChatMode = 'ask' | 'act'
 
 export interface PointedPick {
