@@ -17,7 +17,7 @@ import { OrbitActions } from '@/app/hud/orbit-actions'
 import { OrbitReply } from '@/app/hud/orbit-reply'
 import { HudComposerChrome, useOrbitOpenPanel, usePointedComposer } from '@/app/hud/pointed-context'
 import { useHudAgentNames } from '@/app/hud/use-hud-agent-names'
-import { hudBusyInputMode, isOrbitReflexReadOnly, useHudInput } from '@/app/hud/use-hud-input'
+import { createHudStopHandler, hudBusyInputMode, hudSessionStillBusy, isOrbitReflexReadOnly, useHudInput } from '@/app/hud/use-hud-input'
 import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
 import { resolveHudVoiceStop } from '@/app/hud/voice-indicator'
 import { ComposerSurfaceBacking } from '@/app/redesign/composer-surface-backing'
@@ -513,13 +513,8 @@ export function ChatBar({
     readAttachments: () => scope.attachments.$attachments.get(),
     onRemoveAttachment,
     onBargeIn: () => hudBargeInRef.current(),
-    onStop: async (): Promise<boolean> => {
-      if (awaitingInput || sessionLoading) {
-        return false
-      }
-      await haltRun()
-      return true
-    }
+    // `haltRun` is declared further down; read it lazily, at stop time.
+    onStop: createHudStopHandler({ awaitingInput, sessionLoading, haltRun: () => haltRun(), isBusyAfterStop: () => hudSessionStillBusy(sessionId) })
   })
   const { submit: onSubmit, steer: onSteer } = hudInput
   const guidedChat = useSetupChatView()

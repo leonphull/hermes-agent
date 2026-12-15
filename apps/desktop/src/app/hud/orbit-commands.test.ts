@@ -78,9 +78,10 @@ describe('Orbit local commands', () => {
 
   it.each([
     ['öffne Safari', 'Safari'], ['oeffne Notes', 'Notes'], ['open Visual Studio Code', 'Visual Studio Code'],
-    ['Hey Orbit, open Google Chrome.', 'Google Chrome'], ['öffne Notion+ 2', 'Notion+ 2'], ['open Safari', 'Safari'],
-    ['öffne Google Chrome', 'Google Chrome'], ['öffne 1Password', '1Password'], ['open Activity Monitor', 'Activity Monitor'],
-    ['open VS Code', 'VS Code'], ['open iTerm 2', 'iTerm 2'], ['open 1Password 8', '1Password 8'], ['open google chrome', 'google chrome']
+    ['Hey Orbit, open Google Chrome.', 'Google Chrome'], ['öffne Notion+', 'Notion+'], ['open Safari', 'Safari'],
+    ['open safari', 'safari'], ['öffne Google Chrome', 'Google Chrome'], ['öffne 1Password', '1Password'],
+    ['open Activity Monitor', 'Activity Monitor'], ['open visual studio code', 'visual studio code'],
+    ['open VS Code', 'VS Code'], ['open iTerm 2', 'iTerm 2'], ['open google chrome', 'google chrome']
   ])('maps %s to an allowlisted app launch', (input, app) => {
     expect(parseOrbitCommand(input)).toEqual({ type: 'reflex', action: { kind: 'open_app', app } })
   })
@@ -90,6 +91,15 @@ describe('Orbit local commands', () => {
     'open Safari go', 'open Mail send', 'öffne Chrome suche', 'open Notes for me', 'open Finder in Downloads',
     'open Slack to Max', 'öffne Mail mit Anhang', 'open Safari pricing', 'open Chrome tab', 'zurück?', 'zurueck?'
   ])('rejects the compound or questioning command %s', input => {
+    expect(parseOrbitCommand(input)).toBeNull()
+  })
+
+  // Codex re-review: a multi-word name is an app only when it is a known app, whatever its casing.
+  it.each([
+    'open chrome tab', 'open Chrome tab', 'open CHROME TAB', 'open safari pricing', 'open 1Password settings',
+    'open Safari search X', 'öffne Chrome such nach Y', 'open tab', 'open settings', 'open it', 'öffne das',
+    'open 1Password 8', 'öffne Notion+ 2'
+  ])('lets the agent handle %s instead of launching an app', input => {
     expect(parseOrbitCommand(input)).toBeNull()
   })
 

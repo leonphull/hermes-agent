@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { OrbitClockInput } from '../../../electron/orbit-clocks'
 
 interface PendingTurn {
+  /** Identifies this turn so a late stop confirmation can never touch a newer turn. */
+  token: number
   startedAt: number
   obsMs: number
   sentAt: number | null
@@ -34,6 +36,10 @@ function recordTurn(turn: PendingTurn, outcome: OrbitClockInput['outcome'], done
   })
 }
 
+function recordRedirect(action: 'turn.redirect' | 'turn.error', outcome: 'ok' | 'error', ms: number): void {
+  record({ route: 'turn', action, outcome, obsMs: 0, sendMs: ms, thinkMs: 0, actMs: 0, appMs: null, checkMs: null, totalMs: ms })
+}
+
 /**
  * Six-Clocks timing for Orbit turns: obs (ambient context), send (prompt.submit), then think until
  * the HUD session goes idle again. One pending turn at most: a newer turn or an unmount flushes the
@@ -41,6 +47,7 @@ function recordTurn(turn: PendingTurn, outcome: OrbitClockInput['outcome'], done
  */
 export function useOrbitTurnClock(busy: boolean) {
   const pending = useRef<PendingTurn | null>(null)
+  const lastToken = useRef(0)
 
   // Clearing the ref before recording makes every settle idempotent (StrictMode double cleanup).
   const settle = useCallback((turn: PendingTurn, outcome: OrbitClockInput['outcome'], doneAt = now()) => {
@@ -75,7 +82,10 @@ export function useOrbitTurnClock(busy: boolean) {
 
   const begin = useCallback((busyAtStart: boolean) => {
     flush()
-    const turn: PendingTurn = { startedAt: now(), obsMs: 0, sentAt: null, sawBusy: busyAtStart, idleAt: null, stopped: false }
+    lastToken.current += 1
+    const turn: PendingTurn = {
+      token: lastToken.current, startedAt: now(), obsMs: 0, sentAt: null, sawBusy: busyAtStart, idleAt: null, stopped: false
+    }
     pending.current = turn
     return {
       observed: () => { turn.obsMs = now() - turn.startedAt },
@@ -91,29 +101,39 @@ export function useOrbitTurnClock(busy: boolean) {
     }
   }, [flush, settle])
 
-  /** Call only after the stop action confirmed; a refused stop leaves the turn running. */
-  const markStopped = useCallback(() => {
-    if (pending.current) {
+  /** The open turn's token, or null. Capture it before awaiting a stop action. */
+  const activeToken = useCallback((): number | null => pending.current?.token ?? null, [])
+
+  /**
+   * Call only after the stop action confirmed, with the token captured before the stop began. A
+   * refused stop leaves the turn running; a stop that confirms after its turn ended is a no-op.
+   */
+  const markStopped = useCallback((token: number | null) => {
+    if (token !== null && pending.current?.token === token) {
       pending.current.stopped = true
     }
   }, [])
 
   /**
    * Times one mid-turn redirect (`session.redirect`) as its own ledger entry. A refused redirect is
-   * not recorded here: the steer controller falls back to prompt.submit, which `begin` times.
+   * not recorded here: the steer controller falls back to prompt.submit, which `begin` times. A
+   * redirect that throws is recorded once as `turn.error`, then the error propagates.
    */
   const timeRedirect = useCallback(async (run: () => Promise<boolean> | boolean): Promise<boolean> => {
     const startedAt = now()
-    const accepted = Boolean(await run())
+    const elapsed = () => Math.max(0, now() - startedAt)
+    let accepted: boolean
+    try {
+      accepted = Boolean(await run())
+    } catch (error) {
+      recordRedirect('turn.error', 'error', elapsed())
+      throw error
+    }
     if (accepted) {
-      const ms = Math.max(0, now() - startedAt)
-      record({
-        route: 'turn', action: 'turn.redirect', outcome: 'ok',
-        obsMs: 0, sendMs: ms, thinkMs: 0, actMs: 0, appMs: null, checkMs: null, totalMs: ms
-      })
+      recordRedirect('turn.redirect', 'ok', elapsed())
     }
     return accepted
   }, [])
 
-  return { begin, markStopped, timeRedirect }
+  return { activeToken, begin, markStopped, timeRedirect }
 }

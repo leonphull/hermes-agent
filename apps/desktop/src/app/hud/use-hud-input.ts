@@ -5,6 +5,7 @@ import type { BusyInputMode } from '@/store/busy-input-mode'
 import type { ComposerAttachment } from '@/store/composer'
 import { clearQueuedPrompts } from '@/store/composer-queue'
 import { notify } from '@/store/notifications'
+import { $sessionStates } from '@/store/session-states'
 
 import { ORBIT_REPLY_NOTE } from '../../../electron/point-and-chat'
 import type { ChatBarProps } from '../chat/composer/types'
@@ -24,6 +25,30 @@ export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): 
   return hudMode ? 'interrupt' : mode
 }
 
+/** True while the session's own state still reads busy. */
+export function hudSessionStillBusy(sessionId: ChatBarProps['sessionId']): boolean {
+  return Boolean(sessionId && $sessionStates.get()[sessionId]?.busy)
+}
+
+/**
+ * The HUD's Halt action. `haltRun` reports a failed gateway stop as a toast and reverts the turn to
+ * busy without throwing, so success is read from the session state after the halt settles.
+ */
+export function createHudStopHandler({ awaitingInput, sessionLoading, haltRun, isBusyAfterStop }: {
+  awaitingInput: boolean
+  sessionLoading: boolean
+  haltRun: () => unknown
+  isBusyAfterStop: () => boolean
+}): () => Promise<boolean> {
+  return async () => {
+    if (awaitingInput || sessionLoading) {
+      return false
+    }
+    await haltRun()
+    return !isBusyAfterStop()
+  }
+}
+
 /** Each gesture captures its submit options; concurrent voice/text cannot exchange payloads. */
 export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = sessionId, readOnly = true, onSubmit, onSteer, onBargeIn, onStop, onAttachImageBlob, readAttachments, onRemoveAttachment }: {
   enabled: boolean
@@ -41,15 +66,17 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
   readAttachments?: () => readonly ComposerAttachment[]
   onRemoveAttachment?: (id: string) => void
 }) {
-  const { begin: beginTurnClock, markStopped: markTurnStopped, timeRedirect } = useOrbitTurnClock(busy)
-  // A turn counts as stopped only once the Halt action confirms it.
+  const { activeToken, begin: beginTurnClock, markStopped: markTurnStopped, timeRedirect } = useOrbitTurnClock(busy)
+  // A turn counts as stopped only once the Halt action confirms it, and only the turn that was open
+  // when the stop began: a late confirmation must never close a newer turn.
   const stopTurn = useMemo(() => onStop && (async () => {
+    const stopToken = activeToken()
     const stopped = await onStop()
     if (stopped === true) {
-      markTurnStopped()
+      markTurnStopped(stopToken)
     }
     return stopped
-  }), [markTurnStopped, onStop])
+  }), [activeToken, markTurnStopped, onStop])
   const submitTurn = useCallback<ChatBarProps['onSubmit']>(async (text, options) => {
     if (!enabled || isSlashCommandText(text)) {
       return onSubmit(text, options)

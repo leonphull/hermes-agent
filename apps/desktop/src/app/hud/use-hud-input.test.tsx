@@ -12,11 +12,13 @@ vi.mock('@/store/session-states', async original => ({
 }))
 vi.mock('@/lib/guarded-model-switch', () => ({ surfaceModelSwitchConfirm: confirm }))
 
+import { $sessionStates } from '@/store/session-states'
+
 import { ORBIT_REPLY_NOTE } from '../../../electron/point-and-chat'
 
 import { executeOrbitCommand } from './orbit-command-actions'
 import { $orbitReplyMode, $orbitSpeechPaused, $orbitSpeedMode } from './orbit-prefs'
-import { useHudInput } from './use-hud-input'
+import { createHudStopHandler, hudSessionStillBusy, useHudInput } from './use-hud-input'
 
 const desktopWindow = window as unknown as { hermesDesktop?: Window['hermesDesktop'] }
 const initialDesktop = desktopWindow.hermesDesktop
@@ -371,5 +373,116 @@ describe('Six-Clocks turn timing', () => {
     expect(record).not.toHaveBeenCalled()
     rerender({ busy: false })
     expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ route: 'turn', action: 'turn.submit', outcome: 'ok' }))
+  })
+
+  // Codex re-review: a stop is bound to the turn that was open when it began.
+  it('ignores a stop confirmation that arrives after its turn ended and a new turn began', async () => {
+    const { record } = stubDesktop()
+    const onSubmit = vi.fn(async () => true)
+    let confirmStop!: (stopped: boolean) => void
+    const onStop = vi.fn(() => new Promise<boolean>(resolve => { confirmStop = resolve }))
+    const { result, rerender } = renderHook(({ busy }) => useHudInput({
+      enabled: true, busy, sessionId: 'runtime', onSubmit, onSteer: vi.fn(), onStop
+    }), { initialProps: { busy: false } })
+    await act(async () => { await result.current.submit('Turn A') })
+    rerender({ busy: true })
+    let stopping!: ReturnType<typeof result.current.submit>
+    act(() => { stopping = result.current.submit('stopp') })
+    await vi.waitFor(() => expect(onStop).toHaveBeenCalledOnce())
+    rerender({ busy: false })
+    expect(recorded(record).map(entry => [entry.action, entry.outcome])).toEqual([['turn.submit', 'ok']])
+    await act(async () => { await result.current.submit('Turn B') })
+    rerender({ busy: true })
+    await act(async () => { confirmStop(true); await stopping })
+    rerender({ busy: false })
+    expect(recorded(record).map(entry => [entry.action, entry.outcome])).toEqual([['turn.submit', 'ok'], ['turn.submit', 'ok']])
+  })
+
+  it('does not mark the turn stopped when the Halt action leaves the session busy', async () => {
+    const { record } = stubDesktop()
+    const onSubmit = vi.fn(async () => true)
+    // stopSession catches the gateway error itself and reverts the turn to busy; haltRun resolves.
+    const haltRun = vi.fn(async () => undefined)
+    const onStop = createHudStopHandler({ awaitingInput: false, sessionLoading: false, haltRun, isBusyAfterStop: () => true })
+    const { result, rerender } = renderHook(({ busy }) => useHudInput({
+      enabled: true, busy, sessionId: 'runtime', onSubmit, onSteer: vi.fn(), onStop
+    }), { initialProps: { busy: false } })
+    await act(async () => { await result.current.submit('Write a long essay') })
+    rerender({ busy: true })
+    await act(async () => { await result.current.submit('stopp') })
+    expect(haltRun).toHaveBeenCalledOnce()
+    rerender({ busy: false })
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ route: 'turn', action: 'turn.submit', outcome: 'ok' }))
+  })
+
+  // Codex re-review: a redirect that throws is a failed turn, recorded once and never swallowed.
+  it('records a throwing redirect exactly once as turn.error and rethrows the original error', async () => {
+    const { record } = stubDesktop()
+    const failure = new Error('redirect exploded')
+    const onSteer = vi.fn(async () => { throw failure })
+    const onSubmit = vi.fn(async () => true)
+    const { result, rerender } = renderHook(({ busy }) => useHudInput({ enabled: true, busy, sessionId: 'runtime', onSubmit, onSteer }), {
+      initialProps: { busy: true }
+    })
+    await act(async () => { await expect(result.current.submit('Use the staging branch instead')).rejects.toBe(failure) })
+    expect(onSteer).toHaveBeenCalledOnce()
+    expect(onSubmit).not.toHaveBeenCalled()
+    rerender({ busy: false })
+    expect(record).toHaveBeenCalledOnce()
+    const [entry] = recorded(record)
+    expect(entry).toMatchObject({ route: 'turn', action: 'turn.error', outcome: 'error', obsMs: 0, thinkMs: 0, actMs: 0, appMs: null, checkMs: null })
+    expect(entry.totalMs).toEqual(expect.any(Number))
+    expect(entry.totalMs as number).toBeGreaterThanOrEqual(0)
+    expect(entry.sendMs).toBe(entry.totalMs)
+  })
+
+  it('records only the fallback submit when a redirect is refused', async () => {
+    const { record } = stubDesktop()
+    const onSteer = vi.fn(async () => false)
+    const onSubmit = vi.fn(async () => true)
+    const { result, rerender } = renderHook(({ busy }) => useHudInput({ enabled: true, busy, sessionId: 'runtime', onSubmit, onSteer }), {
+      initialProps: { busy: true }
+    })
+    await act(async () => { expect(await result.current.submit('Actually do it differently')).toBe(true) })
+    expect(onSteer).toHaveBeenCalledOnce()
+    expect(onSubmit).toHaveBeenCalledOnce()
+    expect(record).not.toHaveBeenCalled()
+    rerender({ busy: false })
+    expect(recorded(record).map(entry => [entry.action, entry.outcome])).toEqual([['turn.submit', 'ok']])
+  })
+})
+
+describe('HUD Halt action', () => {
+  afterEach(() => { $sessionStates.set({}) })
+
+  it('reports a stop as failed when haltRun swallows the error and the session stays busy', async () => {
+    const haltRun = vi.fn(async () => undefined)
+    const stop = createHudStopHandler({ awaitingInput: false, sessionLoading: false, haltRun, isBusyAfterStop: () => true })
+    expect(await stop()).toBe(false)
+    expect(haltRun).toHaveBeenCalledOnce()
+  })
+
+  it('confirms a stop only when the session reads idle afterwards', async () => {
+    const haltRun = vi.fn(async () => undefined)
+    expect(await createHudStopHandler({ awaitingInput: false, sessionLoading: false, haltRun, isBusyAfterStop: () => false })()).toBe(true)
+    expect(haltRun).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    ['awaiting input', true, false],
+    ['loading', false, true]
+  ])('never halts while the session is %s', async (_label, awaitingInput, sessionLoading) => {
+    const haltRun = vi.fn()
+    expect(await createHudStopHandler({ awaitingInput, sessionLoading, haltRun, isBusyAfterStop: () => false })()).toBe(false)
+    expect(haltRun).not.toHaveBeenCalled()
+  })
+
+  it('reads the busy flag from the session store', () => {
+    $sessionStates.set({ runtime: { busy: true } } as never)
+    expect(hudSessionStillBusy('runtime')).toBe(true)
+    expect(hudSessionStillBusy('other')).toBe(false)
+    expect(hudSessionStillBusy(null)).toBe(false)
+    $sessionStates.set({ runtime: { busy: false } } as never)
+    expect(hudSessionStillBusy('runtime')).toBe(false)
   })
 })

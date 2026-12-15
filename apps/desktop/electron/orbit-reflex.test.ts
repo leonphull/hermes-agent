@@ -191,6 +191,39 @@ describe('Orbit reflex focus hand-off', () => {
     expect(yieldFocus).not.toHaveBeenCalled()
   })
 
+  // Codex re-review (TOCTOU): the kill-switch flips while focus is being handed back.
+  it('refuses when the live kill-switch pauses during the async focus hand-off', async () => {
+    let status: 'idle' | 'paused' = 'idle'
+    let focused = true
+    const yieldFocus = vi.fn(async () => {
+      await Promise.resolve()
+      status = 'paused'
+      focused = false
+    })
+    const { deps: d, runFile, record } = deps({ isSelfFocused: () => focused, yieldFocus, wait, safetyStatus: () => status })
+    const result = await runOrbitReflex({ kind: 'scroll', direction: 'down' }, { readOnly: false }, d)
+    expect(result).toMatchObject({ ok: false, blocked: 'safety_paused', actMs: 0 })
+    expect(result.totalMs).toBeGreaterThanOrEqual(0)
+    expect(yieldFocus).toHaveBeenCalledOnce()
+    expect(runFile).toHaveBeenCalledTimes(0)
+    expect(record).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'scroll.down', outcome: 'blocked' }))
+  })
+
+  it('refuses when the kill-switch fence stops during the async focus hand-off', async () => {
+    fs.writeFileSync(fencePath, JSON.stringify({ state: 'active' }))
+    let focused = true
+    const yieldFocus = vi.fn(async () => {
+      await Promise.resolve()
+      fs.writeFileSync(fencePath, JSON.stringify({ state: 'stopped' }))
+      focused = false
+    })
+    const { deps: d, runFile } = deps({ isSelfFocused: () => focused, yieldFocus, wait, safetyStatus: () => 'idle' })
+    const result = await runOrbitReflex({ kind: 'nav', direction: 'back' }, { readOnly: false }, d)
+    expect(result).toMatchObject({ ok: false, blocked: 'safety_stopped', actMs: 0 })
+    expect(yieldFocus).toHaveBeenCalledOnce()
+    expect(runFile).toHaveBeenCalledTimes(0)
+  })
+
   it('checks the safety gate before touching focus', async () => {
     const yieldFocus = vi.fn()
     const { deps: d } = deps({ isSelfFocused: () => true, yieldFocus, wait })

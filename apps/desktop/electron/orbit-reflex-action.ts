@@ -16,12 +16,11 @@ const DIRECTIONS: Readonly<Record<Exclude<OrbitReflexAction['kind'], 'open_app'>
 }
 
 const APP_NAME = /^[A-Za-z0-9][A-Za-z0-9 .+-]{0,48}$/
-// App names are 1-3 tokens: "Safari", "Google Chrome", "Visual Studio Code", "1Password 8".
-const MAX_APP_TOKENS = 3
-// Conjunctions and prepositions mean a second clause; articles mean a description, not an app
-// name; verbs mean a compound or destructive request ("open Safari search X"). All of these belong
-// to the agent, not to a 0-LLM reflex.
+// A single word is an app name unless it is a function word, a pronoun, a UI noun, or a verb:
+// "open it", "open tab", "open settings", "open delete" all belong to the agent.
 const NON_APP_WORDS = new Set([
+  'it', 'that', 'this', 'here', 'there', 'tab', 'window', 'page', 'settings', 'back', 'forward',
+  'es', 'hier', 'dort', 'seite', 'fenster',
   'and', 'und', 'then', 'dann', 'or', 'oder', 'also', 'auch', 'with', 'mit',
   'for', 'für', 'fuer', 'to', 'in', 'on', 'auf', 'nach', 'from', 'von', 'at', 'bei',
   'the', 'a', 'an', 'my', 'der', 'die', 'das', 'den', 'dem', 'ein', 'eine', 'einen', 'mein', 'meine',
@@ -31,20 +30,25 @@ const NON_APP_WORDS = new Set([
   'schließe', 'zeige', 'lies', 'beende'
 ])
 
-const startsUpper = (token: string) => /^[A-Z]/.test(token)
-const startsLower = (token: string) => /^[a-z]/.test(token)
+// A multi-word name is only an app when it is a known app. Anything else ("open chrome tab",
+// "open Safari pricing", "open 1Password settings") is a sentence, and the agent handles it.
+// Lowercase, single-spaced; matched case-insensitively.
+const MULTI_WORD_APPS = new Set([
+  'google chrome', 'visual studio code', 'vs code', 'activity monitor', 'system settings', 'system preferences',
+  'app store', 'apple music', 'apple tv', 'voice memos', 'quicktime player', 'disk utility', 'screen sharing',
+  'brave browser', 'arc browser', 'microsoft edge', 'microsoft word', 'microsoft excel', 'microsoft powerpoint',
+  'microsoft teams', 'microsoft outlook', 'davinci resolve', 'adobe photoshop', 'adobe premiere', 'final cut pro',
+  'logic pro', 'hermes desktop', 'iterm 2', 'libreoffice writer', 'libreoffice calc', 'sublime text',
+  'android studio', 'intellij idea', 'photo booth', 'font book', 'keychain access', 'script editor',
+  'cleanmymac x', 'bambu studio'
+])
 
 export function isOrbitReflexAppName(value: string): boolean {
   if (!APP_NAME.test(value) || value.includes('..')) {
     return false
   }
-  const tokens = value.split(' ')
-  if (tokens.length > MAX_APP_TOKENS || !tokens.every(token => token && !NON_APP_WORDS.has(token.toLowerCase()))) {
-    return false
-  }
-  // Product names keep their casing ("Google Chrome", "Visual Studio Code"). A lowercase word after
-  // a capitalized name is a sentence ("Safari pricing page"), not an app.
-  return !(startsUpper(tokens[0]) && tokens.slice(1).some(startsLower))
+  const name = value.toLowerCase()
+  return name.includes(' ') ? MULTI_WORD_APPS.has(name) : !NON_APP_WORDS.has(name)
 }
 
 /** Rebuilds a fresh action from untrusted input, or returns null. Unknown fields are dropped. */

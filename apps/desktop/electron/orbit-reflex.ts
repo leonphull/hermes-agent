@@ -179,7 +179,11 @@ async function dispatch(action: OrbitReflexAction, deps: OrbitReflexDeps, now: (
 export async function runOrbitReflex(action: OrbitReflexAction, options: { readOnly: unknown }, deps: OrbitReflexDeps): Promise<OrbitReflexResult> {
   const now = deps.now ?? (() => performance.now())
   const startedAt = now()
-  const blocked = safetyBlock(deps, options.readOnly) ?? (await selfFocusBlock(action, deps))
+  // The focus hand-off waits up to FOCUS_HANDOFF_MS. The kill-switch can flip in that window, so the
+  // safety gate runs again right before dispatch (no check-then-act gap).
+  const blocked = safetyBlock(deps, options.readOnly)
+    ?? (await selfFocusBlock(action, deps))
+    ?? safetyBlock(deps, options.readOnly)
   const outcome = blocked ? { ok: false, blocked, actMs: 0 } : await dispatch(action, deps, now)
   const result: OrbitReflexResult = { ...outcome, action, totalMs: now() - startedAt }
   deps.record?.(clockEntry(result))
