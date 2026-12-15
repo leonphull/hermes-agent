@@ -111,25 +111,25 @@
 [data-hud-shell] [data-skydive-orb] .skydive-orb-bar {
   width: 3px;
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--portal-radius-round);
   background: var(--primary-foreground);
-  transition: height 180ms ease;
+  transition: height var(--portal-motion-base) var(--portal-ease);
 }
 
 [data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar {
-  animation: skydive-orb-wave 520ms ease-in-out infinite;
+  animation: skydive-orb-wave calc(var(--portal-motion-dictation-bar) * 2) var(--portal-ease) infinite;
 }
 
 [data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar:nth-child(2) {
-  animation-delay: 85ms;
+  animation-delay: calc(var(--portal-motion-placeholder-stagger) * 2);
 }
 
 [data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar:nth-child(3) {
-  animation-delay: 170ms;
+  animation-delay: calc(var(--portal-motion-placeholder-stagger) * 4);
 }
 
 [data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar:nth-child(4) {
-  animation-delay: 255ms;
+  animation-delay: calc(var(--portal-motion-placeholder-stagger) * 6);
 }
 
 @keyframes skydive-orb-wave {
