@@ -198,7 +198,7 @@ class CdpSnapshotSession:
 
     def _probe_identity(self) -> tuple[str, str, str, dict[str, str]]:
         tab = self._current_tab() if self._current_tab else {}
-        target_id = str((tab or {}).get("targetId") or (tab or {}).get("target_id") or "")
+        target_id = str((tab or {}).get("targetId") or (tab or {}).get("target_id") or (tab or {}).get("id") or "")
         tree = self._cdp("Page.getFrameTree").get("frameTree", {})
         frame = tree.get("frame", {})
         loaders: dict[str, str] = {}
@@ -333,8 +333,27 @@ class CdpSnapshotSession:
         if snapshot is not before or current is not node or route is not cdp:
             raise StaleRefError(node.ref, "action target changed")
 
+    @staticmethod
+    def _scroll_offset(cdp: _Cdp) -> tuple[int, int]:
+        # DOM.getBoxModel and Input.dispatchMouseEvent use viewport coordinates,
+        # whereas DOM.getNodeForLocation expects document (page) coordinates.
+        with contextlib.suppress(*_CDP_ERRORS):
+            metrics = cdp("Page.getLayoutMetrics", _response_timeout=0.35)
+            vp = metrics.get("cssLayoutViewport") or metrics.get("cssVisualViewport") or {}
+            if isinstance(vp, Mapping):
+                px, py = vp.get("pageX", 0), vp.get("pageY", 0)
+                if (
+                    isinstance(px, (int, float))
+                    and isinstance(py, (int, float))
+                    and math.isfinite(px)
+                    and math.isfinite(py)
+                ):
+                    return round(px), round(py)
+        return 0, 0
+
     def _hit_test(self, cdp: _Cdp, node: CompactAXNode, x: int, y: int) -> int:
-        hit = cdp("DOM.getNodeForLocation", x=x, y=y, includeUserAgentShadowDOM=True)
+        sx, sy = self._scroll_offset(cdp)
+        hit = cdp("DOM.getNodeForLocation", x=x + sx, y=y + sy, includeUserAgentShadowDOM=True)
         if not (hit_id := hit.get("backendNodeId")) or hit.get("frameId", node.frame_id) != node.frame_id:
             raise RuntimeError("Click intercepted: hit target unavailable in the expected frame")
         if hit_id != node.backend_node_id and not self._hit_is_descendant(cdp, node, hit_id):
@@ -422,25 +441,42 @@ class CdpSnapshotSession:
                 f"Cannot click_ref on native <option> {node.ref!r} ({node.name!r}); "
                 "use select_ref() on its parent <select> instead."
             )
+        def _box_center() -> tuple[int, int]:
+            try:
+                model = cdp("DOM.getBoxModel", backendNodeId=backend_id).get("model", {})
+            except _CDP_ERRORS as exc:
+                msg = str(exc).lower()
+                if (
+                    "could not compute box model" in msg
+                    or "no node with given id" in msg
+                    or "node is detached" in msg
+                ):
+                    raise StaleRefError(node.ref, "DOM node detached or has no box model") from exc
+                raise
+            quad = model.get("content") or model.get("border")
+            if not isinstance(quad, Sequence) or len(quad) < 8:
+                raise RuntimeError(f"Could not compute bounding box for ref {node.ref!r}.")
+            cx, cy = _quad_center(quad)
+            return int(cx), int(cy)
+
         with contextlib.suppress(*_CDP_ERRORS):
             cdp("DOM.scrollIntoViewIfNeeded", backendNodeId=backend_id)
+        x, y = _box_center()
         try:
-            model = cdp("DOM.getBoxModel", backendNodeId=backend_id).get("model", {})
-        except _CDP_ERRORS as exc:
-            msg = str(exc).lower()
-            if (
-                "could not compute box model" in msg
-                or "no node with given id" in msg
-                or "node is detached" in msg
-            ):
-                raise StaleRefError(node.ref, "DOM node detached or has no box model") from exc
-            raise
-        quad = model.get("content") or model.get("border")
-        if not isinstance(quad, Sequence) or len(quad) < 8:
-            raise RuntimeError(f"Could not compute bounding box for ref {node.ref!r}.")
-        cx, cy = _quad_center(quad)
-        x, y = int(cx), int(cy)
-        original_hit = self._hit_test(cdp, node, x, y)
+            original_hit = self._hit_test(cdp, node, x, y)
+        except RuntimeError:
+            # Sticky headers/footers often occlude elements scrolled to the viewport edge;
+            # center once and re-verify before failing closed.
+            with contextlib.suppress(*_CDP_ERRORS):
+                with _resolved_node(cdp, node) as target_obj:
+                    _run_on_object(
+                        cdp,
+                        target_obj,
+                        "function() { if (typeof this.scrollIntoView === 'function') "
+                        "this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'}); }",
+                    )
+            x, y = _box_center()
+            original_hit = self._hit_test(cdp, node, x, y)
         cdp("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
         # Check live post-hover label BEFORE final ref + hit-test verification so no CDP call
         # intervenes between the final hit-test and mousePressed.

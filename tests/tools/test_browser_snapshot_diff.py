@@ -256,21 +256,21 @@ class _FakeCdpPage:
             return {"frameTree": {"frame": {"id": "FRAME-MAIN", "url": self.url, "loaderId": self.loader}, "childFrames": []}}
         if method == "Accessibility.getFullAXTree":
             return {"nodes": self._nodes()}
-        if method == "Target.getTargets":
-            return {"targetInfos": []}
+        static = {
+            "Target.getTargets": {"targetInfos": []},
+            "DOM.getNodeForLocation": {"backendNodeId": 103},
+            "Runtime.releaseObject": {},
+            "DOM.scrollIntoViewIfNeeded": {},
+            "DOM.getBoxModel": {"model": {"content": [10, 20, 110, 20, 110, 60, 10, 60]}},
+            "Page.getLayoutMetrics": {"cssLayoutViewport": {"pageX": 0, "pageY": 0}},
+        }
+        if method in static:
+            return static[method]
         if method == "DOM.describeNode":
             backend_id = params.get("backendNodeId")
             if backend_id is None:
                 backend_id = int(params["objectId"].removeprefix("obj-"))
             return {"node": {"backendNodeId": backend_id}}
-        if method == "DOM.getNodeForLocation":
-            return {"backendNodeId": 103}
-        if method == "Runtime.releaseObject":
-            return {}
-        if method == "DOM.scrollIntoViewIfNeeded":
-            return {}
-        if method == "DOM.getBoxModel":
-            return {"model": {"content": [10, 20, 110, 20, 110, 60, 10, 60]}}
         if method == "Input.dispatchMouseEvent":
             if params.get("type") == "mouseReleased":
                 self.modal_open = True

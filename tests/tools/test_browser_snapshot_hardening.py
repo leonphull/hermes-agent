@@ -641,3 +641,101 @@ def test_ref_actions_publish_best_effort_screen_cursor(monkeypatch, tmp_path, ac
         assert receipt.keys() == {*expected, "seq", "expiresAt"}
     else:
         assert not receipt_path.exists()
+
+
+def test_hit_test_adds_scroll_offset_for_scrolled_pages_while_clicking_viewport_coords():
+    """Scrolled pages: DOM.getNodeForLocation needs document coords (x+pageX, y+pageY),
+    while Input.dispatchMouseEvent keeps viewport coords (x, y)."""
+    calls = []
+    nodes = [
+        {"nodeId": "1", "role": {"value": "RootWebArea"}, "name": {"value": "Docs"}, "backendDOMNodeId": 1, "childIds": ["2"]},
+        {"nodeId": "2", "role": {"value": "link"}, "name": {"value": "Splitting up"}, "backendDOMNodeId": 962, "childIds": []},
+    ]
+
+    def cdp(method, **params):
+        calls.append((method, params))
+        if method == "Page.getFrameTree":
+            return {"frameTree": {"frame": {"id": "main", "url": "https://example.test/docs", "loaderId": "L1"}}}
+        if method == "Target.getTargets":
+            return {"targetInfos": []}
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": nodes}
+        if method == "DOM.describeNode":
+            return {"node": {"backendNodeId": params["backendNodeId"], "nodeName": "A"}}
+        if method == "DOM.scrollIntoViewIfNeeded":
+            return {}
+        if method == "DOM.getBoxModel":
+            # Viewport box centered at (505, 399) after scrolling down 6467px
+            return {"model": {"content": [385, 389, 625, 389, 625, 409, 385, 409]}}
+        if method == "Page.getLayoutMetrics":
+            return {"cssLayoutViewport": {"pageX": 0, "pageY": 6467}}
+        if method == "DOM.getNodeForLocation":
+            if params["x"] == 505 and params["y"] == 6866:
+                return {"backendNodeId": 962, "frameId": "main"}
+            raise RuntimeError("CDP DOM.getNodeForLocation: No node found at given location")
+        if method == "DOM.resolveNode":
+            return {"object": {"objectId": "obj-962"}}
+        if method == "Runtime.callFunctionOn":
+            return {"result": {"value": "Splitting up"}}
+        if method in ("Runtime.releaseObject", "Input.dispatchMouseEvent"):
+            return {}
+        raise AssertionError(f"Unexpected CDP call: {method} {params}")
+
+    # Also verify /json/list 'id' key fallback (without 'targetId')
+    session = CdpSnapshotSession(cdp, current_tab=lambda: {"id": "tab-json-list"})
+    doc = session.snapshot()
+    res = session.click_ref(f"{doc.snapshot_id}:e1")
+    assert res["coordinates"] == [505, 399]
+    presses = [p for m, p in calls if m == "Input.dispatchMouseEvent" and p.get("type") == "mousePressed"]
+    assert presses and presses[0]["x"] == 505 and presses[0]["y"] == 399
+    hits = [p for m, p in calls if m == "DOM.getNodeForLocation"]
+    assert all(h["x"] == 505 and h["y"] == 6866 for h in hits)
+
+
+def test_sticky_header_occlusion_retries_centered_scroll_before_failing():
+    """If scrollIntoViewIfNeeded leaves target under a sticky header, center once and succeed."""
+    centered = {"done": False}
+    nodes = [
+        {"nodeId": "1", "role": {"value": "RootWebArea"}, "name": {"value": "Shop"}, "backendDOMNodeId": 1, "childIds": ["2"]},
+        {"nodeId": "2", "role": {"value": "button"}, "name": {"value": "Filter"}, "backendDOMNodeId": 42, "childIds": []},
+    ]
+
+    def cdp(method, **params):
+        if method == "Page.getFrameTree":
+            return {"frameTree": {"frame": {"id": "main", "url": "https://shop.test", "loaderId": "L1"}}}
+        if method == "Target.getTargets":
+            return {"targetInfos": []}
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": nodes}
+        if method == "DOM.describeNode":
+            return {"node": {"backendNodeId": params["backendNodeId"], "nodeName": "BUTTON"}}
+        if method == "DOM.scrollIntoViewIfNeeded":
+            return {}
+        if method == "DOM.getBoxModel":
+            y = 400 if centered["done"] else 20
+            return {"model": {"content": [100, y - 10, 200, y - 10, 200, y + 10, 100, y + 10]}}
+        if method == "Page.getLayoutMetrics":
+            return {"cssLayoutViewport": {"pageX": 0, "pageY": 500}}
+        if method == "DOM.getNodeForLocation":
+            if not centered["done"]:
+                return {"backendNodeId": 999, "frameId": "main"}  # sticky header at y=20!
+            return {"backendNodeId": 42, "frameId": "main"}
+        if method == "DOM.resolveNode":
+            return {"object": {"objectId": f"obj-{params['backendNodeId']}"}}
+        if method == "Runtime.callFunctionOn":
+            decl = params.get("functionDeclaration", "")
+            if "scrollIntoView" in decl:
+                centered["done"] = True
+                return {"result": {"value": None}}
+            if "contains" in decl:
+                return {"result": {"value": False}}
+            return {"result": {"value": "Filter"}}
+        if method in ("Runtime.releaseObject", "Input.dispatchMouseEvent"):
+            return {}
+        raise AssertionError(f"Unexpected CDP call: {method} {params}")
+
+    session = CdpSnapshotSession(cdp, current_tab=lambda: {"targetId": "t1"})
+    doc = session.snapshot()
+    res = session.click_ref(f"{doc.snapshot_id}:e1")
+    assert centered["done"] is True
+    assert res["coordinates"] == [150, 400]
