@@ -97,11 +97,10 @@ export type SanitizedAnnotationItem =
   | { type: 'ring'; x: number; y: number; radius: number; color: string; label: string }
   | { type: 'arrow'; fromX: number; fromY: number; toX: number; toY: number; color: string; label: string }
   | { type: 'rect'; x: number; y: number; width: number; height: number; color: string; label: string }
-  | { type: 'cursor'; x: number; y: number; fromX: number; fromY: number; clicking: boolean; transitionMs: number; color: string; label: string }
+  | { type: 'cursor'; x: number; y: number; fromX: number; fromY: number; clicking: boolean; transitionMs: number; color: string; label: string; isLiveCursor?: true }
 
 export interface SanitizedAnnotationPayload {
   items: SanitizedAnnotationItem[]
-  cursorFromLayer?: boolean
   caption: string
   captionPoint: { x: number; y: number } | null
   ttlMs: number
@@ -548,9 +547,11 @@ export function projectAnnotationsForDisplay(
     }
   }
 
-  const ignoreCursorForCaption =
-    payload.cursorFromLayer === true || payload.items.some(item => item.type !== 'cursor')
-  const captionAnchor = ignoreCursorForCaption ? localItems.find(item => item.type !== 'cursor') : localItems[0]
+  const isLiveCursorItem = (item: SanitizedAnnotationItem) => item.type === 'cursor' && item.isLiveCursor === true
+  const hasNonCursorPayloadItem = payload.items.some(item => item.type !== 'cursor')
+  const captionAnchor = hasNonCursorPayloadItem
+    ? localItems.find(item => item.type !== 'cursor')
+    : localItems.find(item => !isLiveCursorItem(item))
   const { caption, captionPoint } = projectCaption(payload, displayBounds, captionAnchor, isPrimary)
 
   if (!localItems.length && !caption) {
@@ -588,10 +589,10 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
       return null
     }
     const baseItems = latestPayload ? latestPayload.items : []
-    const items = latestCursor ? [...baseItems, latestCursor] : baseItems
+    const liveItem = latestCursor ? { ...latestCursor, isLiveCursor: true as const } : null
+    const items = liveItem ? [...baseItems, liveItem] : baseItems
     return {
       items,
-      cursorFromLayer: Boolean(latestCursor),
       caption: latestPayload?.caption ?? '',
       captionPoint: latestPayload?.captionPoint ?? null,
       ttlMs: latestPayload?.ttlMs ?? DEFAULT_ANNOTATION_TTL_MS

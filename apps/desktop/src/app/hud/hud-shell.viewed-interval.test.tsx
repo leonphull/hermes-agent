@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -121,7 +122,7 @@ describe('HudShell edge poll', () => {
     const previous = window.hermesDesktop
     Object.assign(window, { hermesDesktop: { hud: { setTucked } } })
     try {
-      const { container } = render(<MemoryRouter><HudShell /></MemoryRouter>)
+      const { container } = render(<StrictMode><MemoryRouter><HudShell /></MemoryRouter></StrictMode>)
       const shell = container.querySelector('[data-hud-shell]')!
       fireEvent.click(shell.querySelector('[data-skydive-orb]')!)
       await act(async () => {
@@ -139,6 +140,11 @@ describe('HudShell edge poll', () => {
 
       expect(setTucked).toHaveBeenCalledTimes(1)
       expect(setTucked).toHaveBeenCalledWith(false)
+
+      // Clicking the orb while CUA safety bar is active must never tuck the native window
+      setTucked.mockClear()
+      fireEvent.click(shell.querySelector('[data-skydive-orb]')!)
+      expect(setTucked).not.toHaveBeenCalled()
     } finally {
       act(() => {
         resetCuaControl()

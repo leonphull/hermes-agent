@@ -513,14 +513,35 @@ describe('projectAnnotationsForDisplay cursor caption isolation', () => {
     expect(d2?.items[0]?.type).toBe('cursor')
     expect(d2?.caption).toBe('')
 
-    // Caption-only overlay combined with layered cursor also stays strictly on Display 1
-    const captionOnlyWithLayer = {
-      ...sanitizeAnnotationPayload({ caption: 'Working...', items: [{ type: 'cursor', x: 1800, y: 200 }] })!,
-      cursorFromLayer: true
-    }
+    // Caption-only overlay combined with layered live cursor stays strictly on Display 1
+    const captionOnlyWithLayer = sanitizeAnnotationPayload({
+      caption: 'Working...',
+      items: [{ type: 'cursor', x: 1800, y: 200 }]
+    })!
+    captionOnlyWithLayer.items = captionOnlyWithLayer.items.map(item =>
+      item.type === 'cursor' ? { ...item, isLiveCursor: true as const } : item
+    )
     const cd1 = projectAnnotationsForDisplay(captionOnlyWithLayer, { x: 0, y: 0, width: 1440, height: 900 }, true)
     const cd2 = projectAnnotationsForDisplay(captionOnlyWithLayer, { x: 1440, y: 0, width: 1440, height: 900 }, false)
     expect(cd1?.caption).toBe('Working...')
     expect(cd2?.caption).toBe('')
+
+    // Explicit annotation cursor on Display 2 keeps its caption even while a live cursor is active
+    const explicitCursorWithLive = sanitizeAnnotationPayload({
+      caption: 'Click here',
+      items: [
+        { type: 'cursor', x: 1800, y: 200 },
+        { type: 'cursor', x: 200, y: 200 }
+      ]
+    })!
+    explicitCursorWithLive.items = [
+      explicitCursorWithLive.items[0]!,
+      { ...(explicitCursorWithLive.items[1] as Extract<typeof explicitCursorWithLive.items[number], { type: 'cursor' }>), isLiveCursor: true as const }
+    ]
+    const ed1 = projectAnnotationsForDisplay(explicitCursorWithLive, { x: 0, y: 0, width: 1440, height: 900 }, true)
+    const ed2 = projectAnnotationsForDisplay(explicitCursorWithLive, { x: 1440, y: 0, width: 1440, height: 900 }, false)
+    expect(ed2?.caption).toBe('Click here')
+    expect(ed2?.captionPoint).toEqual({ x: 378, y: 224 })
+    expect(ed1?.captionPoint).toBeNull()
   })
 })

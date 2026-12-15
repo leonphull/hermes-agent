@@ -217,11 +217,14 @@ export function HudShell() {
   const cuaSafetyVisible = cuaControl.status !== 'idle'
   const orbTucked = compactOrb && !cuaSafetyVisible
   const tuckRequest = useRef(0)
+  const nativeTuckedRef = useRef(false)
   const setTucked = useCallback((value: boolean) => {
     const request = ++tuckRequest.current
+    nativeTuckedRef.current = value
     setCompactOrb(value)
     const rollback = () => {
       if (request === tuckRequest.current) {
+        nativeTuckedRef.current = !value
         setCompactOrb(!value)
       }
     }
@@ -235,38 +238,23 @@ export function HudShell() {
     setTucked(false)
     holdBand()
   }, [holdBand, setTucked])
-  const tuck = useCallback(() => setTucked(true), [setTucked])
-
-  const untuckIfTucked = useCallback(() => {
-    setCompactOrb(current => {
-      if (!current) {
-        return false
-      }
-      const request = ++tuckRequest.current
-      const rollback = () => {
-        if (request === tuckRequest.current) {
-          setCompactOrb(true)
-        }
-      }
-      void window.hermesDesktop?.hud?.setTucked?.(false).then(ok => {
-        if (!ok) {
-          rollback()
-        }
-      }, rollback)
-      return false
-    })
-  }, [])
+  const tuck = useCallback(() => {
+    if (!cuaSafetyVisible) {
+      setTucked(true)
+    }
+  }, [cuaSafetyVisible, setTucked])
 
   useEffect(() => {
-    if (cuaSafetyVisible) {
-      untuckIfTucked()
+    if (cuaSafetyVisible && nativeTuckedRef.current) {
+      setTucked(false)
     }
-  }, [cuaSafetyVisible, untuckIfTucked])
+  }, [cuaSafetyVisible, setTucked])
 
   // Main has already placed the window on the requested display. Invalidate
   // any outstanding tuck reply without issuing a second native resize.
   const revealPlacedHud = useCallback(() => {
     tuckRequest.current += 1
+    nativeTuckedRef.current = false
     setCompactOrb(false)
     holdBand()
     if (document.hasFocus()) {
