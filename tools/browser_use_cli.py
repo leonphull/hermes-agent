@@ -33,6 +33,7 @@ from tools.browser_harness_dirs import (
 from browser.lightpanda import merge_sane_path
 from browser import session_lifecycle
 from browser.session import REAL_PROFILE_SUFFIX, register_real_profile_session
+from browser.session_cloud import is_headed_mode
 from browser.session_lifecycle import record_session_created_targets
 from tools.browser_use_shot import ACTIVATE_NEVER, CREATED_TARGETS_ENV, harness_command
 from utils import is_truthy_value
@@ -897,7 +898,10 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
         code = _OWN_TAB_PREAMBLE + code
     # Every backend: capture_screenshot() falls back to jpeg instead of hanging on a png a hidden tab never
     # renders; only on a cloud browser does it (and new_tab) bring the tab to the front (tools/browser_use_shot.py).
-    cmd = harness_command(cmd, activate=env.pop(_CLOUD_BROWSER_SENTINEL, None) or ACTIVATE_NEVER)
+    # Only managed local Chromium has a known relationship to the Desktop's screen.
+    pointer_home = str(get_hermes_home()) if local_engine == "local" and _quiet(is_headed_mode, False) else None
+    cmd = harness_command(cmd, activate=env.pop(_CLOUD_BROWSER_SENTINEL, None) or ACTIVATE_NEVER,
+                          pointer_home=pointer_home)
     session_cache_key = (env.pop(_REAL_PROFILE_KEY_SENTINEL, None)
                          or _backend_cache_key(task_id, session, sidecar=local_sidecar))
 

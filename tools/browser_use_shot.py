@@ -18,6 +18,7 @@ import logging
 import os
 import tempfile
 from functools import partial
+from pathlib import Path
 from typing import Any, Callable
 
 from .browser_snapshot_cdp import install_snapshot_helpers
@@ -222,7 +223,7 @@ def _harness_frame_routes(helpers: Any):
 
 
 def install(helpers: Any, activate: str = ACTIVATE_NEVER, *,
-            cdp_for_target: Callable[..., Any] | None = None) -> None:
+            cdp_for_target: Callable[..., Any] | None = None, pointer_home: str | None = None) -> None:
     """Rebind the helpers on the ``browser_harness.helpers`` module before ``browser_harness.run`` star-imports
     them, so the agent's code, the harness's step tracer and recorder all see these. Activation is for
     browsers no human is watching (cloud): there a background tab only costs throttling and blank
@@ -237,7 +238,8 @@ def install(helpers: Any, activate: str = ACTIVATE_NEVER, *,
                                                              activate_hidden=check)
     if activate != ACTIVATE_NEVER and _is_harness_helper(helpers.new_tab):
         helpers.new_tab = make_new_tab(helpers.new_tab, helpers.cdp, activate=check)
-    install_snapshot_helpers(helpers, allow_activate=check, cdp_for_target=cdp_for_target)
+    install_snapshot_helpers(helpers, allow_activate=check, cdp_for_target=cdp_for_target,
+                             pointer_home=Path(pointer_home) if pointer_home is not None else None)
 
 
 _HARNESS_MODULE_ARGS = ["-m", "browser_harness.run"]
@@ -249,15 +251,16 @@ sys.modules[package.__name__] = package
 from _hermes_browser_exec import browser_use_shot as shot
 import browser_harness.helpers as helpers
 with shot._harness_frame_routes(helpers) as frame_routes:
-    shot.install(helpers, activate={activate!r}, cdp_for_target=frame_routes)
+    shot.install(helpers, activate={activate!r}, cdp_for_target=frame_routes, pointer_home={pointer_home!r})
     runpy.run_module('browser_harness.run', run_name='__main__', alter_sys=True)
 """
 
 
-def harness_command(cmd: list[str], activate: str) -> list[str]:
+def harness_command(cmd: list[str], activate: str, *, pointer_home: str | None = None) -> list[str]:
     """``python -m browser_harness.run`` as a launcher that installs these helpers first. The model's code
     still arrives untouched on stdin (no preamble shifting its traceback line numbers). This file is loaded
     by path: the harness interpreter has no Hermes checkout on sys.path."""
     if cmd[1:] != _HARNESS_MODULE_ARGS:
         return cmd
-    return [cmd[0], "-c", _LAUNCHER.format(path=os.path.abspath(__file__), activate=activate)]
+    return [cmd[0], "-c", _LAUNCHER.format(path=os.path.abspath(__file__), activate=activate,
+                                           pointer_home=pointer_home)]

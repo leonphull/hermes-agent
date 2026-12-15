@@ -59,7 +59,7 @@ describe('HudShell edge poll', () => {
     vi.restoreAllMocks()
   })
 
-  it('tucks natively, wakes on hover and accepts a shortcut without starting voice', () => {
+  it('tucks natively, ignores hover, and expands on click or shortcut', () => {
     const setTucked = vi.fn(async () => true)
     let expand = () => {}
     const previous = window.hermesDesktop
@@ -75,7 +75,11 @@ describe('HudShell edge poll', () => {
       expect(shell.hasAttribute('data-notch-tucked')).toBe(true)
       expect(setTucked).toHaveBeenLastCalledWith(true)
       expect(shell.querySelector('[data-hud-resize]')).toBeNull()
-      fireEvent.mouseEnter(shell.querySelector('[data-notch-handle]')!)
+      const handle = shell.querySelector('[data-notch-handle]')!
+      fireEvent.mouseEnter(handle)
+      expect(setTucked).toHaveBeenCalledTimes(1)
+      expect(shell.hasAttribute('data-notch-tucked')).toBe(true)
+      fireEvent.click(handle)
       expect(setTucked).toHaveBeenLastCalledWith(false)
       tuck()
       setTucked.mockClear()
@@ -117,8 +121,13 @@ describe('HudShell edge poll', () => {
     }
   })
 
-  it('does not infinitely retry setTucked(false) if native untuck returns false', async () => {
-    const setTucked = vi.fn(async (value: boolean) => value)
+  it.each(['false', 'reject'])('does not retry a rejected native untuck (%s)', async failure => {
+    const setTucked = vi.fn(async (value: boolean) => {
+      if (!value && failure === 'reject') {
+        throw new Error('native untuck rejected')
+      }
+      return value
+    })
     const previous = window.hermesDesktop
     Object.assign(window, { hermesDesktop: { hud: { setTucked } } })
     try {

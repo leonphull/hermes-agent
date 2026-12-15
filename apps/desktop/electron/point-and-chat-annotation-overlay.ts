@@ -71,13 +71,21 @@ export interface AnnotationTextItem {
   fontWeight?: 'normal' | 'bold'
 }
 
+export interface AnnotationCardMetric {
+  label: string
+  value: string
+  tone?: 'neutral' | 'positive' | 'warning'
+}
+
 export interface AnnotationCardItem {
   type: 'card'
   x: number
   y: number
   title: string
   body: string
+  variant?: 'say' | 'checklist' | 'dashboard'
   checklist?: AnnotationChecklistItem[]
+  metrics?: AnnotationCardMetric[]
   color?: string
 }
 
@@ -151,12 +159,23 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
   font: 500 11px/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
   white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .annotation-card {
-  position: fixed; box-sizing: border-box; width: min(320px, 100vw - 24px); max-width: none;
+  position: fixed; box-sizing: border-box; width: min(480px, 100vw - 24px);
   max-height: calc(100vh - 24px); overflow: hidden; overflow-wrap: anywhere;
-  white-space: normal; border-radius: 12px; padding: 12px;
-  font: 500 14px/1.4 "Mona Sans", system-ui, sans-serif;
+  border: 1px solid; border-radius: 16px; padding: 22px;
+  background: #17191f; color: #f5f6f8; box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+  font: 400 15px/22px "Mona Sans", system-ui, sans-serif;
 }
-.annotation-card strong { display: block; font: 600 16px/1.4 "Oswald", system-ui, sans-serif; }
+.annotation-card[data-variant='dashboard'] { width: min(560px, 100vw - 24px); }
+.annotation-card strong { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+.annotation-card-untyped { color: transparent; }
+.annotation-metrics {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  gap: 12px 16px; margin: 14px 0 0; padding-top: 12px; border-top: 1px solid #474b54;
+}
+.annotation-metrics dt { color: #b6becb; font-size: 13px; }
+.annotation-metrics dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.annotation-metrics [data-tone='positive'] { color: #8fd7aa; }
+.annotation-metrics [data-tone='warning'] { color: #ffce80; }
 .annotation-checklist { list-style: none; margin: 8px 0 0; padding: 0; }
 .annotation-checklist li { display: flex; gap: 7px; margin-top: 4px; }
 .annotation-checklist .checked { opacity: 0.65; }
@@ -170,7 +189,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
   font: 500 12px/1.3 -apple-system, BlinkMacSystemFont, sans-serif;
   white-space: nowrap; max-width: min(360px, 80vw); overflow: hidden; text-overflow: ellipsis; }
-</style><svg id="layer"></svg><div id="labels"></div><div id="caption" hidden></div>`
+</style><svg id="layer"></svg><div id="cards"></div><div id="labels"></div><div id="caption" hidden></div>`
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -202,7 +221,7 @@ function sanitizeColor(value: unknown): string | null {
 }
 
 const ITEM_FIELDS: Record<string, readonly string[]> = {
-  card: ['type', 'x', 'y', 'color', 'title', 'body', 'checklist'],
+  card: ['type', 'x', 'y', 'color', 'title', 'body', 'variant', 'checklist', 'metrics'],
   text: ['type', 'x', 'y', 'text', 'color', 'fontSize', 'fontWeight'],
   circle: ['type', 'x', 'y', 'radius', 'color', 'label'],
   ring: ['type', 'x', 'y', 'radius', 'color', 'label'],
@@ -326,17 +345,49 @@ function sanitizeTextItem(raw: Record<string, unknown>, color: string): Sanitize
   return { type: 'text', x: raw.x, y: raw.y, text, color, fontSize, fontWeight }
 }
 
+function sanitizeMetrics(value: unknown): AnnotationCardMetric[] | null {
+  if (!Array.isArray(value) || value.length > 6) {
+    return null
+  }
+  const metrics: AnnotationCardMetric[] = []
+  for (const entry of value) {
+    if (!isRecord(entry) || Object.keys(entry).some(key => !['label', 'value', 'tone'].includes(key)) ||
+      typeof entry.label !== 'string' || entry.label.length > 80 ||
+      typeof entry.value !== 'string' || entry.value.length > 80) {
+      return null
+    }
+    const { tone } = entry
+    const label = sanitizeText(entry.label, 80)
+    const text = sanitizeText(entry.value, 80)
+    if (!label || !text || (tone !== undefined && tone !== 'neutral' && tone !== 'positive' && tone !== 'warning')) {
+      return null
+    }
+    metrics.push({ label, value: text, ...(tone === undefined ? {} : { tone }) })
+  }
+  return metrics
+}
+
 function sanitizeCardItem(raw: Record<string, unknown>, color: string): SanitizedAnnotationItem | null {
   const title = sanitizeText(raw.title, 80)
   const body = sanitizeText(raw.body, 360)
   if (!title || !body || !isFiniteCoord(raw.x) || !isFiniteCoord(raw.y)) {
     return null
   }
-  const checklist = raw.checklist === undefined ? undefined : sanitizeChecklist(raw.checklist)
-  if (checklist === null) {
+  const { variant } = raw
+  if (variant !== undefined && variant !== 'say' && variant !== 'checklist' && variant !== 'dashboard') {
     return null
   }
-  return { type: 'card', title, body, x: raw.x, y: raw.y, color, ...(checklist === undefined ? {} : { checklist }) }
+  const checklist = raw.checklist === undefined ? undefined : sanitizeChecklist(raw.checklist)
+  const metrics = raw.metrics === undefined ? undefined : sanitizeMetrics(raw.metrics)
+  if (checklist === null || metrics === null) {
+    return null
+  }
+  return {
+    type: 'card', title, body, x: raw.x, y: raw.y, color,
+    ...(variant === undefined ? {} : { variant }),
+    ...(checklist === undefined ? {} : { checklist }),
+    ...(metrics === undefined ? {} : { metrics })
+  }
 }
 
 function sanitizeItem(raw: unknown, defaultTransitionMs: number): SanitizedAnnotationItem | null {

@@ -17,15 +17,38 @@ from tools.tour_presets import TourPreset
 ACTIONS = ("targets", "show", "start", "next", "prev", "stop", "card")
 SURFACES = ("app", "preview")
 SIDES = ("top", "right", "bottom", "left")
+CARD_VARIANTS = ("say", "checklist", "dashboard")
+METRIC_TONES = ("neutral", "positive", "warning")
+MAX_CARD_METRICS = 6
+MAX_METRIC_TEXT = 80
 
 
 PRESETS = tuple(TourPreset)
 
 
+def _valid_metrics(metrics: object) -> bool:
+    if not isinstance(metrics, list) or len(metrics) > MAX_CARD_METRICS:
+        return False
+    for item in metrics:
+        if not isinstance(item, dict) or item.keys() - {"label", "value", "tone"}:
+            return False
+        for key in ("label", "value"):
+            text = item.get(key)
+            if not isinstance(text, str) or not text.strip() or len(text) > MAX_METRIC_TEXT:
+                return False
+        if "tone" in item and item["tone"] not in METRIC_TONES:
+            return False
+    return True
+
+
 def _valid_card(card: object) -> bool:
     if not isinstance(card, dict) or card.get("type") != "card":
         return False
-    if card.keys() - {"type", "x", "y", "title", "body", "color", "checklist"}:
+    if card.keys() - {"type", "x", "y", "title", "body", "color", "variant", "checklist", "metrics"}:
+        return False
+    if "variant" in card and card["variant"] not in CARD_VARIANTS:
+        return False
+    if "metrics" in card and not _valid_metrics(card["metrics"]):
         return False
     for axis in ("x", "y"):
         value = card.get(axis)
@@ -158,6 +181,23 @@ TOUR_SCHEMA = {
                     "title": {"type": "string", "maxLength": 80},
                     "body": {"type": "string", "maxLength": 360},
                     "color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+                    "variant": {
+                        "type": "string", "enum": list(CARD_VARIANTS),
+                        "description": "say animates narration; checklist shows progress; dashboard makes room for metrics.",
+                    },
+                    "metrics": {
+                        "type": "array", "maxItems": MAX_CARD_METRICS,
+                        "description": "Read-only values displayed in a flat grid. All text is literal.",
+                        "items": {
+                            "type": "object", "additionalProperties": False,
+                            "required": ["label", "value"],
+                            "properties": {
+                                "label": {"type": "string", "minLength": 1, "maxLength": MAX_METRIC_TEXT},
+                                "value": {"type": "string", "minLength": 1, "maxLength": MAX_METRIC_TEXT},
+                                "tone": {"type": "string", "enum": list(METRIC_TONES)},
+                            },
+                        },
+                    },
                     "checklist": {
                         "type": "array", "maxItems": 12,
                         "description": "Read-only progress; replace the card to update checked states.",

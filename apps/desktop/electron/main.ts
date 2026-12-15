@@ -12496,7 +12496,7 @@ const pointAndChatHost = createPointAndChatHost({
     hudIpc.offerPointedPick(win, pick)
   },
   log: rememberLog
-})
+}, HERMES_HOME)
 
 // Latest state push from the primary renderer (connection + recent sessions),
 // replayed to a quick window that spawns after the push happened.

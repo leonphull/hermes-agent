@@ -3,13 +3,12 @@ from __future__ import annotations
 
 import base64
 import json
-import time
-import uuid
 from typing import Any
 
 from agent.image_eviction_policy import image_dimensions_from_bytes
 from hermes_constants import get_hermes_home
 from tools.computer_use.cua_backend_parse import _parse_elements_from_tree
+from tools.cua_pointer_receipt import record_pointer_motion as _write_pointer_receipt
 
 
 def read_local_fence() -> tuple[str, str]:
@@ -73,17 +72,4 @@ def record_pointer_motion(
     clicking: bool = False,
 ) -> None:
     """Publish a short driver-motion grace receipt + optional target coords for Desktop's cursor overlay."""
-    home = get_hermes_home()
-    home.mkdir(parents=True, exist_ok=True)
-    payload: dict[str, Any] = {
-        "expiresAt": time.time() * 1000 + 250,
-        "seq": uuid.uuid4().hex,
-        "clicking": bool(clicking),
-    }
-    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
-        payload["x"] = float(x)
-        payload["y"] = float(y)
-    target = home / "cua-pointer.json"
-    temp = home / f"cua-pointer.{uuid.uuid4().hex}.tmp"
-    temp.write_text(json.dumps(payload), encoding="utf-8")
-    temp.replace(target)
+    _write_pointer_receipt(get_hermes_home(), x, y, clicking=clicking)

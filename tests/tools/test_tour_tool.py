@@ -135,3 +135,23 @@ def test_card_checklist_is_strict_bounded_and_preserved_on_the_bridge():
     assert send(updated)["success"]
     assert calls[-1]["steps"] == [card | {"checklist": updated}]
     assert send([])["success"]
+
+
+
+def test_card_variants_and_metrics_are_validated_before_the_tour_bridge():
+    calls = []
+    card = {"type": "card", "x": -10, "y": 20, "title": "Result", "body": "Ready"}
+    metric = {"label": "<img src=x>", "value": "48", "tone": "positive"}
+
+    def send(**patch):
+        return _run(action="card", card=card | patch, callback=lambda p: calls.append(p) or '{"success":true}')
+
+    for patch in ({"variant": "unknown"}, {"variant": None}, {"metrics": [metric] * 7},
+                  {"metrics": [metric | {"href": "bad"}]}, {"metrics": [metric | {"tone": "danger"}]},
+                  {"metrics": [metric | {"value": 48}]}, {"metrics": [metric | {"label": " ", "value": "x" * 81}]}):
+        assert "error" in send(**patch)
+    assert calls == []
+    assert send(variant="say")["success"]
+    assert send(variant="checklist")["success"]
+    assert send(variant="dashboard", metrics=[metric] * 6)["success"]
+    assert calls[-1]["steps"] == [card | {"variant": "dashboard", "metrics": [metric] * 6}]

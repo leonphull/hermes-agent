@@ -1,9 +1,9 @@
 import { type BrowserWindow, screen } from 'electron'
 
-import { applyHudResetBounds, defaultHudBounds, hudBoundsBelowPick, notchBounds } from './hud-geometry'
+import { applyHudResetBounds, defaultHudBounds, hudBoundsBelowPick, notchBounds, type OrbitNotchMode } from './hud-geometry'
 import { snapHudBounds } from './hud-snap'
 
-const tucked = new WeakSet<BrowserWindow>()
+const tucked = new WeakMap<BrowserWindow, OrbitNotchMode>()
 
 export function isNotchTucked(win: BrowserWindow): boolean {
   return tucked.has(win)
@@ -54,24 +54,26 @@ export function hudLaunchBounds(isMac: boolean, readSaved: () => Electron.Rectan
   return defaultHudBounds(area)
 }
 
-function placeNotch(win: BrowserWindow, compact: boolean, target?: Electron.Rectangle): boolean {
-  if (!applyHudResetBounds(win, notchBounds(workArea(target), compact))) {
+function placeNotch(win: BrowserWindow, compact: boolean, target?: Electron.Rectangle, orbit: OrbitNotchMode = 'rest'): boolean {
+  if (!applyHudResetBounds(win, notchBounds(workArea(target), compact, orbit))) {
     return false
   }
   if (compact) {
-    tucked.add(win)
-    win.setIgnoreMouseEvents(false)
-    if (win.isFocused()) {
-      win.blur()
+    if (!tucked.has(win)) {
+      win.setIgnoreMouseEvents(false)
+      if (win.isFocused()) {
+        win.blur()
+      }
     }
+    tucked.set(win, orbit)
   } else if (tucked.delete(win)) {
     win.setIgnoreMouseEvents(true, { forward: true })
   }
   return true
 }
 
-export function setNotchTucked(win: BrowserWindow, compact: boolean): boolean {
-  return placeNotch(win, compact, win.getBounds())
+export function setNotchTucked(win: BrowserWindow, compact: boolean, orbit?: OrbitNotchMode): boolean {
+  return placeNotch(win, compact, win.getBounds(), orbit)
 }
 
 export function placeOpenHud(
@@ -95,7 +97,7 @@ export function placeOpenHud(
 export function bindNotchDisplay(win: BrowserWindow): void {
   const reposition = () => {
     if (!win.isDestroyed()) {
-      applyHudResetBounds(win, notchBounds(workArea(win.getBounds()), tucked.has(win)))
+      applyHudResetBounds(win, notchBounds(workArea(win.getBounds()), tucked.has(win), tucked.get(win)))
     }
   }
   screen.on('display-metrics-changed', reposition)

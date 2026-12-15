@@ -1,3 +1,7 @@
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
 import { BrowserWindow } from 'electron'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -259,7 +263,7 @@ describe('createAnnotationOverlay IPC and lifecycle', () => {
       getQuickEntryPresentation: () => null,
       openPointedHud: () => {},
       log: () => {}
-    })
+    }, '/unused')
     host.registerIpc()
     const show = state.handlers.get(ANNOTATION_SHOW_CHANNEL)!
     const clear = state.handlers.get(ANNOTATION_CLEAR_CHANNEL)!
@@ -544,4 +548,48 @@ describe('projectAnnotationsForDisplay cursor caption isolation', () => {
     expect(ed2?.captionPoint).toEqual({ x: 378, y: 224 })
     expect(ed1?.captionPoint).toBeNull()
   })
+})
+
+it('bounds card variants and rejects unknown metric keys, tones, and oversized lists', () => {
+  const card = { type: 'card', title: 'Result', body: 'Ready', x: 10, y: 20 }
+  const metric = { label: '  Rendered  ', value: ' 48 ', tone: 'positive' }
+  expect(sanitizeAnnotationPayload({ items: [{ ...card, variant: 'dashboard', metrics: [metric] }] })?.items[0])
+    .toMatchObject({ variant: 'dashboard', metrics: [{ label: 'Rendered', value: '48', tone: 'positive' }] })
+  for (const patch of [
+    { variant: 'unknown' }, { metrics: Array(7).fill(metric) }, { metrics: [{ ...metric, href: 'no' }] },
+    { metrics: [{ ...metric, tone: 'danger' }] }, { metrics: [{ ...metric, label: ' ' }] },
+    { metrics: [{ ...metric, value: 48 }] }, { metrics: [{ ...metric, value: 'x'.repeat(81) }] }
+  ]) {
+    expect(sanitizeAnnotationPayload({ items: [{ ...card, ...patch }] })).toBeNull()
+  }
+})
+
+
+it('shows a standalone browser pointer from the local atomic receipt, without starting CUA', async () => {
+  vi.useRealTimers()
+  state.windows = []
+  const hermesHome = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-browser-marker-'))
+  const host = createPointAndChatHost({
+    appRoot: '/unused', isMac: true,
+    dismissQuickEntry: () => {}, getMainWindow: () => null, getQuickEntryWindow: () => null,
+    getQuickEntryPresentation: () => null, openPointedHud: () => {}, log: () => {}
+  }, hermesHome)
+  try {
+    host.restoreSettings()
+    const temp = path.join(hermesHome, 'browser-pointer.temp')
+    fs.writeFileSync(temp, JSON.stringify({ seq: 'browser', expiresAt: Date.now() + 250, x: -600, y: 120, clicking: true }))
+    fs.renameSync(temp, path.join(hermesHome, 'browser-pointer.json'))
+    const secondary = () => state.windows.find(win => win.bounds.x === -1280)
+    await expect.poll(secondary).toBeDefined()
+    const overlay = secondary()!
+    overlay.didFinishLoad?.()
+    expect(overlay.sent.at(-1)?.payload).toMatchObject({
+      caption: '', items: [{ type: 'cursor', isLiveCursor: true, x: 680, y: 120, clicking: true }]
+    })
+    expect(fs.existsSync(path.join(hermesHome, 'cua-pointer.json'))).toBe(false)
+    expect(fs.existsSync(path.join(hermesHome, 'cua-killswitch.json'))).toBe(false)
+  } finally {
+    host.dispose()
+    fs.rmSync(hermesHome, { recursive: true, force: true })
+  }
 })

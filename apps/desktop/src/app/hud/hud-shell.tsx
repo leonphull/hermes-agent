@@ -9,6 +9,7 @@ import { $cuaControl } from '@/store/cua-control'
 import { $activeSessionAwaitingInput } from '@/store/prompts'
 import { $busy, $messages } from '@/store/session'
 
+import type { OrbitNotchMode } from '../../../electron/hud-geometry'
 import { requestComposerFocus } from '../chat/composer/focus'
 import { RICH_INPUT_SLOT } from '../chat/composer/rich-editor'
 import { WiredPane } from '../contrib/wiring'
@@ -20,7 +21,7 @@ import { useHudGlass } from './glass'
 import { openHudSessionInChat, useHudGoto, useReportHudSession } from './handoff'
 import { HudControlsProvider } from './pointed-context'
 import { hudResizeDirections, useHudResizeHandle } from './resize-handle'
-import { SkydiveVoiceOrb } from './skydive-voice-orb'
+import { SkydiveVoiceOrb, useOrbitVisualState } from './skydive-voice-orb'
 import { useHudThreadFocus } from './thread-focus'
 import { useHudTranscriptBand } from './transcript-band'
 
@@ -216,11 +217,17 @@ export function HudShell() {
   const cuaControl = useStore($cuaControl)
   const cuaSafetyVisible = cuaControl.status !== 'idle'
   const orbTucked = compactOrb && !cuaSafetyVisible
+  const visualState = useOrbitVisualState(orbTucked)
+  const notchMode = visualState === 'chat' ? 'rest' : visualState
   const tuckRequest = useRef(0)
   const nativeTuckedRef = useRef(false)
-  const setTucked = useCallback((value: boolean) => {
+  const nativeNotchMode = useRef<OrbitNotchMode | null>(null)
+  const notchResizeRequest = useRef(0)
+  const setTucked = useCallback((value: boolean, mode: OrbitNotchMode = 'rest') => {
     const request = ++tuckRequest.current
     nativeTuckedRef.current = value
+    notchResizeRequest.current += 1
+    nativeNotchMode.current = mode
     setCompactOrb(value)
     const rollback = () => {
       if (request === tuckRequest.current) {
@@ -228,7 +235,9 @@ export function HudShell() {
         setCompactOrb(!value)
       }
     }
-    void window.hermesDesktop?.hud?.setTucked?.(value).then(ok => {
+    const invoke = window.hermesDesktop?.hud?.setTucked
+    const result = mode === 'rest' ? invoke?.(value) : invoke?.(value, mode)
+    void result?.then(ok => {
       if (!ok) {
         rollback()
       }
@@ -240,15 +249,38 @@ export function HudShell() {
   }, [holdBand, setTucked])
   const tuck = useCallback(() => {
     if (!cuaSafetyVisible) {
-      setTucked(true)
+      setTucked(true, notchMode)
     }
-  }, [cuaSafetyVisible, setTucked])
+  }, [cuaSafetyVisible, notchMode, setTucked])
 
   useEffect(() => {
     if (cuaSafetyVisible && nativeTuckedRef.current) {
       setTucked(false)
     }
   }, [cuaSafetyVisible, setTucked])
+
+  const resizeTuckedNotch = useCallback((mode: OrbitNotchMode) => {
+    if (nativeTuckedRef.current && nativeNotchMode.current !== mode) {
+      // Resize the native hit target without changing tuck intent or retrying failed IPC in a loop.
+      const request = ++notchResizeRequest.current
+      nativeNotchMode.current = mode
+      const rollback = () => {
+        if (request === notchResizeRequest.current) {
+          nativeNotchMode.current = null
+        }
+      }
+      void window.hermesDesktop?.hud?.setTucked?.(true, mode).then(ok => {
+        if (!ok) {
+          rollback()
+        }
+      }, rollback)
+    }
+  }, [])
+  useEffect(() => {
+    if (orbTucked) {
+      resizeTuckedNotch(notchMode)
+    }
+  }, [notchMode, orbTucked, resizeTuckedNotch])
 
   // Main has already placed the window on the requested display. Invalidate
   // any outstanding tuck reply without issuing a second native resize.
@@ -421,7 +453,12 @@ export function HudShell() {
         } as CSSProperties
       }
     >
-      <SkydiveVoiceOrb compactOrb={orbTucked} onToggleCompactOrb={orbTucked ? expand : tuck} />
+      <SkydiveVoiceOrb
+        compactOrb={orbTucked}
+        onToggleCompactOrb={orbTucked ? expand : tuck}
+        tuckDisabled={cuaSafetyVisible}
+        visualState={visualState}
+      />
 
       <CuaControlBar />
 

@@ -38,12 +38,13 @@ interface PointAndChatHostOptions {
   log: (message: string) => void
 }
 
-export function createPointAndChatHost(options: PointAndChatHostOptions) {
+export function createPointAndChatHost(options: PointAndChatHostOptions, hermesHome: string) {
   const configPath = path.join(app.getPath('userData'), 'point-and-chat.json')
   const inspector = new PointAndChatInspector({ appPath: app.getAppPath() })
   let overlay: BrowserWindow | null = null
   let outline: Electron.Rectangle | null = null
   let cursorSpeed = readSettings().cursorSpeed
+  let browserPointerWatch: fs.FSWatcher | undefined
   let lastAgentCursor: { x: number; y: number } | null = null
 
   const annotations = createAnnotationOverlay({
@@ -181,12 +182,49 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
     })
   }
 
+  function watchBrowserPointer() {
+    if (!options.isMac || browserPointerWatch) {
+      return
+    }
+    let lastSeq: string | undefined
+    try {
+      browserPointerWatch = fs.watch(hermesHome, { persistent: false }, (_event, file) => {
+        if (file !== 'browser-pointer.json' || !readSettings().enabled) {
+          return
+        }
+        try {
+          const fencePath = path.join(hermesHome, 'cua-killswitch.json')
+          if (fs.existsSync(fencePath) && JSON.parse(fs.readFileSync(fencePath, 'utf8')).state !== 'active') {
+            return
+          }
+          const { seq, expiresAt, x, y, clicking } = JSON.parse(fs.readFileSync(path.join(hermesHome, file), 'utf8'))
+          const now = Date.now()
+          if (typeof seq === 'string' && seq && seq !== lastSeq && typeof expiresAt === 'number' &&
+            expiresAt > now && expiresAt <= now + 250 && Number.isFinite(x) && Number.isFinite(y)) {
+            lastSeq = seq
+            emitAgentCursor({ x, y, clicking: clicking === true })
+          }
+        } catch {
+          // Browser markers are cosmetic. The session and actual pointer are unaffected.
+        }
+      })
+      browserPointerWatch.on('error', () => {
+        browserPointerWatch?.close()
+        browserPointerWatch = undefined
+      })
+    } catch {
+      // An unavailable local home must not block opening Desktop.
+    }
+  }
+
   return {
     annotations,
     emitAgentCursor,
     cancelPicker: picker.cancel,
     clearHighlight,
     dispose() {
+      browserPointerWatch?.close()
+      browserPointerWatch = undefined
       shortcut.dispose()
       picker.cancel()
       annotations.dispose()
@@ -200,6 +238,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
     registerIpc,
     restoreSettings() {
       applySettings(readSettings())
+      watchBrowserPointer()
     },
     showHighlight(win: BrowserWindow) {
       if (!outline) {
