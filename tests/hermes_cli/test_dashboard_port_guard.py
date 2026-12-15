@@ -271,9 +271,19 @@ def test_gated_auth_middleware_allows_host_identity_only_with_live_session_token
     bad_resp = client.get("/api/host/identity", headers={"Authorization": "Bearer wrong-token"})
     assert bad_resp.status_code == 401
 
-    # Non-ASCII header must cleanly return 401, never 500 TypeError from compare_digest.
-    non_ascii_resp = client.get("/api/host/identity", headers={"X-Hermes-Token": "tok-\xe4\xf6\xfc"})
-    assert non_ascii_resp.status_code == 401
+    # Non-ASCII raw Latin-1 header bytes arriving via ASGI must cleanly return False (401), never TypeError (500).
+    from starlette.requests import Request
+    from hermes_cli.dashboard_auth.middleware import _is_host_identity_token_request
+
+    raw_scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/api/host/identity",
+        "headers": [(b"x-hermes-token", b"tok-\xe4\xf6\xfc")],
+        "client": ("127.0.0.1", 55555),
+        "app": web_server.app,
+    }
+    assert _is_host_identity_token_request(Request(raw_scope)) is False
 
     # Same host-rendezvous token MUST NOT bypass auth on unrelated gated endpoints.
     other_resp = client.get("/api/sessions?limit=1", headers={"X-Hermes-Token": "live-host-token-xyz"})
