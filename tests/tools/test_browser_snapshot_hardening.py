@@ -464,3 +464,44 @@ def test_allow_activate_callable_respects_local_daemon_check():
         session.type_ref("e2", "hello")
     assert len(called_with) == 1
     assert not any(m == "Page.bringToFront" for m, _ in page.calls)
+
+
+def test_type_ref_clear_true_respects_allow_activate_callable():
+    page = _FakeCdpPage()
+    original_cdp = page.cdp
+
+    def unfocused_cdp(method, **params):
+        if method == "Runtime.callFunctionOn" and "activeElement" in str(params.get("functionDeclaration", "")):
+            return {"result": {}}
+        return original_cdp(method, **params)
+
+    session = CdpSnapshotSession(unfocused_cdp, page.current_tab, allow_activate=lambda: False)
+    session.snapshot()
+    with pytest.raises(StaleRefError, match="active focus unavailable"):
+        session.type_ref("e2", "hello", clear=True)
+    assert not any(m == "Page.bringToFront" for m, _ in page.calls)
+
+
+def test_live_element_label_skips_parent_containing_contenteditable_descendant():
+    page = _FakeCdpPage()
+    captured_fn = {}
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": [_ax_node("3", "button", "Wrapper", backend_id=103)]}
+        if method == "Runtime.callFunctionOn" and "isSecret" in str(params.get("functionDeclaration", "")):
+            captured_fn["decl"] = str(params["functionDeclaration"])
+            return {"result": {"value": ""}}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    session.click_ref("e1")
+    decl = captured_fn["decl"]
+    wrapper_label = _run_js_decl(
+        decl,
+        "{ tagName: 'DIV', isContentEditable: false, innerText: 'secret draft buy now', textContent: 'secret draft buy now', querySelector: (s) => s.includes('contenteditable') ? {} : null, getAttribute: () => 'Wrapper Aria' }",
+    )
+    assert "secret draft" not in wrapper_label
+    assert "buy now" not in wrapper_label
+    assert wrapper_label == "Wrapper Aria"

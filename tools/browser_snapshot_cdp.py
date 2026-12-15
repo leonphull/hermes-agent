@@ -320,7 +320,7 @@ class CdpSnapshotSession:
                     " var tag = String(this.tagName || '').toUpperCase();"
                     " var type = String(this.type || '').toLowerCase();"
                     " var allowVal = tag === 'INPUT' && (type === 'submit' || type === 'button' || type === 'reset');"
-                    " var isSecret = (tag === 'INPUT' && type === 'password') || Boolean(this.isContentEditable);"
+                    " var isSecret = (tag === 'INPUT' && type === 'password') || Boolean(this.isContentEditable) || Boolean(this.querySelector && this.querySelector('[contenteditable]:not([contenteditable=\"false\"])'));"
                     " if (isSecret) return String((this.getAttribute && this.getAttribute('aria-label')) || '');"
                     " return [this.getAttribute && this.getAttribute('aria-label'),"
                     " allowVal ? this.value : '',"
@@ -452,7 +452,7 @@ class CdpSnapshotSession:
         cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
         self._confirm_live_ref(node, before, cdp)
         if clear:
-            with _focused_node(cdp, node, allow_bring_to_front=self._allow_activate) as target:
+            with _focused_node(cdp, node, allow_bring_to_front=self._can_activate()) as target:
                 cleared = _run_on_object(cdp, target,
                     "function() { if (!('value' in this)) throw Error('unsupported-control'); "
                     "this.value = ''; this.dispatchEvent(new Event('input', {bubbles:true})); "
