@@ -18,7 +18,7 @@ interface CommandContext {
   onSubmit: ChatBarProps['onSubmit']
   busy: boolean
   onStop?: () => boolean | Promise<boolean>
-  /** Ask mode: desktop reflexes are refused in Electron. */
+  /** Ask mode: desktop reflexes are refused in Electron. Fail-closed: only an explicit `false` unlocks them. */
   readOnly?: boolean
 }
 
@@ -187,6 +187,8 @@ async function runReflex(action: OrbitReflexAction, readOnly: boolean): Promise<
       return status(say('Computer control is paused.', 'Computersteuerung ist pausiert.'), 'warning')
     case 'safety_stopped':
       return status(say('Computer control is stopped.', 'Computersteuerung ist gestoppt.'), 'warning')
+    case 'hud_focused':
+      return status(say('Hermes has the keyboard focus. Click the target app, then try again.', 'Hermes hat den Tastaturfokus. Klicke die Ziel-App an und versuche es erneut.'), 'warning')
     default:
       return status(say('Desktop action failed.', 'Desktop-Aktion fehlgeschlagen.'), 'warning')
   }
@@ -196,7 +198,7 @@ export async function executeOrbitCommand(command: OrbitLocalCommand, context: C
   try {
     switch (command.type) {
       case 'control': return await controlOrbit(command.action, context)
-      case 'reflex': return await runReflex(command.action, context.readOnly === true)
+      case 'reflex': return await runReflex(command.action, context.readOnly !== false)
       case 'set_reply_mode':
         $orbitReplyMode.set(command.mode)
         $orbitSpeechPaused.set(false)

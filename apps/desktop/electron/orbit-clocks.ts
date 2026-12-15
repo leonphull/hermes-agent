@@ -1,5 +1,5 @@
 // Six-Clocks latency ledger (obs / send / think / act / app / check). Machine-owned, append-only
-// JSONL in userData, owner-only, bounded. Entries carry timings and a sanitized verb, never user text.
+// JSONL in userData, owner-only, bounded. Entries carry timings and an allowlisted verb, never user text.
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -34,30 +34,30 @@ const MAX_LINES = 2_000
 const KEEP_LINES = 1_000
 const DEFAULT_RECENT = 50
 const MAX_RECENT = 200
-const MAX_ACTION = 64
 const MAX_MS = 86_400_000
 const ROUTES = new Set(['reflex', 'turn'])
 const OUTCOMES = new Set(['ok', 'blocked', 'error'])
 const REQUIRED_MS = ['obsMs', 'sendMs', 'thinkMs', 'actMs', 'totalMs'] as const
 const OPTIONAL_MS = ['appMs', 'checkMs'] as const
-const SECRET_SHAPE = /(?:^|[^a-z0-9])(?:sk[-_]|gh[pousr]_|github_pat|xox[abprs]-|akia|aiza|bearer|eyj[a-z0-9])/i
-const LONG_TOKEN = /[A-Za-z0-9]{24,}/g
+const OWNER_ONLY = 0o600
 
-function looksSecret(value: string): boolean {
-  return SECRET_SHAPE.test(value) || (value.match(LONG_TOKEN) ?? []).some(run => /\d/.test(run) && /[A-Za-z]/.test(run))
+/** The only labels the ledger stores. Anything else (app names, user text, secrets) is `unknown`. */
+export const ALLOWED_CLOCK_ACTIONS: ReadonlySet<string> = new Set([
+  'scroll.down', 'scroll.up', 'tab.next', 'tab.previous', 'zoom.in', 'zoom.out', 'zoom.reset',
+  'nav.back', 'nav.forward', 'open_app',
+  'turn.submit', 'turn.redirect', 'turn.stop', 'turn.error',
+  'unknown'
+])
+
+export function sanitizeClockAction(raw: unknown): string {
+  return typeof raw === 'string' && ALLOWED_CLOCK_ACTIONS.has(raw) ? raw : 'unknown'
 }
 
-/** A label is one verb token. Whitespace means user text, so it is redacted rather than trimmed. */
-export function sanitizeClockAction(raw: unknown): string {
-  if (typeof raw !== 'string') {
-    return 'unknown'
+function enforceOwnerOnly(file: string): void {
+  // `mode` on append/write only applies at creation; a pre-existing or umask-skewed file is fixed here.
+  if (process.platform !== 'win32') {
+    fs.chmodSync(file, OWNER_ONLY)
   }
-  const stripped = raw.replace(/^\p{Cc}+|\p{Cc}+$/gu, '')
-  if (/[\s\p{Cc}]/u.test(stripped) || looksSecret(stripped)) {
-    return 'redacted'
-  }
-  const label = stripped.replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, MAX_ACTION)
-  return label || 'unknown'
 }
 
 const validMs = (value: unknown): value is number =>
@@ -100,8 +100,9 @@ function readLines(file: string): string[] {
 function writeAtomic(file: string, lines: readonly string[]): void {
   const temp = `${file}.${randomUUID()}.tmp`
   try {
-    fs.writeFileSync(temp, lines.length ? `${lines.join('\n')}\n` : '', { flag: 'wx', mode: 0o600 })
+    fs.writeFileSync(temp, lines.length ? `${lines.join('\n')}\n` : '', { flag: 'wx', mode: OWNER_ONLY })
     fs.renameSync(temp, file)
+    enforceOwnerOnly(file)
   } finally {
     fs.rmSync(temp, { force: true })
   }
@@ -137,7 +138,8 @@ export function createOrbitClockLedger(file: string) {
     record(raw: unknown): OrbitClockEntry {
       const entry: OrbitClockEntry = { id: randomUUID(), ts: Date.now(), ...parseEntry(raw) }
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-      fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: 0o600 })
+      fs.appendFileSync(file, `${JSON.stringify(entry)}\n`, { mode: OWNER_ONLY })
+      enforceOwnerOnly(file)
       if (lineCount !== null) {
         lineCount += 1
       }

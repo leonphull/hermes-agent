@@ -3,7 +3,6 @@ import { useCallback, useEffect, useRef } from 'react'
 import type { OrbitClockInput } from '../../../electron/orbit-clocks'
 
 interface PendingTurn {
-  action: 'turn.text' | 'turn.voice'
   startedAt: number
   obsMs: number
   sentAt: number | null
@@ -14,23 +13,47 @@ interface PendingTurn {
 
 const now = () => performance.now()
 
-function recordTurn(turn: PendingTurn, outcome: OrbitClockInput['outcome'], doneAt: number): void {
-  const sentAt = turn.sentAt ?? doneAt
-  const entry: OrbitClockInput = {
-    route: 'turn', action: turn.action, outcome,
-    obsMs: turn.obsMs, sendMs: Math.max(0, sentAt - turn.startedAt - turn.obsMs), thinkMs: Math.max(0, doneAt - sentAt),
-    actMs: 0, appMs: null, checkMs: null, totalMs: Math.max(0, doneAt - turn.startedAt)
-  }
+function record(entry: OrbitClockInput): void {
   // Latency telemetry is best effort; it never blocks or fails the turn.
   void Promise.resolve(window.hermesDesktop?.orbitClocks?.record(entry)).catch(() => undefined)
 }
 
+function turnAction(turn: PendingTurn, outcome: OrbitClockInput['outcome']): string {
+  if (outcome === 'error') {
+    return 'turn.error'
+  }
+  return turn.stopped ? 'turn.stop' : 'turn.submit'
+}
+
+function recordTurn(turn: PendingTurn, outcome: OrbitClockInput['outcome'], doneAt: number): void {
+  const sentAt = turn.sentAt ?? doneAt
+  record({
+    route: 'turn', action: turnAction(turn, outcome), outcome,
+    obsMs: turn.obsMs, sendMs: Math.max(0, sentAt - turn.startedAt - turn.obsMs), thinkMs: Math.max(0, doneAt - sentAt),
+    actMs: 0, appMs: null, checkMs: null, totalMs: Math.max(0, doneAt - turn.startedAt)
+  })
+}
+
 /**
- * Six-Clocks timing for one Orbit turn: obs (ambient context), send (prompt.submit), then think
- * until the HUD session goes idle again. One pending turn at most; teardown drops it unrecorded.
+ * Six-Clocks timing for Orbit turns: obs (ambient context), send (prompt.submit), then think until
+ * the HUD session goes idle again. One pending turn at most: a newer turn or an unmount flushes the
+ * open one as `blocked`, so the ledger never silently loses a turn.
  */
 export function useOrbitTurnClock(busy: boolean) {
   const pending = useRef<PendingTurn | null>(null)
+
+  // Clearing the ref before recording makes every settle idempotent (StrictMode double cleanup).
+  const settle = useCallback((turn: PendingTurn, outcome: OrbitClockInput['outcome'], doneAt = now()) => {
+    if (pending.current === turn) {
+      pending.current = null
+      recordTurn(turn, outcome, doneAt)
+    }
+  }, [])
+  const flush = useCallback(() => {
+    if (pending.current) {
+      settle(pending.current, 'blocked')
+    }
+  }, [settle])
 
   const observeBusy = useCallback((nextBusy: boolean) => {
     const turn = pending.current
@@ -43,47 +66,54 @@ export function useOrbitTurnClock(busy: boolean) {
       // The turn went idle before prompt.submit resolved; finish it when the send settles.
       turn.idleAt = now()
     } else if (turn.sawBusy) {
-      pending.current = null
-      recordTurn(turn, turn.stopped ? 'blocked' : 'ok', now())
+      settle(turn, turn.stopped ? 'blocked' : 'ok')
     }
-  }, [])
-  const drop = useCallback(() => { pending.current = null }, [])
+  }, [settle])
 
   useEffect(() => observeBusy(busy), [busy, observeBusy])
-  useEffect(() => drop, [drop])
+  useEffect(() => flush, [flush])
 
-  const begin = useCallback((voice: boolean, busyAtStart: boolean) => {
-    const turn: PendingTurn = {
-      action: voice ? 'turn.voice' : 'turn.text', startedAt: now(), obsMs: 0,
-      sentAt: null, sawBusy: busyAtStart, idleAt: null, stopped: false
-    }
+  const begin = useCallback((busyAtStart: boolean) => {
+    flush()
+    const turn: PendingTurn = { startedAt: now(), obsMs: 0, sentAt: null, sawBusy: busyAtStart, idleAt: null, stopped: false }
     pending.current = turn
-    const settle = (outcome: OrbitClockInput['outcome'], doneAt: number) => {
-      pending.current = null
-      recordTurn(turn, outcome, doneAt)
-    }
     return {
       observed: () => { turn.obsMs = now() - turn.startedAt },
+      /** `accepted` false means the submit refused or threw: the turn failed. */
       sent: (accepted: boolean) => {
         turn.sentAt = now()
-        // A newer turn or a teardown replaced this one: drop it unrecorded.
-        if (pending.current !== turn) {
-          return
-        }
         if (!accepted) {
-          settle('error', turn.sentAt)
+          settle(turn, 'error', turn.sentAt)
         } else if (turn.idleAt !== null) {
-          settle(turn.stopped ? 'blocked' : 'ok', turn.sentAt)
+          settle(turn, turn.stopped ? 'blocked' : 'ok', turn.sentAt)
         }
       }
     }
-  }, [])
+  }, [flush, settle])
 
+  /** Call only after the stop action confirmed; a refused stop leaves the turn running. */
   const markStopped = useCallback(() => {
     if (pending.current) {
       pending.current.stopped = true
     }
   }, [])
 
-  return { begin, markStopped }
+  /**
+   * Times one mid-turn redirect (`session.redirect`) as its own ledger entry. A refused redirect is
+   * not recorded here: the steer controller falls back to prompt.submit, which `begin` times.
+   */
+  const timeRedirect = useCallback(async (run: () => Promise<boolean> | boolean): Promise<boolean> => {
+    const startedAt = now()
+    const accepted = Boolean(await run())
+    if (accepted) {
+      const ms = Math.max(0, now() - startedAt)
+      record({
+        route: 'turn', action: 'turn.redirect', outcome: 'ok',
+        obsMs: 0, sendMs: ms, thinkMs: 0, actMs: 0, appMs: null, checkMs: null, totalMs: ms
+      })
+    }
+    return accepted
+  }, [])
+
+  return { begin, markStopped, timeRedirect }
 }

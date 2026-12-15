@@ -10,7 +10,7 @@ import type { CuaControlStatus } from './cua-killswitch'
 import type { OrbitClockInput } from './orbit-clocks'
 import { type OrbitReflexAction, orbitReflexLabel, parseOrbitReflexAction } from './orbit-reflex-action'
 
-export type OrbitReflexBlock = 'safety_paused' | 'safety_stopped' | 'read_only_mode'
+export type OrbitReflexBlock = 'safety_paused' | 'safety_stopped' | 'read_only_mode' | 'hud_focused'
 export type OrbitReflexError = 'unsupported_platform' | 'xdotool_unavailable' | 'launcher_unavailable' | 'dispatch_failed'
 
 export interface OrbitReflexResult {
@@ -34,6 +34,11 @@ export interface OrbitReflexDeps {
   runFile?: OrbitReflexRunner
   record?: (entry: OrbitClockInput) => void
   now?: () => number
+  /** True while one of our own Electron windows has keyboard focus. */
+  isSelfFocused?: () => boolean
+  /** Hands keyboard focus back to the app below. Must never throw on a destroyed window. */
+  yieldFocus?: () => void | Promise<void>
+  wait?: (ms: number) => Promise<void>
 }
 
 export interface OrbitReflexBridge {
@@ -45,6 +50,7 @@ type KeyName<A = KeyAction> = A extends KeyAction ? `${A['kind']}.${A['direction
 type Command = { file: string; args: readonly string[] } | { error: OrbitReflexError }
 
 const DISPATCH_TIMEOUT_MS = 2_000
+const FOCUS_HANDOFF_MS = 120
 
 // Static AppleScript. Key codes are layout-independent; zoom uses characters so System Events
 // finds the right key on any layout.
@@ -123,6 +129,24 @@ function safetyBlock(deps: OrbitReflexDeps, readOnly: unknown): OrbitReflexBlock
   return fenceBlock(deps.fencePath) ?? (readOnly === false ? null : 'read_only_mode')
 }
 
+/**
+ * Key reflexes go to whatever app has keyboard focus. When that is Hermes itself, try to hand focus
+ * back once; if our window keeps it, refuse rather than type into Hermes and report success.
+ * `open_app` names its target explicitly, so it never needs the hand-off.
+ */
+async function selfFocusBlock(action: OrbitReflexAction, deps: OrbitReflexDeps): Promise<OrbitReflexBlock | null> {
+  if (action.kind === 'open_app' || !deps.isSelfFocused?.()) {
+    return null
+  }
+  try {
+    await deps.yieldFocus?.()
+  } catch {
+    // The re-check below decides.
+  }
+  await (deps.wait ?? (ms => new Promise<void>(resolve => setTimeout(resolve, ms))))(FOCUS_HANDOFF_MS)
+  return deps.isSelfFocused() ? 'hud_focused' : null
+}
+
 function clockEntry(result: OrbitReflexResult): OrbitClockInput {
   return {
     route: 'reflex',
@@ -155,7 +179,7 @@ async function dispatch(action: OrbitReflexAction, deps: OrbitReflexDeps, now: (
 export async function runOrbitReflex(action: OrbitReflexAction, options: { readOnly: unknown }, deps: OrbitReflexDeps): Promise<OrbitReflexResult> {
   const now = deps.now ?? (() => performance.now())
   const startedAt = now()
-  const blocked = safetyBlock(deps, options.readOnly)
+  const blocked = safetyBlock(deps, options.readOnly) ?? (await selfFocusBlock(action, deps))
   const outcome = blocked ? { ok: false, blocked, actMs: 0 } : await dispatch(action, deps, now)
   const result: OrbitReflexResult = { ...outcome, action, totalMs: now() - startedAt }
   deps.record?.(clockEntry(result))

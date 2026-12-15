@@ -151,6 +151,54 @@ describe('Orbit reflex safety gate', () => {
   })
 })
 
+describe('Orbit reflex focus hand-off', () => {
+  const wait = vi.fn(async (_ms: number) => {})
+
+  it('refuses a key reflex when our own window keeps focus and never fires keys into Hermes', async () => {
+    const yieldFocus = vi.fn()
+    const { deps: d, runFile, record } = deps({ isSelfFocused: () => true, yieldFocus, wait })
+    for (const action of ALL_KEY_ACTIONS) {
+      const result = await runOrbitReflex(action, { readOnly: false }, d)
+      expect(result).toMatchObject({ ok: false, blocked: 'hud_focused', actMs: 0 })
+      expect(result.totalMs).toBeGreaterThanOrEqual(0)
+    }
+    expect(yieldFocus).toHaveBeenCalledTimes(ALL_KEY_ACTIONS.length)
+    expect(runFile).not.toHaveBeenCalled()
+    expect(record.mock.calls.every(([entry]) => entry.outcome === 'blocked')).toBe(true)
+  })
+
+  it('fails closed when yielding focus throws', async () => {
+    const { deps: d, runFile } = deps({ isSelfFocused: () => true, yieldFocus: () => { throw new Error('destroyed') }, wait })
+    expect(await runOrbitReflex({ kind: 'scroll', direction: 'down' }, { readOnly: false }, d)).toMatchObject({ ok: false, blocked: 'hud_focused' })
+    expect(runFile).not.toHaveBeenCalled()
+  })
+
+  it('dispatches once the focused HUD hands focus to the app below', async () => {
+    let focused = true
+    const yieldFocus = vi.fn(() => { focused = false })
+    const { deps: d, runFile } = deps({ isSelfFocused: () => focused, yieldFocus, wait })
+    expect(await runOrbitReflex({ kind: 'nav', direction: 'back' }, { readOnly: false }, d)).toMatchObject({ ok: true })
+    expect(yieldFocus).toHaveBeenCalledOnce()
+    expect(runFile).toHaveBeenCalledOnce()
+    expect(yieldFocus.mock.invocationCallOrder[0]).toBeLessThan(runFile.mock.invocationCallOrder[0])
+  })
+
+  it('launches an app even while the HUD has focus, because open -a names its target', async () => {
+    const yieldFocus = vi.fn()
+    const { deps: d, runFile } = deps({ isSelfFocused: () => true, yieldFocus, wait })
+    expect(await runOrbitReflex({ kind: 'open_app', app: 'Safari' }, { readOnly: false }, d)).toMatchObject({ ok: true })
+    expect(runFile).toHaveBeenCalledExactlyOnceWith('/usr/bin/open', ['-a', 'Safari'])
+    expect(yieldFocus).not.toHaveBeenCalled()
+  })
+
+  it('checks the safety gate before touching focus', async () => {
+    const yieldFocus = vi.fn()
+    const { deps: d } = deps({ isSelfFocused: () => true, yieldFocus, wait })
+    expect(await runOrbitReflex({ kind: 'scroll', direction: 'up' }, { readOnly: true }, d)).toMatchObject({ blocked: 'read_only_mode' })
+    expect(yieldFocus).not.toHaveBeenCalled()
+  })
+})
+
 describe('orbit-reflex:run IPC', () => {
   function ipc(overrides: Partial<OrbitReflexDeps> = {}) {
     const handlers = new Map<string, (event: unknown, ...args: unknown[]) => unknown>()
@@ -187,5 +235,11 @@ describe('orbit-reflex:run IPC', () => {
     expect(result).toMatchObject({ ok: true })
     expect((result as { action: unknown }).action).toEqual({ kind: 'zoom', direction: 'reset' })
     expect(runFile).toHaveBeenCalledOnce()
+  })
+
+  it.each([undefined, null, {}, { readOnly: 'false' }])('fails closed when the options omit readOnly: %j', async options => {
+    const { run, runFile, trusted } = ipc()
+    expect(await run(trusted, { kind: 'scroll', direction: 'down' }, options)).toMatchObject({ ok: false, blocked: 'read_only_mode' })
+    expect(runFile).not.toHaveBeenCalled()
   })
 })

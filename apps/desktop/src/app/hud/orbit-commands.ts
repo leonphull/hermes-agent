@@ -45,7 +45,7 @@ const REFLEXES: ReadonlyArray<readonly [RegExp, OrbitReflexAction]> = [
   [/^(?:zoom rein|zoom in)$/, { kind: 'zoom', direction: 'in' }],
   [/^(?:zoom raus|zoom out)$/, { kind: 'zoom', direction: 'out' }],
   [/^(?:zoom zurück|zoom zurueck|reset zoom)$/, { kind: 'zoom', direction: 'reset' }],
-  [/^(?:gehe? zurück|gehe? zurueck|go back)$/, { kind: 'nav', direction: 'back' }],
+  [/^(?:(?:gehe? )?zurück|(?:gehe? )?zurueck|go back)$/, { kind: 'nav', direction: 'back' }],
   [/^(?:vorwärts|vorwaerts|go forward)$/, { kind: 'nav', direction: 'forward' }]
 ]
 const OPEN_APP = /^(?:öffne|oeffne|open) (.+)$/i

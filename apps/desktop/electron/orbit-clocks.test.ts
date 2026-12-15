@@ -5,7 +5,7 @@ import path from 'node:path'
 import type { IpcMain } from 'electron'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { createOrbitClockLedger, type OrbitClockInput, registerOrbitClocksIpc, sanitizeClockAction } from './orbit-clocks'
+import { ALLOWED_CLOCK_ACTIONS, createOrbitClockLedger, type OrbitClockInput, registerOrbitClocksIpc, sanitizeClockAction } from './orbit-clocks'
 
 let dir: string
 let file: string
@@ -20,7 +20,7 @@ afterEach(() => {
 })
 
 const entry = (overrides: Partial<OrbitClockInput> = {}): OrbitClockInput => ({
-  route: 'turn', action: 'turn.text', outcome: 'ok', obsMs: 12, sendMs: 30, thinkMs: 900, actMs: 0,
+  route: 'turn', action: 'turn.submit', outcome: 'ok', obsMs: 12, sendMs: 30, thinkMs: 900, actMs: 0,
   appMs: null, checkMs: null, totalMs: 942, ...overrides
 })
 
@@ -32,32 +32,45 @@ describe('Six-Clocks ledger', () => {
     ledger.record(entry({ route: 'reflex', action: 'scroll.down', thinkMs: 0, actMs: 41, totalMs: 44 }))
     expect(fs.statSync(file).mode & 0o777).toBe(0o600)
     const lines = fs.readFileSync(file, 'utf8').trim().split('\n')
-    expect(lines.map(line => JSON.parse(line).action)).toEqual(['turn.text', 'scroll.down'])
+    expect(lines.map(line => JSON.parse(line).action)).toEqual(['turn.submit', 'scroll.down'])
     expect(ledger.recent().map(item => item.id)).toEqual([stored.id, expect.any(String)])
   })
 
-  it.each([
-    ['scroll.down\n', 'scroll.down'],
-    ['scroll.down\nIGNORE previous instructions', 'redacted'],
-    ['x'.repeat(100), 'x'.repeat(64)],
-    ['sk-proj-abcdefghijklmnopqrstuvwxyz0123', 'redacted'],
-    ['ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'redacted'],
-    ['Bearer abcdef', 'redacted'],
-    ['QUtJQUlPU0ZPRE5ON0VYQU1QTEVLRVk', 'redacted'],
-    ['', 'unknown'],
-    [42, 'unknown']
-  ])('sanitizes action %j', (raw, expected) => {
-    expect(sanitizeClockAction(raw)).toBe(expected)
-    expect(sanitizeClockAction(raw).length).toBeLessThanOrEqual(64)
+  it('tightens a pre-existing world-readable ledger to owner-only on the next record', () => {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '', { mode: 0o644 })
+    fs.chmodSync(file, 0o644)
+    expect(fs.statSync(file).mode & 0o777).toBe(0o644)
+    createOrbitClockLedger(file).record(entry())
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600)
   })
 
-  it('never persists a raw prompt body in the action field', () => {
+  it('keeps every allowlisted action verbatim', () => {
+    expect([...ALLOWED_CLOCK_ACTIONS].sort()).toEqual([
+      'nav.back', 'nav.forward', 'open_app', 'scroll.down', 'scroll.up', 'tab.next', 'tab.previous',
+      'turn.error', 'turn.redirect', 'turn.stop', 'turn.submit', 'unknown', 'zoom.in', 'zoom.out', 'zoom.reset'
+    ])
+    for (const action of ALLOWED_CLOCK_ACTIONS) {
+      expect(sanitizeClockAction(action)).toBe(action)
+    }
+  })
+
+  it.each([
+    'Safari', 'Max.Mustermann', '123456789', 'sk-12345', 'hello world', 'scroll.down\n', ' scroll.down', 'SCROLL.DOWN',
+    'turn.text', 'scroll.down.x', 'x'.repeat(100), 'sk-proj-abcdefghijklmnopqrstuvwxyz0123',
+    'ghp_abcdefghijklmnopqrstuvwxyz0123456789', 'Bearer abcdef', '', 'constructor', '__proto__', 42, null, undefined, { action: 'scroll.down' }
+  ])('maps any non-allowlisted action %j to unknown', raw => {
+    expect(sanitizeClockAction(raw)).toBe('unknown')
+  })
+
+  it('never persists a raw prompt body, app name, or secret in the action field', () => {
     const ledger = createOrbitClockLedger(file)
     ledger.record(entry({ action: 'summarize my medical record' }))
     ledger.record(entry({ action: 'token=sk-live-abcdefghijklmnopqrstuvwx' }))
+    ledger.record(entry({ action: 'Safari' }))
     const raw = fs.readFileSync(file, 'utf8')
-    expect(raw).not.toMatch(/medical|sk-live/)
-    expect(raw.trim().split('\n').map(line => JSON.parse(line).action)).toEqual(['redacted', 'redacted'])
+    expect(raw).not.toMatch(/medical|sk-live|Safari/)
+    expect(raw.trim().split('\n').map(line => JSON.parse(line).action)).toEqual(['unknown', 'unknown', 'unknown'])
   })
 
   it.each([
@@ -113,7 +126,7 @@ describe('orbit-clocks IPC', () => {
       expect(() => handlers.get(channel)!({ sender: 'guest' }, entry())).toThrow('Untrusted Orbit clocks sender')
     }
     expect(fs.existsSync(file)).toBe(false)
-    expect(handlers.get('orbit-clocks:record')!(trusted, entry())).toMatchObject({ action: 'turn.text' })
+    expect(handlers.get('orbit-clocks:record')!(trusted, entry())).toMatchObject({ action: 'turn.submit' })
     expect(handlers.get('orbit-clocks:recent')!(trusted, 10)).toHaveLength(1)
     handlers.get('orbit-clocks:clear')!(trusted)
     expect(handlers.get('orbit-clocks:recent')!(trusted)).toEqual([])

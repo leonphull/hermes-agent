@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { app, type BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, screen } from 'electron'
 
 import { CuaKillSwitchController } from './cua-killswitch/controller'
 import { createOrbitClockLedger, registerOrbitClocksIpc } from './orbit-clocks'
@@ -16,6 +16,11 @@ export interface OrbitMainIpcDeps {
   hermesHome: string
   onAgentPointer: (point: Parameters<NonNullable<ConstructorParameters<typeof CuaKillSwitchController>[0]['onAgentPointer']>>[0]) => void
   rememberLog: (line: string) => void
+}
+
+function focusedOwnWindow(): BrowserWindow | null {
+  const win = BrowserWindow.getFocusedWindow()
+  return win && !win.isDestroyed() ? win : null
 }
 
 function isWindowMainFrame(event: Electron.IpcMainInvokeEvent, win: BrowserWindow | null): boolean {
@@ -59,6 +64,9 @@ export function registerOrbitMainIpc(deps: OrbitMainIpcDeps) {
     safetyStatus: () => cuaKillSwitch.status(),
     findOnPath: deps.findOnPath,
     isAllowedSender: event => isWindowMainFrame(event, deps.getHudWindow()),
+    // Key reflexes must reach the app below the HUD, never Hermes itself.
+    isSelfFocused: () => focusedOwnWindow() !== null,
+    yieldFocus: () => focusedOwnWindow()?.blur(),
     record: entry => {
       try {
         orbitClockLedger.record(entry)
