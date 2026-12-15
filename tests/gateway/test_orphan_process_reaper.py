@@ -159,7 +159,9 @@ def test_untracked_orphaned_vitest_worktree_worker_is_reaped(tmp_path):
         assert len(report.untracked_reaped) == 1
         assert report.untracked_reaped[0].pid == orphan.pid
         assert report.untracked_reaped[0].reason == "orphaned_worktree_process"
-        assert _wait_gone(orphan.pid, timeout=5.0)
+        rc = orphan.wait(timeout=5.0)
+        assert rc != 0
+        assert _wait_gone(orphan.pid, timeout=2.0)
     finally:
         if orphan.poll() is None:
             orphan.kill()
