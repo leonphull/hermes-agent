@@ -1762,9 +1762,9 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 if session.pid:
                     os.kill(session.pid, signal.SIGTERM)
         elif session.process:
-            # Tree kill + pgid sweep (Windows Popen.terminate leaves Git Bash descendants behind).
+            # Tree kill + safe pgid sweep (Windows Popen.terminate leaves Git Bash descendants behind).
             self._terminate_host_pid(session.process.pid, session.host_start_time)
-            self._terminate_host_pgid(session.pgid)
+            self._terminate_host_pgid(session.pgid, owner_pid=session.process.pid, expected_start=session.host_start_time)
         elif session.env_ref and session.pid:
             session.env_ref.execute(f"kill -- -{session.pid} 2>/dev/null || kill {session.pid} 2>/dev/null", cwd="/", timeout=5)
         elif session.detached and session.pid_scope == "host" and session.pid:
@@ -1790,7 +1790,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                 return result
             # Identity proven above; omit start time so an unreadable probe won't skip the kill.
             self._terminate_host_pid(session.pid)
-            self._terminate_host_pgid(session.pgid)
+            self._terminate_host_pgid(session.pgid, owner_pid=session.pid)
         else:
             return {
                 # Reject non-positive timeouts — the schema declares minimum=1, but not every caller

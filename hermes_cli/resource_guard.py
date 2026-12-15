@@ -3,9 +3,10 @@
 Prevents parallel test/build suites from exhausting host memory/swap or starving the
 Hermes gateway and mobile connection:
   * Pre-flight 1-minute load average and swap usage check (blocks new runs at swap >= 80%
-    or load > threshold).
-  * Cross-process file-lock slot limiter (default: max 2 concurrent runs per host; auto-released
-    by the kernel even on SIGKILL).
+    or load > threshold; fail-closed when metrics are unreadable under ``strict_unknown=True``).
+  * Re-checks load and swap immediately AFTER acquiring a concurrency slot.
+  * Cross-process file-lock slot limiter in a canonical user-level directory
+    (``<hermes_home>/locks/test-slots``), hard-capped at max 2 concurrent runs per host.
   * Worker capping (2-3 workers under the guard) and optional remote offload guidance (e.g. M5).
 """
 
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 DEFAULT_MAX_LOAD_1M = 12.0
 DEFAULT_MAX_SWAP_PCT = 80.0
 DEFAULT_MAX_CONCURRENT_RUNS = 2
+HARD_MAX_CONCURRENT_RUNS = 2
 DEFAULT_GUARD_MAX_WORKERS = 3
 ELEVATED_LOAD_RATIO = 0.70
 ELEVATED_SWAP_PCT = 60.0
@@ -109,9 +111,9 @@ def cap_worker_count(
     swap_pct: Optional[float] = None,
     max_load: float = DEFAULT_MAX_LOAD_1M,
 ) -> int:
-    """Bound worker count to 2-3 (or *max_workers*), dropping to 2 under elevated host pressure."""
+    """Bound worker count to 2-3 (hard-capped at ``DEFAULT_GUARD_MAX_WORKERS``), dropping to 2 under pressure."""
     floor = 1
-    cap = max(floor, int(max_workers))
+    cap = max(floor, min(int(max_workers), DEFAULT_GUARD_MAX_WORKERS))
     elevated = (
         (load_1m is not None and max_load > 0 and load_1m >= max_load * ELEVATED_LOAD_RATIO)
         or (swap_pct is not None and swap_pct >= ELEVATED_SWAP_PCT)
@@ -130,12 +132,17 @@ def check_resource_budget(
     offload_host: Optional[str] = None,
     load_1m: Optional[float] = None,
     swap_pct: Optional[float] = None,
+    strict_unknown: bool = True,
 ) -> ResourceCheckResult:
     """Evaluate host load and swap against configured safety thresholds."""
     eff_load = read_load_average_1m() if load_1m is None else load_1m
     eff_swap = read_swap_usage_percent() if swap_pct is None else swap_pct
     reasons: list[str] = []
 
+    if strict_unknown and eff_swap is None:
+        reasons.append("swap usage unreadable (fail-closed)")
+    if strict_unknown and sys.platform != "win32" and eff_load is None:
+        reasons.append("1m load average unreadable (fail-closed)")
     if eff_swap is not None and eff_swap >= max_swap_pct:
         reasons.append(f"swap usage {eff_swap:.1f}% >= {max_swap_pct:.0f}% ceiling")
     if eff_load is not None and eff_load > max_load:
@@ -181,7 +188,7 @@ class TestRunSlotLock:
 
     def __init__(self, lock_dir: Path, max_concurrent: int = DEFAULT_MAX_CONCURRENT_RUNS) -> None:
         self.lock_dir = Path(lock_dir)
-        self.max_concurrent = max(1, int(max_concurrent))
+        self.max_concurrent = max(1, min(int(max_concurrent), HARD_MAX_CONCURRENT_RUNS))
         self._fd: Optional[int] = None
         self._slot_index: Optional[int] = None
 
@@ -243,6 +250,13 @@ class TestRunSlotLock:
                 os.close(fd)
 
 
+def canonical_slot_lock_dir() -> Path:
+    """Return a canonical user-level lock dir independent of per-shell ``TMPDIR``."""
+    from hermes_constants import get_hermes_home
+
+    return get_hermes_home() / "locks" / "test-slots"
+
+
 @contextlib.contextmanager
 def acquire_test_run_guard(
     *,
@@ -254,31 +268,41 @@ def acquire_test_run_guard(
     max_workers: int = DEFAULT_GUARD_MAX_WORKERS,
     wait_timeout_s: float = 0.0,
     offload_host: Optional[str] = None,
+    strict_unknown: bool = True,
 ) -> Iterator[ResourceCheckResult]:
-    """Check load/swap budget and hold one host-wide concurrency slot for a test/build run."""
+    """Check load/swap budget, acquire a host-wide slot, and re-verify load/swap after acquisition."""
+    effective_max_conc = max(1, min(int(max_concurrent), HARD_MAX_CONCURRENT_RUNS))
     result = check_resource_budget(
         max_load=max_load,
         max_swap_pct=max_swap_pct,
         requested_workers=requested_workers,
         max_workers=max_workers,
         offload_host=offload_host,
+        strict_unknown=strict_unknown,
     )
     if not result.allowed:
         raise RuntimeError(format_throttle_message(result))
 
-    if lock_dir is None:
-        from gateway.status import _get_lock_dir
-
-        lock_dir = _get_lock_dir() / "test-slots"
-
-    slot = TestRunSlotLock(lock_dir, max_concurrent=max_concurrent)
+    resolved_lock_dir = lock_dir if lock_dir is not None else canonical_slot_lock_dir()
+    slot = TestRunSlotLock(resolved_lock_dir, max_concurrent=effective_max_conc)
     if not slot.acquire(wait_timeout_s=wait_timeout_s):
         extra = f" or offload to {offload_host}" if offload_host else ""
         raise RuntimeError(
-            f"Resource guard: all {max_concurrent} concurrent test slot(s) are busy on this host; "
+            f"Resource guard: all {effective_max_conc} concurrent test slot(s) are busy on this host; "
             f"wait for an active run to finish{extra}."
         )
     try:
-        yield result
+        # Re-verify load/swap right after acquiring the slot (guards against pressure spikes while waiting).
+        post_result = check_resource_budget(
+            max_load=max_load,
+            max_swap_pct=max_swap_pct,
+            requested_workers=requested_workers,
+            max_workers=max_workers,
+            offload_host=offload_host,
+            strict_unknown=strict_unknown,
+        )
+        if not post_result.allowed:
+            raise RuntimeError(format_throttle_message(post_result))
+        yield post_result
     finally:
         slot.release()

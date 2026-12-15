@@ -11,7 +11,6 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 
 import pytest
 
@@ -30,22 +29,27 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def _spawn_fake_hermes_dashboard(port: int) -> subprocess.Popen:
-    """Spawn a real child process listening on *port* and answering GET /api/health like Hermes."""
+def _spawn_fake_hermes_dashboard(port: int, *, token: str = "tok-live") -> subprocess.Popen:
+    """Spawn a real child process listening on *port* and answering /api/health + /api/host/identity."""
     code = (
-        "import json, sys\n"
+        "import json, os, sys\n"
         "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
         "class H(BaseHTTPRequestHandler):\n"
         "    def do_GET(self):\n"
         "        if self.path == '/api/health':\n"
         "            body = json.dumps({'ok': True, 'version': '0.99.0'}).encode()\n"
         "            self.send_response(200)\n"
-        "            self.send_header('Content-Type', 'application/json')\n"
-        "            self.send_header('Content-Length', str(len(body)))\n"
-        "            self.end_headers()\n"
-        "            self.wfile.write(body)\n"
+        "        elif self.path == '/api/host/identity' and self.headers.get('X-Hermes-Token') == "
+        f"{token!r}:\n"
+        "            body = json.dumps({'ok': True, 'pid': os.getpid(), 'role': 'serve', 'servesSpa': True}).encode()\n"
+        "            self.send_response(200)\n"
         "        else:\n"
         "            self.send_error(401)\n"
+        "            return\n"
+        "        self.send_header('Content-Type', 'application/json')\n"
+        "        self.send_header('Content-Length', str(len(body)))\n"
+        "        self.end_headers()\n"
+        "        self.wfile.write(body)\n"
         "    def log_message(self, *a): pass\n"
         f"HTTPServer(('127.0.0.1', {port}), H).serve_forever()\n"
     )
@@ -67,11 +71,12 @@ def _spawn_fake_hermes_dashboard(port: int) -> subprocess.Popen:
     raise AssertionError("fake dashboard did not bind in time")
 
 
-def test_preflight_terminates_stale_hermes_dashboard_and_takes_over_port(tmp_path, monkeypatch):
-    """Port held by an older Hermes dashboard is cleanly reclaimed before heavy startup."""
+def test_preflight_terminates_verified_stale_hermes_dashboard_and_takes_over_port(tmp_path, monkeypatch):
+    """Port held by a verified Hermes dashboard is cleanly reclaimed before heavy startup."""
     monkeypatch.setenv("HERMES_GATEWAY_LOCK_DIR", str(tmp_path / "locks"))
+    hr.reset_identity_probe_backoff()
     port = _free_port()
-    old = _spawn_fake_hermes_dashboard(port)
+    old = _spawn_fake_hermes_dashboard(port, token="old-tok")
     try:
         ct = hr.process_create_time(old.pid)
         rec = hr.HostRecord(
@@ -81,41 +86,61 @@ def test_preflight_terminates_stale_hermes_dashboard_and_takes_over_port(tmp_pat
             host="127.0.0.1",
             port=port,
             protocol_version=hr.HOST_PROTOCOL_VERSION,
-            token_fingerprint="old",
+            token_fingerprint=hr.token_fingerprint("old-tok"),
             profiles=("default",),
             updated_at="2026-12-15T00:00:00+00:00",
         )
         p = hr.record_path(hr.ROLE_SERVE)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(rec.to_json()), encoding="utf-8")
+        hr.token_path(hr.ROLE_SERVE).write_text("old-tok", encoding="utf-8")
 
         preflight_dashboard_port("127.0.0.1", port, replace=True, term_grace_s=3.0)
 
         assert old.wait(timeout=5.0) is not None
-        # Port must now be bindable by the new dashboard process.
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
     finally:
+        hr.reset_identity_probe_backoff()
         if old.poll() is None:
             old.kill()
             old.wait(timeout=3.0)
 
 
-def test_preflight_refuses_foreign_listener_without_killing_it(tmp_path, monkeypatch, capsys):
-    """A foreign process holding the port fails fast with exit 75 and sentinel, leaving it untouched."""
+def test_preflight_refuses_when_record_pid_does_not_hold_listener_socket(tmp_path, monkeypatch):
+    """If a stale record points to another PID that does NOT hold the listening socket, NEVER signal it."""
     monkeypatch.setenv("HERMES_GATEWAY_LOCK_DIR", str(tmp_path / "locks"))
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as foreign:
-        foreign.bind(("127.0.0.1", 0))
-        foreign.listen(1)
-        port = int(foreign.getsockname()[1])
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as foreign:
+            foreign.bind(("127.0.0.1", 0))
+            foreign.listen(1)
+            port = int(foreign.getsockname()[1])
 
-        with pytest.raises(SystemExit) as exc:
-            preflight_dashboard_port("127.0.0.1", port, replace=True)
+            rec = hr.HostRecord(
+                role=hr.ROLE_SERVE,
+                pid=bystander.pid,
+                create_time=hr.process_create_time(bystander.pid),
+                host="127.0.0.1",
+                port=port,
+                protocol_version=hr.HOST_PROTOCOL_VERSION,
+                token_fingerprint="old",
+                profiles=("default",),
+                updated_at="2026-12-15T00:00:00+00:00",
+            )
+            p = hr.record_path(hr.ROLE_SERVE)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(json.dumps(rec.to_json()), encoding="utf-8")
 
-        assert exc.value.code == PORT_IN_USE_EXIT_CODE
-        out = capsys.readouterr().out
-        assert f"Port {port} on 127.0.0.1 is already in use" in out
+            with pytest.raises(SystemExit) as exc:
+                preflight_dashboard_port("127.0.0.1", port, replace=True)
+
+            assert exc.value.code == PORT_IN_USE_EXIT_CODE
+            assert bystander.poll() is None, "bystander PID not holding the port must never be signaled"
+    finally:
+        bystander.kill()
+        bystander.wait(timeout=3.0)
 
 
 def test_dashboard_launchd_plist_enforces_throttle_and_blocks_secrets(tmp_path):
@@ -125,7 +150,7 @@ def test_dashboard_launchd_plist_enforces_throttle_and_blocks_secrets(tmp_path):
         working_directory=tmp_path,
         stdout_log=tmp_path / "out.log",
         stderr_log=tmp_path / "err.log",
-        throttle_interval=10,  # below minimum -> clamped to 30
+        throttle_interval=10,
     )
     parsed = plistlib.loads(xml_text.encode("utf-8"))
     assert parsed["ThrottleInterval"] == 30
@@ -142,12 +167,25 @@ def test_dashboard_launchd_plist_enforces_throttle_and_blocks_secrets(tmp_path):
             extra_env={"DASHBOARD_SECRET": "plaintext-oops"},
         )
 
-    bad_plist = plistlib.dumps({"EnvironmentVariables": {"PATH": "/usr/bin", "PROXY_SECRET": "x"}})
-    assert audit_launchd_plist_secrets(bad_plist) == ["PROXY_SECRET"]
+    with pytest.raises(ValueError, match="Refusing to embed secret"):
+        generate_dashboard_launchd_plist(
+            program_arguments=["/usr/local/bin/hermes", "dashboard", "--api-key=secret123"],
+            working_directory=tmp_path,
+            stdout_log=tmp_path / "out.log",
+            stderr_log=tmp_path / "err.log",
+        )
+
+    bad_plist = plistlib.dumps(
+        {
+            "EnvironmentVariables": {"PATH": "/usr/bin", "PROXY_SECRET": "x"},
+            "ProgramArguments": ["/bin/srv", "--token=abc"],
+        }
+    )
+    assert audit_launchd_plist_secrets(bad_plist) == ["PROXY_SECRET", "argv:--token"]
 
 
-def test_probe_owner_refreshes_rotated_token_and_backs_off_on_repeated_401(tmp_path, monkeypatch):
-    """Item E: 401 on /api/host/identity refreshes token once, then backs off and stops polling."""
+def test_probe_owner_persists_401_backoff_across_process_restarts_and_recovers_on_rotation(tmp_path, monkeypatch):
+    """Item E: 401 backoff persists on disk across CLI/launchd restarts and recovers on token rotation."""
     monkeypatch.setenv("HERMES_GATEWAY_LOCK_DIR", str(tmp_path / "locks"))
     hr.reset_identity_probe_backoff()
 
@@ -194,14 +232,16 @@ def test_probe_owner_refreshes_rotated_token_and_backs_off_on_repeated_401(tmp_p
         hr.token_path(hr.ROLE_SERVE).parent.mkdir(parents=True, exist_ok=True)
         hr.token_path(hr.ROLE_SERVE).write_text("stale-token-1", encoding="utf-8")
 
-        # 1) Immediate second probe with unchanged stale token is skipped due to backoff.
+        # 1) First 401 records persisted backoff.
         assert hr.probe_owner(rec, timeout=2.0) is None
-        hits_after_first = len(hits)
-        assert hits_after_first == 1
-        assert hr.probe_owner(rec, timeout=2.0) is None
-        assert len(hits) == hits_after_first, "backoff should suppress immediate repeat 401 poll"
+        assert len(hits) == 1
 
-        # 2) Once the token file rotates to the live owner's token, probe succeeds immediately.
+        # 2) Simulate a brand-new launchd CLI process by clearing in-memory state: disk backoff still blocks!
+        hr._identity_401_state.clear()
+        assert hr.probe_owner(rec, timeout=2.0) is None
+        assert len(hits) == 1, "persisted 401 backoff must suppress immediate re-poll across process restarts"
+
+        # 3) Once token rotates, the new credential immediately succeeds and clears backoff.
         hr.token_path(hr.ROLE_SERVE).write_text("fresh-token-2", encoding="utf-8")
         identity = hr.probe_owner(rec, timeout=2.0)
         assert identity is not None
@@ -213,7 +253,7 @@ def test_probe_owner_refreshes_rotated_token_and_backs_off_on_repeated_401(tmp_p
 
 
 def test_gated_auth_middleware_allows_host_identity_only_with_live_session_token(monkeypatch):
-    """Item E server-side: auth-gated dashboard accepts host-serve token ONLY on /api/host/identity."""
+    """Item E server-side: auth-gated dashboard accepts local host-serve token ONLY on /api/host/identity."""
     from fastapi.testclient import TestClient
     from hermes_cli import web_server
 
@@ -224,14 +264,16 @@ def test_gated_auth_middleware_allows_host_identity_only_with_live_session_token
 
     client = TestClient(web_server.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
 
-    # Valid host-rendezvous token opens /api/host/identity with 200.
     ok_resp = client.get("/api/host/identity", headers={"X-Hermes-Token": "live-host-token-xyz"})
     assert ok_resp.status_code == 200
     assert ok_resp.json()["pid"] == os.getpid()
 
-    # Wrong token is rejected with 401.
     bad_resp = client.get("/api/host/identity", headers={"Authorization": "Bearer wrong-token"})
     assert bad_resp.status_code == 401
+
+    # Non-ASCII header must cleanly return 401, never 500 TypeError from compare_digest.
+    non_ascii_resp = client.get("/api/host/identity", headers={"X-Hermes-Token": "tok-\xe4\xf6\xfc"})
+    assert non_ascii_resp.status_code == 401
 
     # Same host-rendezvous token MUST NOT bypass auth on unrelated gated endpoints.
     other_resp = client.get("/api/sessions?limit=1", headers={"X-Hermes-Token": "live-host-token-xyz"})

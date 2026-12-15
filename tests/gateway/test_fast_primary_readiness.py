@@ -1,31 +1,31 @@
-"""Regression tests for Item D: default profile becomes ready immediately while secondary MCP loads in background."""
+"""Regression tests for Item D: canonical default profile becomes ready immediately while secondary MCP loads in background."""
 
 from __future__ import annotations
 
 import asyncio
 import threading
-import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from gateway.mcp_background_discovery import (
-    discover_primary_mcp_tools,
     partition_multiplex_profiles,
     start_secondary_mcp_discovery_background,
 )
 from gateway.run_bootstrap import _start_gateway_run_runner
 
 
-def test_partition_multiplex_profiles_puts_default_first(tmp_path):
+def test_partition_multiplex_profiles_always_puts_canonical_default_first(tmp_path):
     profiles = [
         ("alpha", tmp_path / "alpha"),
         ("default", tmp_path / "default"),
         ("beta", tmp_path / "beta"),
     ]
-    primary, secondary = partition_multiplex_profiles(profiles)
+    # Even if launched by a named profile, canonical "default" (Alfred) is always primary.
+    primary, secondary = partition_multiplex_profiles(profiles, primary_name="alpha")
     assert [p[0] for p in primary] == ["default"]
     assert [p[0] for p in secondary] == ["alpha", "beta"]
 
@@ -38,8 +38,6 @@ async def test_gateway_ready_before_secondary_profiles_finish_mcp_discovery(tmp_
     ]
     for _, p in profiles:
         p.mkdir(parents=True, exist_ok=True)
-
-    from contextvars import ContextVar
 
     timeline: list[str] = []
     release_secondary = threading.Event()
@@ -70,9 +68,9 @@ async def test_gateway_ready_before_secondary_profiles_finish_mcp_discovery(tmp_
         timeline.append(f"mcp_done:{name}")
 
     import gateway.run as gw_run
+    import hermes_startup_watchdog as sw
     import tools.mcp.manager as mcp_mgr
     import tools.mcp.runtime as mcp_rt
-    import hermes_startup_watchdog as sw
 
     monkeypatch.setattr(gw_run, "_multiplex_profile_homes", lambda cfg: profiles)
     monkeypatch.setattr(gw_run, "_profile_runtime_scope", fake_scope)
@@ -89,6 +87,7 @@ async def test_gateway_ready_before_secondary_profiles_finish_mcp_discovery(tmp_
         exit_code = None
         _running = False
         _profile_mcp_ready: dict[str, asyncio.Event] = {}
+        _profile_mcp_status: dict[str, str] = {}
         _secondary_mcp_discovery_task: asyncio.Task | None = None
 
         def _retain_background_task(self, task: asyncio.Task) -> asyncio.Task:
@@ -104,44 +103,46 @@ async def test_gateway_ready_before_secondary_profiles_finish_mcp_discovery(tmp_
     runner = _FakeRunner()
     verdict = await _start_gateway_run_runner(runner, [False])
 
-    # Runner MUST be started right after default profile, BEFORE any secondary profile finishes!
     assert verdict is None
     assert "mcp_done:default" in timeline
     assert "runner_started" in timeline
     assert timeline.index("mcp_done:default") < timeline.index("runner_started")
     assert not any(ev.startswith("mcp_done:sec-") for ev in timeline)
 
-    # Background task exists and is tracked for shutdown.
     bg_task = getattr(runner, "_secondary_mcp_discovery_task", None)
     assert bg_task is not None and not bg_task.done()
 
-    # Release the slow secondary profiles and verify bounded concurrency (<= 2) + full completion.
     release_secondary.set()
     await asyncio.wait_for(bg_task, timeout=5.0)
     assert active_secondary["max"] <= 2
     for i in range(5):
         assert f"mcp_done:sec-{i}" in timeline
         assert runner._profile_mcp_ready[f"sec-{i}"].is_set()
+        assert runner._profile_mcp_status[f"sec-{i}"] == "ready"
 
 
 @pytest.mark.asyncio
-async def test_secondary_mcp_background_discovery_cancels_cleanly(tmp_path, monkeypatch):
-    """Gateway shutdown cancels pending secondary MCP discovery without hanging."""
+async def test_secondary_mcp_cancellation_does_not_mark_profile_ready(tmp_path, monkeypatch):
+    """Gateway shutdown cancels pending secondary MCP discovery and leaves ready_event UNSET."""
     profiles = [("sec-slow", tmp_path / "sec-slow")]
     profiles[0][1].mkdir(parents=True, exist_ok=True)
     started = asyncio.Event()
 
-    async def fake_discover_one(profile_name, profile_home, *, report_progress, lease_s):
+    async def fake_discover_one(profile_name, profile_home, *, report_progress, lease_s, cancel_event=None):
         started.set()
         await asyncio.Event().wait()
+        return True
 
     import gateway.mcp_background_discovery as mod
 
     monkeypatch.setattr(mod, "_discover_one_profile", fake_discover_one)
-    runner = SimpleNamespace()
+    runner = SimpleNamespace(should_exit_cleanly=False)
     task = start_secondary_mcp_discovery_background(runner, profiles)
     assert task is not None
     await asyncio.wait_for(started.wait(), timeout=2.0)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=2.0)
+    assert not runner._profile_mcp_ready["sec-slow"].is_set()
+    assert runner._profile_mcp_status["sec-slow"] == "cancelled"
+    assert runner._secondary_mcp_cancel_event.is_set()

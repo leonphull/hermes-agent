@@ -1,9 +1,10 @@
-"""Split multiplex MCP discovery so the default profile becomes ready immediately.
+"""Split multiplex MCP discovery so the canonical default profile becomes ready immediately.
 
 Under profile multiplexing, awaiting MCP discovery sequentially across 30+ profiles before
 ``runner.start()`` blocks the default profile (and session relay) for minutes
 (``gateway_starting:deadline``). This module partitions discovery into:
-  1. **Primary (launch/default) profile first** — awaited before ``runner.start()``.
+  1. **Canonical ``default`` profile first** — awaited before ``runner.start()`` so Alfred /
+     the default profile becomes ready immediately.
   2. **Secondary profiles in the background** — started after ``runner.start()`` inside a
      concurrency-bounded, shutdown-cancellable task, each under its own ``_profile_runtime_scope``.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from contextvars import copy_context
 from pathlib import Path
@@ -27,11 +29,14 @@ def partition_multiplex_profiles(
     *,
     primary_name: Optional[str] = None,
 ) -> tuple[list[tuple[str, Path]], list[tuple[str, Path]]]:
-    """Split *profiles* into ``(primary, secondary)`` with *primary_name* (or ``default``) first."""
+    """Split *profiles* into ``(primary, secondary)`` with canonical ``default`` always first when present."""
     items = list(profiles)
     if not items:
         return [], []
-    wanted = (primary_name or "").strip() or "default"
+    # Always prioritize canonical "default" (Alfred) whenever it exists in the multiplex list;
+    # only fall back to primary_name (or first entry) when "default" is not in the set.
+    has_default = any(name == "default" for name, _ in items)
+    wanted = "default" if has_default else ((primary_name or "").strip() or items[0][0])
     primary: list[tuple[str, Path]] = []
     secondary: list[tuple[str, Path]] = []
     for entry in items:
@@ -50,7 +55,12 @@ async def _discover_one_profile(
     *,
     report_progress: bool,
     lease_s: float,
-) -> None:
+    cancel_event: Optional[threading.Event] = None,
+) -> bool:
+    """Discover MCP tools for one profile. Returns True on clean completion, False on failure/cancel."""
+    if cancel_event is not None and cancel_event.is_set():
+        return False
+
     from gateway.run import _profile_runtime_scope
     from hermes_startup_watchdog import report_startup_progress
     from tools.mcp.auth import suppress_interactive_oauth
@@ -64,6 +74,8 @@ async def _discover_one_profile(
     try:
         with suppress_interactive_oauth():
             with _profile_runtime_scope(Path(profile_home)):
+                if cancel_event is not None and cancel_event.is_set():
+                    return False
                 await loop.run_in_executor(None, copy_context().run, discover_mcp_tools)
     except asyncio.CancelledError:
         logger.info("MCP tool discovery cancelled for profile '%s' after %.2fs", profile_name, time.monotonic() - started)
@@ -75,8 +87,10 @@ async def _discover_one_profile(
             time.monotonic() - started,
             exc_info=True,
         )
+        return False
     else:
         logger.info("MCP tool discovery finished for profile '%s' in %.2fs", profile_name, time.monotonic() - started)
+        return True
 
 
 async def discover_primary_mcp_tools(
@@ -84,7 +98,7 @@ async def discover_primary_mcp_tools(
     *,
     primary_name: Optional[str] = None,
 ) -> list[tuple[str, Path]]:
-    """Run startup MCP discovery for the primary profile only; return deferred secondary profiles.
+    """Run startup MCP discovery for the canonical default profile only; return deferred secondaries.
 
     Single-profile gateways keep the exact unscoped ``discover_mcp_tools()`` call and return ``[]``.
     """
@@ -98,14 +112,6 @@ async def discover_primary_mcp_tools(
         with suppress_interactive_oauth():
             await loop.run_in_executor(None, copy_context().run, discover_mcp_tools)
         return []
-
-    if primary_name is None:
-        try:
-            from hermes_cli.profiles import get_active_profile_name
-
-            primary_name = get_active_profile_name() or "default"  # launch profile, pre-identity
-        except (ImportError, OSError, ValueError):
-            primary_name = "default"
 
     primary, secondary = partition_multiplex_profiles(
         _multiplex_profile_homes(config),
@@ -139,31 +145,51 @@ def start_secondary_mcp_discovery_background(
         return None
 
     ready_events: dict[str, asyncio.Event] = getattr(runner, "_profile_mcp_ready", None) or {}
+    status_map: dict[str, str] = getattr(runner, "_profile_mcp_status", None) or {}
     for name, _home in items:
         ready_events.setdefault(name, asyncio.Event())
+        status_map[name] = "pending"
     runner._profile_mcp_ready = ready_events
+    runner._profile_mcp_status = status_map
 
+    cancel_event = threading.Event()
+    runner._secondary_mcp_cancel_event = cancel_event
     sem = asyncio.Semaphore(max(1, int(max_concurrency)))
 
     async def _run_one(profile_name: str, profile_home: Path) -> None:
         try:
             async with sem:
-                await _discover_one_profile(
+                if cancel_event.is_set() or getattr(runner, "should_exit_cleanly", False):
+                    status_map[profile_name] = "cancelled"
+                    return
+                ok = await _discover_one_profile(
                     profile_name,
                     Path(profile_home),
                     report_progress=False,
                     lease_s=0.0,
+                    cancel_event=cancel_event,
                 )
-        finally:
-            ev = ready_events.get(profile_name)
-            if ev is not None:
-                ev.set()
+                if cancel_event.is_set():
+                    status_map[profile_name] = "cancelled"
+                    return
+                if ok:
+                    status_map[profile_name] = "ready"
+                    ev = ready_events.get(profile_name)
+                    if ev is not None:
+                        ev.set()
+                else:
+                    status_map[profile_name] = "failed"
+        except asyncio.CancelledError:
+            cancel_event.set()
+            status_map[profile_name] = "cancelled"
+            raise
 
     async def _run_all() -> None:
         tasks = [asyncio.create_task(_run_one(name, Path(home)), name=f"mcp-discovery-{name}") for name, home in items]
         try:
             await asyncio.gather(*tasks, return_exceptions=False)
         except asyncio.CancelledError:
+            cancel_event.set()
             for t in tasks:
                 if not t.done():
                     t.cancel()

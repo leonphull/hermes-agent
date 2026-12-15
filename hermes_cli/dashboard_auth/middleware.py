@@ -310,14 +310,27 @@ async def _serve_bearer(request: Request, call_next: Callable[[Request], Awaitab
     return _unauth_response(request, reason="invalid_or_expired_session")
 
 
+def _is_local_host_identity_peer(request: Request) -> bool:
+    """True if the TCP peer is loopback or matches the server's own bound host."""
+    peer_host = (request.client.host if request.client else "") or ""
+    peer_host = peer_host.strip().strip("[]")
+    if peer_host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        return True
+    bound = (getattr(request.app.state, "bound_host", "") or "").strip().strip("[]")
+    return bool(bound and peer_host == bound)
+
+
 def _is_host_identity_token_request(request: Request) -> bool:
-    """True when ``GET /api/host/identity`` carries this process's own live host-rendezvous token.
+    """True when ``GET /api/host/identity`` from a local peer carries this process's live session token.
 
     ``_publish_host_rendezvous`` persists the process's ``_SESSION_TOKEN`` in a 0600 file so a
     same-OS-user ``hermes dashboard``/``serve`` can verify port ownership even when the auth gate
-    is engaged. Scoped strictly to ``/api/host/identity`` so no other gated endpoint is opened.
+    is engaged. Scoped strictly to ``/api/host/identity`` and local peers so no other gated endpoint
+    is opened.
     """
     if request.method != "GET" or request.url.path != "/api/host/identity":
+        return False
+    if not _is_local_host_identity_peer(request):
         return False
     import hmac
     from hermes_cli import web_server as _ws
@@ -330,7 +343,8 @@ def _is_host_identity_token_request(request: Request) -> bool:
         presented = (_extract_bearer(request) or "").strip()
     if not presented:
         return False
-    return hmac.compare_digest(presented, expected)
+    # Compare UTF-8 bytes so non-ASCII header values cleanly return False (401) instead of TypeError (500).
+    return hmac.compare_digest(presented.encode("utf-8"), expected.encode("utf-8"))
 
 
 async def gated_auth_middleware(

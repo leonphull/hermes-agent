@@ -1092,7 +1092,7 @@ def _attach_to_host_backend(args, headless_backend: bool) -> None:
     from gateway.restart import GATEWAY_FATAL_CONFIG_EXIT_CODE
     from hermes_cli.profiles_run_elsewhere import exit_if_profile_runs_elsewhere
     exit_if_profile_runs_elsewhere("serve", exit_code=GATEWAY_FATAL_CONFIG_EXIT_CODE)
-    if getattr(args, "isolated", False) or _is_desktop_owned_backend():
+    if getattr(args, "isolated", False) or getattr(args, "replace", False) or _is_desktop_owned_backend():
         return
     record = _host_backend_attachment()
     if record is None:
