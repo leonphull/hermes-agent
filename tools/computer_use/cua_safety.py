@@ -14,7 +14,7 @@ from tools.computer_use.cua_backend_parse import _parse_elements_from_tree
 
 def read_local_fence() -> tuple[str, str]:
     try:
-        raw = json.loads((get_hermes_home() / "cua-killswitch.json").read_text())
+        raw = json.loads((get_hermes_home() / "cua-killswitch.json").read_text(encoding="utf-8-sig"))
         if (isinstance(raw, dict) and raw.get("state") in ("active", "paused", "stopped")
                 and isinstance(raw.get("generation"), str) and raw["generation"]):
             return raw["state"], raw["generation"]
@@ -72,5 +72,5 @@ def record_pointer_motion() -> None:
     home.mkdir(parents=True, exist_ok=True)
     target = home / "cua-pointer.json"
     temp = home / f"cua-pointer.{uuid.uuid4().hex}.tmp"
-    temp.write_text(json.dumps({"expiresAt": time.time() * 1000 + 250}))
+    temp.write_text(json.dumps({"expiresAt": time.time() * 1000 + 250}), encoding="utf-8")
     temp.replace(target)
