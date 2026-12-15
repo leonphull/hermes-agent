@@ -15,6 +15,11 @@ import { parseOrbitCommand } from './orbit-commands'
 import { useOrbitTurnClock } from './orbit-turn-clock'
 import { createHudVoiceSteerController, type TranscriptEvent } from './voice-steer'
 
+
+export function isOrbitReflexReadOnly(pointed: { pick: unknown; mode: string }): boolean {
+  return Boolean(pointed.pick) && pointed.mode === 'ask'
+}
+
 export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): BusyInputMode | null {
   return hudMode ? 'interrupt' : mode
 }

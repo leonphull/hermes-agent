@@ -221,7 +221,6 @@ import { forgetRemovedGlobalRoute, registerGlobalRoute, removeSavedConnection } 
 import { buildRemoteBlock } from './connection-remote-block'
 import { liveWindowState, overlayWindowState } from './connection-window-state'
 import { describeCrashReason, installCrashForensics } from './crash-forensics'
-import { CuaKillSwitchController } from './cua-killswitch/controller'
 import { resolveDesktopUserData } from './data-paths'
 import { parseDataUrl } from './data-url'
 import { extractDeepLink, handleLaunchDeepLink, registerDeepLinkProtocol as registerDeepLinkProtocolWith } from './deep-link-protocol'
@@ -434,9 +433,8 @@ import {
 } from './oauth-rest-request'
 import { requestWithSessionCookieRecovery, type SessionCookieOwner } from './oauth-session-recovery'
 import { wireOauthSessionResponse } from './oauth-session-response'
-import { createOrbitClockLedger, registerOrbitClocksIpc } from './orbit-clocks'
+import { registerOrbitMainIpc } from './orbit-main-ipc'
 import { readLegacyOrbitPointer } from './orbit-pointer-receipt'
-import { registerOrbitReflexIpc } from './orbit-reflex'
 import { listWindowsProcesses, reapPackageRootedProcesses } from './package-process-reap'
 import {
   bundledPayload,
@@ -692,7 +690,6 @@ import {
 import { startUpdateRelaunchWaiter } from './updater/relaunch-waiter'
 import { preflightStateDb } from './updater/state-db-preflight'
 import { filenameFromUrl } from './url-filename'
-import { registerUserDeviceIpc } from './user-device/ipc'
 import { isExternalVenvHolder, isHermesOwnedVenvDaemon } from './venv-holder-select'
 import { createWakeIndicatorWindowController } from './wake-indicator-window'
 import { dirWatchSnapshot, fileWatchSnapshot, guardedWatch } from './watch-storm-breaker'
@@ -16061,49 +16058,14 @@ const terminalIpc = registerTerminalIpc({
 
 const disposeTerminalSession = terminalIpc.disposeTerminalSession
 
-const cuaKillSwitch = new CuaKillSwitchController({
-  hermesHome: HERMES_HOME,
-  shortcuts: globalShortcut,
-  cursor: () => screen.getCursorScreenPoint(),
-  apply: action => userDeviceIpc.setCuaSafetyAction(action),
-  notify: action => {
-    hudWindow?.webContents.send('hermes:hud:cua-safety-changed', action)
-  },
-  onAgentPointer: point => pointAndChatHost.annotations.setAgentCursor(point)
-})
-
-// "Execution on this computer" (hermes:user-device:*) — see user-device/ipc.ts.
-const userDeviceIpc = registerUserDeviceIpc({
+const { cuaKillSwitch, userDeviceIpc } = registerOrbitMainIpc({
   bundledToolsDir: bundledPayload(process.resourcesPath)?.toolsDir,
   findOnPath,
+  getHudWindow: () => hudWindow,
+  getMainWindow: () => mainWindow,
   hermesHome: HERMES_HOME,
-  onCuaActivity: () => cuaKillSwitch.applySafety('start'),
-  onCuaPointer: (point, options) => cuaKillSwitch.expectedPointer(point, options),
+  onAgentPointer: point => pointAndChatHost.annotations.setAgentCursor(point),
   rememberLog
-})
-if (fs.existsSync(path.join(HERMES_HOME, 'cua-killswitch.json'))) {
-  userDeviceIpc.setCuaSafetyAction('stop')
-}
-
-// Orbit Six-Clocks ledger + 0-LLM desktop reflexes — see orbit-clocks.ts / orbit-reflex.ts.
-const isWindowMainFrame = (event: Electron.IpcMainInvokeEvent, win: BrowserWindow | null) =>
-  Boolean(win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame)
-const orbitClockLedger = createOrbitClockLedger(path.join(app.getPath('userData'), 'orbit-clocks.jsonl'))
-registerOrbitClocksIpc(ipcMain, orbitClockLedger, event => isWindowMainFrame(event, hudWindow) || isWindowMainFrame(event, mainWindow))
-registerOrbitReflexIpc(ipcMain, {
-  platform: process.platform,
-  fencePath: path.join(HERMES_HOME, 'cua-killswitch.json'),
-  safetyStatus: () => cuaKillSwitch.status(),
-  findOnPath,
-  isAllowedSender: event => isWindowMainFrame(event, hudWindow),
-  record: entry => {
-    try {
-      orbitClockLedger.record(entry)
-    } catch (error) {
-      // Latency telemetry never fails the action it measures.
-      rememberLog(`[orbit-clocks] record failed: ${(error as NodeJS.ErrnoException)?.code ?? 'unknown'}`)
-    }
-  }
 })
 
 ipcMain.handle(

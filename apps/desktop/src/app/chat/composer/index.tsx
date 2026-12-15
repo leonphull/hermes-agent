@@ -17,7 +17,7 @@ import { OrbitActions } from '@/app/hud/orbit-actions'
 import { OrbitReply } from '@/app/hud/orbit-reply'
 import { HudComposerChrome, useOrbitOpenPanel, usePointedComposer } from '@/app/hud/pointed-context'
 import { useHudAgentNames } from '@/app/hud/use-hud-agent-names'
-import { hudBusyInputMode, useHudInput } from '@/app/hud/use-hud-input'
+import { hudBusyInputMode, isOrbitReflexReadOnly, useHudInput } from '@/app/hud/use-hud-input'
 import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
 import { resolveHudVoiceStop } from '@/app/hud/voice-indicator'
 import { ComposerSurfaceBacking } from '@/app/redesign/composer-surface-backing'
@@ -508,7 +508,7 @@ export function ChatBar({
   const hudInput = useHudInput({
     enabled: hudMode, agentNames, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
     // A pointed pick in Ask mode is read-only; Act (or no pick) lets desktop reflexes run.
-    readOnly: Boolean(pointed.pick) && pointed.mode === 'ask',
+    readOnly: isOrbitReflexReadOnly(pointed),
     onAttachImageBlob,
     readAttachments: () => scope.attachments.$attachments.get(),
     onRemoveAttachment,
