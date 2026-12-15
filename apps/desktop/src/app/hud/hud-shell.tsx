@@ -237,6 +237,12 @@ export function HudShell() {
   }, [holdBand, setTucked])
   const tuck = useCallback(() => setTucked(true), [setTucked])
 
+  useEffect(() => {
+    if (cuaSafetyVisible && compactOrb) {
+      setTucked(false)
+    }
+  }, [compactOrb, cuaSafetyVisible, setTucked])
+
   // Main has already placed the window on the requested display. Invalidate
   // any outstanding tuck reply without issuing a second native resize.
   const revealPlacedHud = useCallback(() => {

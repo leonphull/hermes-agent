@@ -78,11 +78,11 @@ def record_pointer_motion(
     payload: dict[str, Any] = {
         "expiresAt": time.time() * 1000 + 250,
         "seq": uuid.uuid4().hex,
+        "clicking": bool(clicking),
     }
     if isinstance(x, (int, float)) and isinstance(y, (int, float)):
         payload["x"] = float(x)
         payload["y"] = float(y)
-        payload["clicking"] = bool(clicking)
     target = home / "cua-pointer.json"
     temp = home / f"cua-pointer.{uuid.uuid4().hex}.tmp"
     temp.write_text(json.dumps(payload), encoding="utf-8")

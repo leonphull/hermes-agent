@@ -91,8 +91,11 @@ export function extractCuaPointerTarget(command: string): CuaPoint | null {
     const val = Number(jsonMatch[1])
     return Number.isFinite(val) && Math.abs(val) <= 100_000 ? val : null
   }
-  const x = tool === 'drag' ? (num('end_x') ?? num('to_x') ?? num('x')) : num('x')
-  const y = tool === 'drag' ? (num('end_y') ?? num('to_y') ?? num('y')) : num('y')
+  if (/["']?window_id["']?\s*[:=]/i.test(tail)) {
+    return null
+  }
+  const x = tool === 'drag' ? (num('to_x') ?? num('end_x') ?? num('x')) : num('x')
+  const y = tool === 'drag' ? (num('to_y') ?? num('end_y') ?? num('y')) : num('y')
   if (x === null || y === null) {
     return null
   }

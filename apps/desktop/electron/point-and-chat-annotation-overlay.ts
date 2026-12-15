@@ -547,7 +547,9 @@ export function projectAnnotationsForDisplay(
     }
   }
 
-  const { caption, captionPoint } = projectCaption(payload, displayBounds, localItems[0], isPrimary)
+  const hasNonCursorInPayload = payload.items.some(item => item.type !== 'cursor')
+  const captionAnchor = hasNonCursorInPayload ? localItems.find(item => item.type !== 'cursor') : localItems[0]
+  const { caption, captionPoint } = projectCaption(payload, displayBounds, captionAnchor, isPrimary)
 
   if (!localItems.length && !caption) {
     return null

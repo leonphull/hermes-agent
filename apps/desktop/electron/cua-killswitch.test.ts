@@ -334,6 +334,12 @@ describe('extractCuaPointerTarget', () => {
       x: 500,
       y: 400
     })
+    expect(extractCuaPointerTarget(`cua-driver call drag '{"x": 10, "y": 20, "to_x": 410, "to_y": 260}'`)).toEqual({
+      clicking: false,
+      x: 410,
+      y: 260
+    })
+    expect(extractCuaPointerTarget(`cua-driver call click '{"x": 40, "y": 50, "window_id": 99}'`)).toBeNull()
     expect(extractCuaPointerTarget(`cua-driver call screenshot '{}'`)).toBeNull()
   })
 })
@@ -364,6 +370,40 @@ describe('CuaKillSwitchController live agent cursor wiring', () => {
       expect(events).toContainEqual({ clicking: true, x: 420, y: 310 })
       ctrl.applySafety('pause')
       expect(events.at(-1)).toBeNull()
+    } finally {
+      ctrl.dispose()
+      vi.useRealTimers()
+      fs.rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})
+
+describe('CuaKillSwitchController window-scoped global cursor fallback', () => {
+  it('emits Electron global screen coordinates when cua-pointer.json omits window-relative coords', () => {
+    vi.useFakeTimers()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cua-cursor-fallback-'))
+    const events: Array<{ x: number; y: number; clicking?: boolean } | null> = []
+    let now = 20_000
+    let cursorPos = { x: 100, y: 100 }
+    const ctrl = new CuaKillSwitchController({
+      apply: () => {},
+      cursor: () => cursorPos,
+      hermesHome: dir,
+      notify: () => {},
+      now: () => now,
+      onAgentPointer: point => events.push(point),
+      shortcuts: { register: () => true, unregister: () => {} }
+    })
+    try {
+      ctrl.applySafety('start')
+      fs.writeFileSync(
+        path.join(dir, 'cua-pointer.json'),
+        JSON.stringify({ clicking: true, expiresAt: now + 200, seq: 'win-scoped-1' })
+      )
+      cursorPos = { x: 880, y: 420 }
+      now += 50
+      vi.advanceTimersByTime(50)
+      expect(events).toContainEqual({ clicking: true, x: 880, y: 420 })
     } finally {
       ctrl.dispose()
       vi.useRealTimers()

@@ -25,6 +25,7 @@ export class CuaKillSwitchController {
   private expectedMotion: { point: CuaPoint | null; expiresAt: number } | null = null
   private localReceipt = 0
   private lastPointerSeq: string | null = null
+  private pendingOpaqueClick = false
   private lastCursor: CuaPoint | null = null
   private readonly now: () => number
 
@@ -125,21 +126,25 @@ export class CuaKillSwitchController {
       const expiresAt = value?.expiresAt
       // A receipt cannot disable takeover detection indefinitely.
       const valid = typeof expiresAt === 'number' && expiresAt > now && expiresAt <= now + 250 ? expiresAt : 0
-      if (
-        valid > 0 &&
-        typeof value?.x === 'number' &&
-        Number.isFinite(value.x) &&
-        typeof value?.y === 'number' &&
-        Number.isFinite(value.y)
-      ) {
-        const seq = typeof value.seq === 'string' && value.seq ? value.seq : String(expiresAt)
+      if (valid > 0) {
+        const seq = typeof value?.seq === 'string' && value.seq ? value.seq : String(expiresAt)
         if (seq !== this.lastPointerSeq) {
           this.lastPointerSeq = seq
-          this.deps.onAgentPointer?.({
-            clicking: value.clicking === true,
-            x: value.x,
-            y: value.y
-          })
+          if (
+            typeof value?.x === 'number' &&
+            Number.isFinite(value.x) &&
+            typeof value?.y === 'number' &&
+            Number.isFinite(value.y)
+          ) {
+            this.pendingOpaqueClick = false
+            this.deps.onAgentPointer?.({
+              clicking: value.clicking === true,
+              x: value.x,
+              y: value.y
+            })
+          } else {
+            this.pendingOpaqueClick = value?.clicking === true
+          }
         }
       }
       return valid
@@ -162,8 +167,13 @@ export class CuaKillSwitchController {
       ? expected.point ? point.x === expected.point.x && point.y === expected.point.y : moved
       : moved && receipt > this.localReceipt
     if (synthetic) {
+      const hadExpectedCoords = Boolean(expected && expected.expiresAt > now && expected.point)
       this.expectedMotion = null
       this.localReceipt = Math.max(this.localReceipt, receipt)
+      if (!hadExpectedCoords) {
+        this.deps.onAgentPointer?.({ clicking: this.pendingOpaqueClick, x: point.x, y: point.y })
+        this.pendingOpaqueClick = false
+      }
     }
     const result = this.machine.recordUserMouseMove(point, { synthetic: Boolean(synthetic) })
     if (result.triggered) {

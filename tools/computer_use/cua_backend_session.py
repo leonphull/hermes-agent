@@ -462,15 +462,20 @@ class _CuaDriverSession:
         if started != self._safety_stamp():
             return _guard_refusal(name, "fresh_capture_required", "The safety fence changed before input was sent.")
         if self._uses_local_fence and name in {"click", "double_click", "drag", "scroll"}:
-            px = args.get("end_x") if name == "drag" else args.get("x")
-            py = args.get("end_y") if name == "drag" else args.get("y")
+            screen_global = args.get("window_id") is None
+            if name == "drag":
+                px = args.get("to_x") if args.get("to_x") is not None else args.get("end_x")
+                py = args.get("to_y") if args.get("to_y") is not None else args.get("end_y")
+            else:
+                px = args.get("x")
+                py = args.get("y")
             if px is None:
                 px = args.get("x")
             if py is None:
                 py = args.get("y")
             record_pointer_motion(
-                x=px if isinstance(px, (int, float)) else None,
-                y=py if isinstance(py, (int, float)) else None,
+                x=px if (screen_global and isinstance(px, (int, float))) else None,
+                y=py if (screen_global and isinstance(py, (int, float))) else None,
                 clicking=name in {"click", "double_click"},
             )
         return await self._run_guarded_input(session, name, args, started)

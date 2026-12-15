@@ -384,3 +384,24 @@ def test_record_pointer_motion_writes_coords(tmp_path, monkeypatch):
     assert data["y"] == 310.0
     assert data["clicking"] is True
     assert isinstance(data["seq"], str) and data["seq"]
+
+
+def test_cua_backend_session_records_drag_to_xy_and_omits_window_scoped_coords(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from tools.computer_use import cua_safety
+
+    monkeypatch.setattr(cua_safety, "get_hermes_home", lambda: tmp_path)
+    sess = _CuaDriverSession(_FakeBridge())  # type: ignore[arg-type]
+    sess._uses_local_fence = True
+    sess._session = SimpleNamespace(call_tool=AsyncMock(return_value={"ok": True}))
+    sess._run_guarded_input = AsyncMock(return_value={"ok": True})  # type: ignore[method-assign]
+
+    # Screen-global drag with to_x/to_y writes exact screen coords
+    asyncio.run(sess._call_tool_async("drag", {"x": 10, "y": 20, "to_x": 500, "to_y": 320}, sess._safety_stamp()))
+    d1 = json.loads((tmp_path / "cua-pointer.json").read_text(encoding="utf-8"))
+    assert (d1["x"], d1["y"], d1["clicking"]) == (500.0, 320.0, False)
+
+    # Window-scoped click omits window-relative x/y so Electron uses live global cursor coordinates
+    asyncio.run(sess._call_tool_async("click", {"x": 40, "y": 50, "window_id": 1234}, sess._safety_stamp()))
+    d2 = json.loads((tmp_path / "cua-pointer.json").read_text(encoding="utf-8"))
+    assert "x" not in d2 and "y" not in d2 and d2["clicking"] is True

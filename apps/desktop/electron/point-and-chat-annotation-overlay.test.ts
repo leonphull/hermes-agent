@@ -495,3 +495,22 @@ describe('createAnnotationOverlay independent cursor layer', () => {
     overlay.clear()
   })
 })
+
+describe('projectAnnotationsForDisplay cursor caption isolation', () => {
+  it('never anchors or duplicates a caption on a second display that only holds the agent cursor', () => {
+    const payload = sanitizeAnnotationPayload({
+      caption: 'Order ready',
+      items: [
+        { type: 'card', x: 100, y: 100, title: 'Step 1', body: 'Primary display' },
+        { type: 'cursor', x: 1800, y: 200, clicking: true }
+      ]
+    })
+    expect(payload).not.toBeNull()
+    const d1 = projectAnnotationsForDisplay(payload!, { x: 0, y: 0, width: 1440, height: 900 }, true)
+    const d2 = projectAnnotationsForDisplay(payload!, { x: 1440, y: 0, width: 1440, height: 900 }, false)
+    expect(d1?.caption).toBe('Order ready')
+    expect(d2?.items).toHaveLength(1)
+    expect(d2?.items[0]?.type).toBe('cursor')
+    expect(d2?.caption).toBe('')
+  })
+})

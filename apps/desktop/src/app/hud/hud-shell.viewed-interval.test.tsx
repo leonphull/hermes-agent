@@ -12,6 +12,8 @@ class ResizeObserverStub {
 }
 Object.assign(globalThis, { ResizeObserver: ResizeObserverStub })
 
+import { resetCuaControl, startCuaActivity } from '@/store/cua-control'
+
 import { HudShell } from './hud-shell'
 
 const EDGE_POLL_MS = 300
@@ -89,6 +91,31 @@ describe('HudShell edge poll', () => {
   // #88275: the window's screen position only moves while someone can see the
   // window, so the 300ms edge poll must park while the document is hidden and
   // run while it is viewed — an ungated interval keeps the idle renderer hot.
+  it('untucks the native HUD window when CUA activity starts so CuaControlBar is never clipped', () => {
+    const setTucked = vi.fn(async () => true)
+    const previous = window.hermesDesktop
+    Object.assign(window, { hermesDesktop: { hud: { setTucked } } })
+    try {
+      const { container } = render(<MemoryRouter><HudShell /></MemoryRouter>)
+      const shell = container.querySelector('[data-hud-shell]')!
+      fireEvent.click(shell.querySelector('[data-skydive-orb]')!)
+      expect(setTucked).toHaveBeenLastCalledWith(true)
+      expect(shell.hasAttribute('data-notch-tucked')).toBe(true)
+
+      act(() => {
+        startCuaActivity('moving')
+      })
+
+      expect(setTucked).toHaveBeenLastCalledWith(false)
+      expect(shell.hasAttribute('data-notch-tucked')).toBe(false)
+    } finally {
+      act(() => {
+        resetCuaControl()
+      })
+      Object.assign(window, { hermesDesktop: previous })
+    }
+  })
+
   it('parks while the window is hidden and runs while it is viewed', async () => {
     visibility = 'hidden'
     focused = false
