@@ -6,6 +6,7 @@ import type { ChallengeOutcome } from '../electron/challenge-window'
 import type { CloudMachinesBridge } from '../electron/cloud-machines-types'
 import type { ScreenshotApi } from '../electron/command-screenshot-types'
 import type { GatewayServiceBridge } from '../electron/gateway-service-types'
+import type { OrbitNotchMode } from '../electron/hud-geometry'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
@@ -192,7 +193,7 @@ declare global {
         open: (request?: { sessionId?: null | string; profile?: null | string }) => Promise<{ ok: boolean }>
         close: () => Promise<{ ok: boolean }>
         openInChat: (sessionId: null | string) => Promise<{ ok: boolean }>
-        setTucked?: (value: boolean) => Promise<boolean>
+        setTucked?: (value: boolean, orbit?: OrbitNotchMode) => Promise<boolean>
         onExpand?: (callback: () => void) => () => void
         readPointedPick: () => Promise<{ id: number; pick: PointedPick } | null>
         ackPointedPick: (id: number) => Promise<void>

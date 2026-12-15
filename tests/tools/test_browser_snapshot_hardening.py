@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
 from tests.tools.test_browser_snapshot_diff import _FakeCdpPage, _ax_node
-from tools.browser_snapshot_cdp import CdpSnapshotSession
+from tools.browser_snapshot_cdp import CdpSnapshotSession, record_pointer_motion
 from tools.browser_snapshot_diff import StaleRefError, build_ax_snapshot, match_sensitive_action
 
 def test_type_ref_brings_unfocused_tab_to_front_and_still_rejects_focus_steal():
@@ -567,3 +568,76 @@ def test_live_element_label_never_exposes_textarea_or_ancestor_textarea_text():
     assert "secret textarea" not in parent_ta_label
     assert "buy now" not in parent_ta_label
     assert parent_ta_label == "Form Section"
+
+
+@pytest.mark.parametrize("action", ["click", "type"])
+@pytest.mark.parametrize("availability", [
+    "ok", "zoomed", "pinched", "missing", "zero", "hidden", "probe-failed", "write-failed", "disabled",
+])
+def test_ref_actions_publish_best_effort_screen_cursor(monkeypatch, tmp_path, action, availability):
+    page = _FakeCdpPage()
+    events = []
+
+    def cdp(method, **params):
+        events.append((method, params))
+        if method == "Runtime.evaluate":
+            if availability == "probe-failed":
+                raise TimeoutError("metrics unavailable")
+            metrics = {"screenX": -800, "screenY": 0, "outerWidth": 1020, "innerWidth": 1000,
+                       "outerHeight": 870, "innerHeight": 800}
+            if availability == "hidden":
+                return {"result": {"value": None}}
+            if availability == "missing":
+                del metrics["screenX"]
+            if availability == "zero":
+                metrics["innerHeight"] = 0
+            if availability == "zoomed":
+                metrics.update(innerWidth=800, innerHeight=640)
+            return {"result": {"value": metrics}}
+        if method == "Page.getLayoutMetrics":
+            assert params == {"_response_timeout": 0.35}
+            return {"cssVisualViewport": {"scale": 2 if availability == "pinched" else 1,
+                                          "zoom": 1.25 if availability == "zoomed" else 1}}
+        return page.cdp(method, **params)
+
+    def pointer(home, **coords):
+        events.append(("pointer", coords))
+        assert home == tmp_path
+        if availability == "write-failed":
+            raise OSError("read-only directory")
+        record_pointer_motion(home, **coords)
+
+    monkeypatch.setattr("tools.browser_snapshot_cdp.record_pointer_motion", pointer)
+    home = None if availability == "disabled" else tmp_path
+    session = CdpSnapshotSession(cdp, page.current_tab, pointer_home=home)
+    session.snapshot()
+    if action == "click":
+        assert session.click_ref("e3", allow_sensitive=True)["coordinates"] == [60, 40]
+        press, release = [i for i, (method, p) in enumerate(events)
+                          if method == "Input.dispatchMouseEvent" and p["type"] != "mouseMoved"]
+        assert events[press - 1][0] == "DOM.getNodeForLocation"
+        dispatched = release
+        assert page.modal_open
+    else:
+        assert session.type_ref("e1", "typed")["action"] == "type"
+        dispatched = next(i for i, (method, _) in enumerate(events) if method == "Input.insertText")
+        assert page.email == "typed"
+    probes = [i for i, (method, _) in enumerate(events) if method == "Runtime.evaluate"]
+    if availability == "disabled":
+        assert not probes
+    else:
+        assert len(probes) == 1 and probes[0] > dispatched
+    assert not any(method == "Page.bringToFront" for method, _ in events)
+    pointers = [coords for method, coords in events if method == "pointer"]
+    x, y = (-715, 110) if availability == "zoomed" else (-730, 100)
+    expected = {"x": x, "y": y, "clicking": action == "click"}
+    assert pointers == ([expected | {"visual_only": True}]
+                        if availability in {"ok", "zoomed", "write-failed"} else [])
+    receipt_path = tmp_path / "browser-pointer.json"
+    assert not (tmp_path / "cua-pointer.json").exists()
+    if availability in {"ok", "zoomed"}:
+        receipt = json.loads(receipt_path.read_text())
+        assert {k: receipt[k] for k in expected} == expected
+        assert receipt.keys() == {*expected, "seq", "expiresAt"}
+    else:
+        assert not receipt_path.exists()

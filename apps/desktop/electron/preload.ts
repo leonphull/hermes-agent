@@ -156,7 +156,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     close: () => ipcRenderer.invoke('hermes:hud:close'),
     openInChat: sessionId => ipcRenderer.invoke('hermes:hud:openInChat', sessionId),
     setTucked: process.platform === 'darwin'
-      ? (value: boolean) => ipcRenderer.invoke('hermes:hud:tuck', value)
+      ? (value, orbit) => ipcRenderer.invoke('hermes:hud:tuck', value, orbit)
       : undefined,
     onExpand: (callback: () => void) => {
       const listener = () => callback()

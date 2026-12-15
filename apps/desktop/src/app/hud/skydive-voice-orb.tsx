@@ -1,19 +1,21 @@
 import { useStore } from '@nanostores/react'
+import { computed } from 'nanostores'
 import { useEffect, useState } from 'react'
 
 import { AgentOrb } from '@/components/ui/agent-orb'
 import { Button } from '@/components/ui/button'
 import { controlVariants } from '@/components/ui/control'
-import { Tip } from '@/components/ui/tooltip'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useI18n } from '@/i18n'
-import { ChevronUp, iconSize, Mic } from '@/lib/icons'
+import { iconSize, Settings } from '@/lib/icons'
 import { $focusedAgentOwner } from '@/store/focused-agent'
 import { notifyError } from '@/store/notifications'
 import { $activeGatewayProfile, $profiles, defaultAgentDisplayName, profileLabel } from '@/store/profile'
 import { $activeSessionAwaitingInput } from '@/store/prompts'
-import { $busy } from '@/store/session'
+import { $busy, $currentModel, $messages } from '@/store/session'
 import { $voiceStreamPaintOwners } from '@/store/voice-stream-paint'
 
+import { ORBIT_NOTCH_WIDTH } from '../../../electron/hud-geometry'
 import { type CursorSpeed, isCursorSpeed } from '../../../electron/point-and-chat'
 
 function HudCursorSpeed() {
@@ -41,127 +43,165 @@ function HudCursorSpeed() {
     return null
   }
   return (
-    <select
-      aria-label={copy.cursorSpeed}
-      className={controlVariants({ size: 'sm' })}
-      data-skydive-speed
-      disabled={!speed || pending}
-      onChange={async event => {
-        const cursorSpeed = event.currentTarget.value
-        if (!isCursorSpeed(cursorSpeed)) {
-          return
-        }
-        setPending(true)
-        try {
-          const result = await api.setSettings({ cursorSpeed })
-          if (result.cursorSpeed !== cursorSpeed) {
-            throw new Error(copy.settingsFailed)
+    <label>
+      {copy.cursorSpeed}
+      <select
+        aria-label={copy.cursorSpeed}
+        className={controlVariants({ size: 'sm' })}
+        data-skydive-speed
+        disabled={!speed || pending}
+        onChange={async event => {
+          const cursorSpeed = event.currentTarget.value
+          if (!isCursorSpeed(cursorSpeed)) {
+            return
           }
-          setSpeed(result.cursorSpeed)
-        } catch (error) {
-          notifyError(error, copy.settingsFailed)
-        } finally {
-          setPending(false)
-        }
-      }}
-      value={speed ?? 'balanced'}
-    >
-      <option value="deliberate">{copy.cursorSpeedDeliberate}</option>
-      <option value="balanced">{copy.cursorSpeedBalanced}</option>
-      <option value="fast">{copy.cursorSpeedFast}</option>
-    </select>
+          setPending(true)
+          try {
+            const result = await api.setSettings({ cursorSpeed })
+            if (result.cursorSpeed !== cursorSpeed) {
+              throw new Error(copy.settingsFailed)
+            }
+            setSpeed(result.cursorSpeed)
+          } catch (error) {
+            notifyError(error, copy.settingsFailed)
+          } finally {
+            setPending(false)
+          }
+        }}
+        value={speed ?? 'balanced'}
+      >
+        <option value="deliberate">{copy.cursorSpeedDeliberate}</option>
+        <option value="balanced">{copy.cursorSpeedBalanced}</option>
+        <option value="fast">{copy.cursorSpeedFast}</option>
+      </select>
+    </label>
   )
 }
 
-export type SkydiveOrbVisualState = 'idle' | 'active' | 'awaiting'
+export type OrbitVisualState = 'rest' | 'listening' | 'working' | 'awaiting' | 'chat'
 
-export function resolveOrbVisualState(busy: boolean, awaiting: boolean): SkydiveOrbVisualState {
+export function resolveOrbVisualState(
+  tucked: boolean, calling: boolean, busy: boolean, awaiting: boolean
+): OrbitVisualState {
   if (awaiting) {
     return 'awaiting'
   }
-  return busy ? 'active' : 'idle'
+  if (busy) {
+    return 'working'
+  }
+  if (calling) {
+    return 'listening'
+  }
+  return tucked ? 'rest' : 'chat'
 }
 
-export function SkydiveVoiceOrb({
-  compactOrb,
-  onToggleCompactOrb
-}: {
-  compactOrb: boolean
-  onToggleCompactOrb: () => void
-}) {
-  const { t } = useI18n()
+export function useOrbitVisualState(tucked: boolean): OrbitVisualState {
   const calling = useStore($voiceStreamPaintOwners) > 0
   const busy = useStore($busy)
   const awaiting = useStore($activeSessionAwaitingInput)
+  return resolveOrbVisualState(tucked, calling, busy, awaiting)
+}
+
+// A primitive label keeps the orbit off the transcript's per-flush render cycle.
+const $activeStep = computed($messages, messages => {
+  const last = messages.findLast(message => message.role === 'assistant' && !message.hidden)
+  const step = last?.parts.findLast(part => part.type === 'tool-call' && part.result === undefined)
+  return step?.type === 'tool-call' ? step.toolName.replaceAll('_', ' ') : ''
+})
+
+interface SkydiveVoiceOrbProps {
+  compactOrb: boolean
+  visualState: OrbitVisualState
+  tuckDisabled?: boolean
+  onToggleCompactOrb: () => void
+}
+
+export function SkydiveVoiceOrb({ compactOrb, visualState, tuckDisabled, onToggleCompactOrb }: SkydiveVoiceOrbProps) {
+  const { t } = useI18n()
+  const copy = t.settings.pointAndChat
   const owner = useStore($focusedAgentOwner)
   const gateway = useStore($activeGatewayProfile)
   const activeProfile = owner?.profile ?? gateway
   const profiles = useStore($profiles)
-  const copy = t.settings.pointAndChat
-  const visualState = resolveOrbVisualState(busy, awaiting)
-  const orb = <AgentOrb connectionId={owner?.connectionId} profile={activeProfile} size={compactOrb ? 16 : 32} />
-
-  if (compactOrb) {
-    return (
-      <div
-        data-calling={calling ? '' : undefined}
-        data-skydive-dock
-        data-skydive-orb={visualState}
-        onMouseEnter={onToggleCompactOrb}
-      >
-        <Button
-          aria-label={calling ? copy.alwaysOn : copy.chatMode}
-          data-notch-handle
-          onClick={onToggleCompactOrb}
-          size="xs"
-          type="button"
-          variant="ghost"
-        >
-          {orb}
-          {calling && <Mic aria-hidden className={iconSize.sm} />}
-        </Button>
-      </div>
-    )
-  }
+  const model = useStore($currentModel)
+  const step = useStore($activeStep)
+  const profile = profiles.find(entry => entry.name === activeProfile)
+  const profileName = profile ? profileLabel(profile) : defaultAgentDisplayName(activeProfile)
+  const identity = [profileName, model || profile?.model].filter(Boolean).join(' · ')
+  const listening = t.settings.hudVoice.listening
+  const awaiting = t.sidebar.row.waitingForAnswer
+  const status = { listening, working: step || copy.agentWorking, awaiting, rest: '', chat: '' }[visualState]
 
   return (
-    <div data-skydive-dock>
-      <Tip label={copy.tuck} placement="control">
-        <Button
-          aria-label={copy.tuck}
-          data-skydive-orb={visualState}
-          onClick={onToggleCompactOrb}
-          size="sm"
-          type="button"
-          variant="ghost"
-        >
-          {orb}
-          <ChevronUp aria-hidden className={iconSize.sm} />
-        </Button>
-      </Tip>
-      <select
-        aria-label={copy.switchProfile}
-        className={controlVariants({ size: 'sm' })}
-        data-skydive-profile
-        disabled={profiles.length < 1}
-        onChange={event => {
-          const profile = event.currentTarget.value
-          if (profile !== activeProfile && profiles.some(entry => entry.name === profile)) {
-            // Main replaces the HUD renderer, retiring this call, pending audio and session together.
-            void window.hermesDesktop?.hud?.open({ profile, sessionId: null }).catch(error =>
-              notifyError(error, t.composer.switchProfileFailed(profile))
-            )
-          }
-        }}
-        value={activeProfile}
+    <div
+      data-orbit-state={visualState}
+      data-skydive-dock
+      style={compactOrb && visualState !== 'chat' && !window.hermesDesktop?.hud?.setTucked
+        ? { width: ORBIT_NOTCH_WIDTH[visualState] }
+        : undefined}
+    >
+      <Button
+        aria-expanded={!compactOrb}
+        aria-label={compactOrb ? copy.chatMode : copy.tuck}
+        data-notch-handle
+        data-skydive-orb={visualState}
+        disabled={tuckDisabled}
+        onClick={onToggleCompactOrb}
+        size="sm"
+        type="button"
+        variant="ghost"
       >
-        {!profiles.some(entry => entry.name === activeProfile) && (
-          <option value={activeProfile}>{defaultAgentDisplayName(activeProfile)}</option>
+        <AgentOrb connectionId={owner?.connectionId} profile={activeProfile} size={24} />
+        {visualState === 'listening' && (
+          <>
+            <span aria-hidden data-orbit-wave><i /><i /><i /></span>
+            <span aria-hidden data-orbit-label>{status}</span>
+          </>
         )}
-        {profiles.map(entry => <option key={entry.name} value={entry.name}>{profileLabel(entry)}</option>)}
-      </select>
-      <HudCursorSpeed />
-      {busy && <span role="status">{copy.agentWorking}</span>}
+        {visualState === 'working' && (
+          <>
+            <span aria-hidden data-orbit-label title={status}>{status}</span>
+            <span aria-hidden data-orbit-stop />
+          </>
+        )}
+        {visualState === 'awaiting' && <span aria-hidden data-orbit-label title={status}>{status}</span>}
+        {visualState === 'chat' && <span data-orbit-label title={identity}>{identity}</span>}
+      </Button>
+      <span className="sr-only" role="status">{status}</span>
+      {!compactOrb && (
+        <Popover>
+          <PopoverTrigger asChild>
+            <Button aria-label={t.commandCenter.settings} data-orbit-settings size="xs" type="button" variant="ghost">
+              <Settings aria-hidden className={iconSize.sm} />
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" aria-label={t.commandCenter.settings} data-orbit-popover variant="menu">
+            <label>
+              {copy.switchProfile}
+              <select
+                aria-label={copy.switchProfile}
+                className={controlVariants({ size: 'sm' })}
+                data-skydive-profile
+                disabled={profiles.length < 1}
+                onChange={event => {
+                  const selected = event.currentTarget.value
+                  if (selected !== activeProfile && profiles.some(entry => entry.name === selected)) {
+                    // Main retires this renderer's call, pending audio and session together.
+                    void window.hermesDesktop?.hud?.open({ profile: selected, sessionId: null }).catch(error =>
+                      notifyError(error, t.composer.switchProfileFailed(selected))
+                    )
+                  }
+                }}
+                value={activeProfile}
+              >
+                {!profile && <option value={activeProfile}>{profileName}</option>}
+                {profiles.map(entry => <option key={entry.name} value={entry.name}>{profileLabel(entry)}</option>)}
+              </select>
+            </label>
+            <HudCursorSpeed />
+          </PopoverContent>
+        </Popover>
+      )}
     </div>
   )
 }

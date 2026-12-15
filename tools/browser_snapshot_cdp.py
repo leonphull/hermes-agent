@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import math
 from collections.abc import Iterator
 from dataclasses import replace
+from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from .browser_snapshot_diff import (
@@ -17,6 +19,8 @@ from .browser_snapshot_diff import (
     match_sensitive_action,
     match_sensitive_text,
 )
+from .cua_pointer_receipt import record_pointer_motion
+
 
 def _quad_center(quad: Sequence[float]) -> tuple[float, float]:
     xs = quad[0::2]
@@ -42,6 +46,53 @@ _ACTIVE_ELEMENT = """function() {
     }
     return active;
 }"""
+
+
+_WINDOW_FIELDS = ("screenX", "screenY", "outerWidth", "innerWidth", "outerHeight", "innerHeight")
+_WINDOW_METRICS = (
+    "document.visibilityState === 'visible' && document.hasFocus() ? ({"
+    + ", ".join(f"{key}: window.{key}" for key in _WINDOW_FIELDS)
+    + "}) : null"
+)
+
+
+def _screen_point(cdp: _Cdp, x: float, y: float) -> tuple[float, float] | None:
+    response = cdp("Runtime.evaluate", expression=_WINDOW_METRICS, returnByValue=True,
+                   silent=True, timeout=150, _response_timeout=0.35)
+    metrics = response.get("result", {}).get("value")
+    if not isinstance(metrics, dict) or response.get("exceptionDetails"):
+        return None
+    values = tuple(metrics.get(key) for key in _WINDOW_FIELDS)
+    if any(type(value) not in (int, float) or not math.isfinite(value) for value in values):
+        return None
+    origin_x, origin_y, outer_w, inner_w, outer_h, inner_h = values
+    if not (0 <= x < inner_w and 0 <= y < inner_h):
+        return None
+    viewport = cdp("Page.getLayoutMetrics", _response_timeout=0.35).get("cssVisualViewport")
+    if not isinstance(viewport, dict) or viewport.get("scale") != 1:
+        return None  # Pinch zoom changes the visual origin; do not guess.
+    zoom = viewport.get("zoom", 1)
+    if type(zoom) not in (int, float) or not math.isfinite(zoom) or zoom <= 0:
+        return None
+    chrome_w, chrome_h = outer_w - inner_w * zoom, outer_h - inner_h * zoom
+    if chrome_w < -1 or chrome_h < -1:
+        return None
+    # Approximate symmetric window chrome; most of the vertical delta is above the viewport.
+    side = max(0, chrome_w / 2)
+    top = max(0, chrome_h - side)
+    return origin_x + side + x * zoom, origin_y + top + y * zoom
+
+
+def _publish_pointer(
+    cdp: _Cdp, home: Path, *, clicking: bool, point: tuple[int, int] | None = None, backend_id: int | None = None,
+) -> None:
+    # Cosmetic only: transport, geometry and receipt failures must never fail an input action.
+    with contextlib.suppress(Exception):
+        if point is None:
+            model = cdp("DOM.getBoxModel", backendNodeId=backend_id, _response_timeout=0.35).get("model", {})
+            point = _quad_center(model.get("content") or model["border"])
+        if coords := _screen_point(cdp, *point):
+            record_pointer_motion(home, x=coords[0], y=coords[1], clicking=clicking, visual_only=True)
 
 
 def _collect_loaders(tree: Mapping[str, Any], out: dict[str, str]) -> None:
@@ -128,12 +179,14 @@ class CdpSnapshotSession:
         registry: Optional[SnapshotRegistry] = None,
         cdp_for_target: Optional[Callable[[str], _Cdp]] = None,
         allow_activate: bool | Callable[[], bool] = False,
+        pointer_home: Path | None = None,
     ) -> None:
         self._cdp = cdp
         self._cdp_for_target = cdp_for_target
         self._current_tab = current_tab
         self.registry = registry or SnapshotRegistry()
         self._allow_activate = allow_activate
+        self._pointer_home = pointer_home
         self._frame_routes: dict[tuple[str, str], dict[str, _Cdp]] = {}
         self._generations: dict[tuple[str, str], int] = {}
         self._last_document: dict[tuple[str, str], tuple[str, str]] = {}
@@ -425,6 +478,9 @@ class CdpSnapshotSession:
             return self._sensitive_blocked_result(ref_id, node, before, live_block)
         assert coords is not None
         x, y = coords
+        # A routed OOPIF's action point need not be relative to the top-level viewport.
+        if self._pointer_home is not None and cdp is self._cdp:
+            _publish_pointer(cdp, self._pointer_home, point=coords, clicking=True)
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
         return {
@@ -460,6 +516,8 @@ class CdpSnapshotSession:
             self._confirm_live_ref(node, before, cdp)
         with _focused_node(cdp, node, allow_bring_to_front=self._can_activate()):
             cdp("Input.insertText", text=str(text))
+        if self._pointer_home is not None and cdp is self._cdp:
+            _publish_pointer(cdp, self._pointer_home, backend_id=node.backend_node_id, clicking=False)
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
         return {
@@ -535,6 +593,7 @@ def install_snapshot_helpers(
     *,
     cdp_for_target: Optional[Callable[[str], _Cdp]] = None,
     allow_activate: bool | Callable[[], bool] = False,
+    pointer_home: Path | None = None,
 ) -> Optional[CdpSnapshotSession]:
     """Bind compact AX snapshot / ref-action helpers onto a ``browser_harness.helpers``-like object.
 
@@ -549,6 +608,7 @@ def install_snapshot_helpers(
         current_tab if callable(current_tab) else None,
         cdp_for_target=getattr(helpers, "cdp_for_target", cdp_for_target),
         allow_activate=allow_activate,
+        pointer_home=pointer_home,
     )
 
     def ax_snapshot(interactive_only: bool = True, include_iframes: bool = True) -> str:

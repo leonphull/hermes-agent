@@ -183,6 +183,51 @@ test('macOS Pick Mode native capture rejects a mismatched window before screen c
   expect({ id, ok, code }).toEqual({ id: 1, ok: false, code: 'unavailable' })
 })
 
+test('Stage cards render an opaque, bounded dashboard using the native overlay preload', async ({}, testInfo) => {
+  const directory = mkdtempSync(join(tmpdir(), 'stage-card-electron-'))
+  const preload = resolve('dist/point-and-chat-annotation-preload.js')
+  await build({
+    entryPoints: [resolve('electron', 'point-and-chat-annotation-overlay.ts')],
+    outfile: join(directory, 'overlay.cjs'),
+    platform: 'node', bundle: true, external: ['electron'], format: 'cjs'
+  })
+  writeFileSync(join(directory, 'main.cjs'), `
+const { app, screen } = require('electron');
+const { createAnnotationOverlay } = require('./overlay.cjs');
+app.setPath('userData', require('node:path').join(__dirname, 'user-data'));
+app.whenReady().then(() => {
+  const overlay = createAnnotationOverlay({ preloadPath: ${JSON.stringify(preload)} });
+  const { x, y, width, height } = screen.getPrimaryDisplay().bounds;
+  overlay.show({ ttlMs: 30000, items: [{ type: 'card', variant: 'dashboard',
+    x: x + width - 1, y: y + height - 1, title: 'Run summary', body: 'Run complete.',
+    metrics: [{ label: 'Passed', value: '48', tone: 'positive' }, { label: 'Pending', value: '2' }]
+  }] });
+});`)
+  const app = await _electron.launch({ executablePath: resolveElectronBinary([resolve('.')]), args: [join(directory, 'main.cjs')] })
+  try {
+    const page = await app.firstWindow()
+    const card = page.locator('.annotation-card[data-variant="dashboard"]')
+    await expect(card).toBeVisible()
+    await expect(card).toHaveCSS('background-color', 'rgb(23, 25, 31)')
+    await expect(card).toHaveCSS('padding-top', '22px')
+    await expect(card).toHaveCSS('font-size', '15px')
+    await expect(card).toHaveCSS('line-height', '22px')
+    await expect(card.locator('strong')).toHaveCSS('font-size', '14px')
+    await expect(card.locator('strong')).toHaveCSS('font-weight', '600')
+    await expect(card.locator('.annotation-metrics')).toHaveCSS('display', 'grid')
+    await expect(card.locator('dd')).toHaveText(['48', '2'])
+    const geometry = await card.evaluate(element => {
+      const rect = element.getBoundingClientRect()
+      return { width: rect.width, expectedWidth: Math.min(560, innerWidth - 24), rightGap: innerWidth - rect.right, bottomGap: innerHeight - rect.bottom }
+    })
+    expect(geometry).toEqual({ width: geometry.expectedWidth, expectedWidth: geometry.expectedWidth, rightGap: 12, bottomGap: 12 })
+    await testInfo.attach('stage-dashboard', { body: await card.screenshot(), contentType: 'image/png' })
+  } finally {
+    await app.close()
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
+
 test('Hermes HUD pins across blur and opens the exact live chat', async ({}, testInfo) => {
   test.setTimeout(240_000)
   // Use two disposable homes and a loopback gateway so the smoke does not
@@ -223,10 +268,14 @@ test('Hermes HUD pins across blur and opens the exact live chat', async ({}, tes
     await expect(hud.getByText('HUD reply', { exact: true })).toBeVisible()
     if (process.platform === 'darwin') {
       const speed = hud.getByRole('combobox', { name: 'Cursor speed' })
+      await expect(speed).toHaveCount(0)
+      await hud.getByRole('button', { name: 'Settings', exact: true }).click()
       await expect(speed).toHaveValue('balanced')
       await speed.selectOption('fast')
       await expect(speed).toBeEnabled()
       await expect(speed).toHaveValue('fast')
+      await hud.keyboard.press('Escape')
+      await expect(speed).toHaveCount(0)
       const geometry = () => fixture.app.evaluate(({ BrowserWindow, screen }) => {
         const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('win=hud'))!
         const bounds = win.getBounds()
@@ -241,10 +290,14 @@ test('Hermes HUD pins across blur and opens the exact live chat', async ({}, tes
       await expect(hud.locator('[data-skydive-orb] [data-slot="agent-orb"]')).toBeVisible()
       await testInfo.attach('notch-expanded', { body: await hud.screenshot(), contentType: 'image/png' })
       await hud.locator('[data-skydive-orb]').click()
-      await expect.poll(geometry).toEqual({ centered: true, top: true, width: 144, height: 24 })
+      await expect.poll(geometry).toEqual({ centered: true, top: true, width: 204, height: 36 })
       await expect(shell).toHaveAttribute('data-notch-tucked', '')
       await testInfo.attach('notch-tucked', { body: await hud.screenshot(), contentType: 'image/png' })
-      await hud.locator('[data-notch-handle]').hover()
+      const handle = hud.locator('[data-notch-handle]')
+      await handle.hover()
+      await expect(shell).toHaveAttribute('data-notch-tucked', '')
+      expect(await geometry()).toMatchObject({ width: 204, height: 36 })
+      await handle.click()
       await expect.poll(geometry).toMatchObject({ centered: true, top: true, width: 620 })
       await expect(hud.getByText('HUD reply', { exact: true })).toBeVisible()
       expect(await hud.evaluate(() => location.hash)).toBe(sessionRoute)

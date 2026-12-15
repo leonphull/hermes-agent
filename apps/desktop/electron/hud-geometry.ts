@@ -1,6 +1,8 @@
 export const HUD_WIDTH = 620
 export const HUD_HEIGHT = 320
 export const HUD_BOTTOM_MARGIN = 72
+export const ORBIT_NOTCH_WIDTH = { rest: 36, listening: 158, working: 204, awaiting: 204 } as const
+export type OrbitNotchMode = keyof typeof ORBIT_NOTCH_WIDTH
 
 export interface HudWorkArea {
   height: number
@@ -10,9 +12,9 @@ export interface HudWorkArea {
 }
 
 /** macOS uses global DIP coordinates, including negative display origins. */
-export function notchBounds(area: HudWorkArea, tucked: boolean): HudWorkArea {
-  const width = Math.min(tucked ? 144 : HUD_WIDTH, area.width)
-  const height = Math.min(tucked ? 24 : 480, area.height)
+export function notchBounds(area: HudWorkArea, tucked: boolean, orbit: OrbitNotchMode = 'rest'): HudWorkArea {
+  const width = Math.min(tucked ? ORBIT_NOTCH_WIDTH[orbit] : HUD_WIDTH, area.width)
+  const height = Math.min(tucked ? 36 : 480, area.height)
   return { width, height, x: area.x + Math.round((area.width - width) / 2), y: area.y }
 }
 

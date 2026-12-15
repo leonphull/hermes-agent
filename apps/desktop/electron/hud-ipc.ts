@@ -6,7 +6,7 @@ import { type BrowserWindow, ipcMain, screen } from 'electron'
 
 import { type CuaSafetyAction } from './cua-killswitch'
 import { createHudDragSession } from './hud-drag'
-import { normalizeHudResizeBounds } from './hud-geometry'
+import { normalizeHudResizeBounds, ORBIT_NOTCH_WIDTH, type OrbitNotchMode } from './hud-geometry'
 import { isNotchTucked, setNotchTucked } from './hud-placement'
 import { hudWindowingView, resolveHudWindowing } from './hud-windowing'
 import type { PointedPick } from './point-and-chat'
@@ -46,12 +46,15 @@ export function registerHudIpc({
       win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
     )
 
-  ipcMain.handle('hermes:hud:tuck', (event, value: unknown) => {
+  ipcMain.handle('hermes:hud:tuck', (event, value: unknown, orbit: unknown) => {
     const win = getHudWindow()
     if (!isMac || !isHudFrame(event, win) || typeof value !== 'boolean') {
       return false
     }
-    return setNotchTucked(win, value)
+    if (orbit !== undefined && (typeof orbit !== 'string' || !Object.hasOwn(ORBIT_NOTCH_WIDTH, orbit))) {
+      return false
+    }
+    return setNotchTucked(win, value, orbit as OrbitNotchMode | undefined)
   })
 
   ipcMain.handle('hermes:hud:read-pointed-pick', event => {

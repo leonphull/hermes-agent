@@ -77,37 +77,105 @@ function renderCursorItem(
   }
 }
 
-function renderAnnotationItem(svg: SVGSVGElement, labels: HTMLElement, item: SanitizedAnnotationItem) {
-  if (item.type === 'card') {
-    const card = document.createElement('div')
-    card.className = 'item-label annotation-card'
-    card.style.borderColor = item.color
-    const heading = document.createElement('strong')
-    const body = document.createElement('div')
-    heading.textContent = item.title
-    body.textContent = item.body
-    card.append(heading, body)
-    if (item.checklist?.length) {
-      const checklist = document.createElement('ul')
-      checklist.className = 'annotation-checklist'
-      for (const entry of item.checklist) {
-        const row = document.createElement('li')
-        row.className = entry.checked ? 'checked' : 'unchecked'
-        const mark = document.createElement('span')
-        mark.textContent = entry.checked ? '☑' : '☐'
-        const text = document.createElement('span')
-        text.className = 'checklist-text'
-        text.textContent = entry.text
-        row.append(mark, text)
-        checklist.appendChild(row)
-      }
-      card.appendChild(checklist)
-    }
-    labels.appendChild(card)
-    card.style.left = `${Math.max(12, Math.min(item.x + 16, innerWidth - card.offsetWidth - 12))}px`
-    card.style.top = `${Math.max(12, Math.min(item.y + 16, innerHeight - card.offsetHeight - 12))}px`
+type StageCard = Extract<SanitizedAnnotationItem, { type: 'card' }>
+
+function typeOn(body: HTMLElement, text: string) {
+  const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+  if (motion.matches) {
     return
   }
+  const ends = [...new Intl.Segmenter().segment(text)].map(({ index, segment }) => index + segment.length)
+  const shown = document.createTextNode('')
+  const rest = document.createElement('span')
+  rest.className = 'annotation-card-untyped'
+  rest.textContent = text
+  body.replaceChildren(shown, rest)
+  let started: number | undefined
+  const duration = Math.min(1200, ends.length * 22)
+  const reveal = (now: number) => {
+    if (!body.isConnected) {
+      return
+    }
+    started ??= now
+    const elapsed = now - started
+    if (motion.matches || elapsed >= duration) {
+      body.textContent = text
+      return
+    }
+    const end = ends[Math.floor(elapsed / duration * ends.length) - 1] ?? 0
+    shown.data = text.slice(0, end)
+    rest.textContent = text.slice(end)
+    requestAnimationFrame(reveal)
+  }
+  requestAnimationFrame(reveal)
+}
+
+function renderChecklist(items: NonNullable<StageCard['checklist']>) {
+  const checklist = document.createElement('ul')
+  checklist.className = 'annotation-checklist'
+  for (const entry of items) {
+    const row = document.createElement('li')
+    row.className = entry.checked ? 'checked' : 'unchecked'
+    const mark = document.createElement('span')
+    mark.textContent = entry.checked ? '☑' : '☐'
+    const text = document.createElement('span')
+    text.className = 'checklist-text'
+    text.textContent = entry.text
+    row.append(mark, text)
+    checklist.appendChild(row)
+  }
+  return checklist
+}
+
+function renderMetrics(items: NonNullable<StageCard['metrics']>) {
+  const grid = document.createElement('dl')
+  grid.className = 'annotation-metrics'
+  for (const metric of items) {
+    const cell = document.createElement('div')
+    const label = document.createElement('dt')
+    const value = document.createElement('dd')
+    label.textContent = metric.label
+    value.textContent = metric.value
+    if (metric.tone) {
+      value.dataset.tone = metric.tone
+    }
+    cell.append(label, value)
+    grid.appendChild(cell)
+  }
+  return grid
+}
+
+function placeCard(card: HTMLElement, { x, y }: StageCard) {
+  card.style.left = `${Math.max(12, Math.min(x + 16, innerWidth - card.offsetWidth - 12))}px`
+  card.style.top = `${Math.max(12, Math.min(y + 16, innerHeight - card.offsetHeight - 12))}px`
+}
+
+function renderCard(cards: HTMLElement, item: StageCard) {
+  const card = document.createElement('div')
+  card.className = 'annotation-card'
+  card.style.borderColor = item.color
+  if (item.variant) {
+    card.dataset.variant = item.variant
+  }
+  const heading = document.createElement('strong')
+  const body = document.createElement('div')
+  heading.textContent = item.title
+  body.textContent = item.body
+  card.append(heading, body)
+  if (item.checklist?.length) {
+    card.appendChild(renderChecklist(item.checklist))
+  }
+  if (item.metrics?.length) {
+    card.appendChild(renderMetrics(item.metrics))
+  }
+  cards.appendChild(card)
+  placeCard(card, item)
+  if (item.variant === 'say') {
+    typeOn(body, item.body)
+  }
+}
+
+function renderAnnotationItem(svg: SVGSVGElement, labels: HTMLElement, item: Exclude<SanitizedAnnotationItem, StageCard>) {
   if (item.type === 'text') {
     const text = document.createElement('div')
     text.className = 'annotation-text'
@@ -229,22 +297,39 @@ function renderCaption(caption: HTMLElement, payload: DisplayAnnotationPayload) 
 
 window.addEventListener('DOMContentLoaded', () => {
   const svg = document.querySelector<SVGSVGElement>('#layer')
+  const cards = document.querySelector<HTMLElement>('#cards')
   const labels = document.querySelector<HTMLElement>('#labels')
   const caption = document.querySelector<HTMLElement>('#caption')
-  if (!svg || !labels || !caption) {
+  if (!svg || !cards || !labels || !caption) {
     return
   }
+  let cardKey: string | undefined
+  let placed: StageCard[] = []
+  window.addEventListener('resize', () => {
+    placed.forEach((item, index) => placeCard(cards.children[index] as HTMLElement, item))
+  })
 
   ipcRenderer.on('hermes:annotations:render', (_event, payload: DisplayAnnotationPayload | null) => {
     svg.replaceChildren()
     labels.replaceChildren()
+    const stage = payload?.items.filter(item => item.type === 'card') ?? []
+    const key = JSON.stringify(stage)
+    // Cursor-only refreshes must not restart a stage card's type-on animation.
+    if (key !== cardKey) {
+      cardKey = key
+      placed = stage
+      cards.replaceChildren()
+      stage.forEach(item => renderCard(cards, item))
+    }
     if (!payload) {
       caption.hidden = true
       caption.textContent = ''
       return
     }
     for (const item of payload.items) {
-      renderAnnotationItem(svg, labels, item)
+      if (item.type !== 'card') {
+        renderAnnotationItem(svg, labels, item)
+      }
     }
     renderCaption(caption, payload)
   })
