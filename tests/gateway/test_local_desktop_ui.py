@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from agent.inline_tool_executors import INLINE_TOOL_EXECUTORS, InlineToolContext
 from gateway import local_desktop_ui, local_viewer_events, session_server_requests
 from gateway.session_context import clear_session_vars, set_session_vars
 from tools import desktop_ui
@@ -94,6 +95,16 @@ def test_gui_reads_are_server_requests_to_the_session_viewers(window):
     assert json.loads(window.agent.drive_preview_callback({"action": "click"}))["success"] is True
     terminal = next(f for f in window.requests if f["method"] == "terminal.read")
     assert terminal["params"] == {"session_id": "canon", "start": 0, "count": 2}
+
+
+def test_agent_card_reaches_the_owning_desktop_viewer(window):
+    local_viewer_events.wire(window.turn, window.agent)
+    card = {"type": "card", "title": "Result", "body": "<literal>", "x": -420, "y": 120}
+    result = INLINE_TOOL_EXECUTORS["gui_tour"](
+        window.agent, {"action": "card", "card": card}, InlineToolContext(effective_task_id="canon"))
+    assert json.loads(result)["success"] is True
+    frame = next(f for f in window.requests if f["method"] == "tour")
+    assert frame["params"] == {"session_id": "canon", "action": "card", "surface": "app", "steps": [card]}
 
 
 def test_set_theme_applies_and_picks(window):

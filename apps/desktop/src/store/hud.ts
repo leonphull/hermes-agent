@@ -88,6 +88,17 @@ export function closeHud(): void {
 
 export const toggleHud = (sessionId?: null | string) => ($hudActive.get() ? closeHud() : openHud(sessionId))
 
+// A shortcut can arrive in either renderer. Reuse the live notch without
+// passing the caller's profile or session, which could retire a running call.
+export function toggleHudShortcut(sessionId?: null | string): void {
+  const hud = window.hermesDesktop?.hud
+  if ($hudActive.get() && hud?.setTucked) {
+    void hud.open()
+    return
+  }
+  toggleHud(sessionId)
+}
+
 /** Restore the HUD's persisted geometry to its display-aware default. */
 export function resetHudLayout(): void {
   void window.hermesDesktop?.hud?.resetLayout?.()

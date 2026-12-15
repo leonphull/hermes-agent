@@ -1134,8 +1134,16 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       contextChanged: string
     }
     pointAndChat: {
+      cursorSpeed: string
+      cursorSpeedDeliberate: string
+      cursorSpeedBalanced: string
+      cursorSpeedFast: string
       pin: string
       openInChat: string
+      tuck: string
+      alwaysOn: string
+      chained: string
+      voiceUnavailable: string
       voiceOrb: string
       chatMode: string
       orbMode: string

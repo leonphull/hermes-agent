@@ -44,6 +44,7 @@ function renderCursorItem(
   }
   const wrap = document.createElement('div')
   wrap.className = item.clicking ? 'agent-cursor clicking' : 'agent-cursor'
+  wrap.style.transitionDuration = `${item.transitionMs}ms`
   wrap.style.transform = `translate3d(${item.fromX - 6}px, ${item.fromY - 4}px, 0)`
   const ptr = svgEl('svg', { viewBox: '0 0 36 36', width: 38, height: 38, fill: 'none' })
   ptr.appendChild(
@@ -59,9 +60,17 @@ function renderCursorItem(
   wrap.appendChild(ptr)
   labels.appendChild(wrap)
   if (item.fromX !== item.x || item.fromY !== item.y) {
-    requestAnimationFrame(() => {
+    const move = () => {
       wrap.style.transform = `translate3d(${item.x - 6}px, ${item.y - 4}px, 0)`
-    })
+    }
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      wrap.style.transitionDuration = '0ms'
+      move()
+    } else {
+      // Establish the starting transform before requesting the destination frame.
+      void wrap.offsetWidth
+      requestAnimationFrame(move)
+    }
   }
   if (item.label) {
     appendLabel(labels, item.label, item.x + 14, item.y - 6, item.color)
@@ -69,6 +78,48 @@ function renderCursorItem(
 }
 
 function renderAnnotationItem(svg: SVGSVGElement, labels: HTMLElement, item: SanitizedAnnotationItem) {
+  if (item.type === 'card') {
+    const card = document.createElement('div')
+    card.className = 'item-label annotation-card'
+    card.style.borderColor = item.color
+    const heading = document.createElement('strong')
+    const body = document.createElement('div')
+    heading.textContent = item.title
+    body.textContent = item.body
+    card.append(heading, body)
+    if (item.checklist?.length) {
+      const checklist = document.createElement('ul')
+      checklist.className = 'annotation-checklist'
+      for (const entry of item.checklist) {
+        const row = document.createElement('li')
+        row.className = entry.checked ? 'checked' : 'unchecked'
+        const mark = document.createElement('span')
+        mark.textContent = entry.checked ? '☑' : '☐'
+        const text = document.createElement('span')
+        text.className = 'checklist-text'
+        text.textContent = entry.text
+        row.append(mark, text)
+        checklist.appendChild(row)
+      }
+      card.appendChild(checklist)
+    }
+    labels.appendChild(card)
+    card.style.left = `${Math.max(12, Math.min(item.x + 16, innerWidth - card.offsetWidth - 12))}px`
+    card.style.top = `${Math.max(12, Math.min(item.y + 16, innerHeight - card.offsetHeight - 12))}px`
+    return
+  }
+  if (item.type === 'text') {
+    const text = document.createElement('div')
+    text.className = 'annotation-text'
+    text.textContent = item.text
+    text.style.color = item.color
+    text.style.fontSize = `${item.fontSize}px`
+    text.style.fontWeight = item.fontWeight
+    labels.appendChild(text)
+    text.style.left = `${Math.max(12, Math.min(item.x, innerWidth - text.offsetWidth - 12))}px`
+    text.style.top = `${Math.max(12, Math.min(item.y, innerHeight - text.offsetHeight - 12))}px`
+    return
+  }
   if (item.type === 'circle' || item.type === 'ring') {
     svg.appendChild(
       svgEl('circle', {

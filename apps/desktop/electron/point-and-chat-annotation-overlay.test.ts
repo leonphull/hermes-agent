@@ -360,6 +360,7 @@ describe('cursor annotation item', () => {
       fromX: 1500,
       fromY: 280,
       clicking: true,
+      transitionMs: 260,
       color: '#53c3d8',
       label: 'Click'
     })
@@ -371,6 +372,7 @@ describe('cursor annotation item', () => {
       fromX: 60,
       fromY: 280,
       clicking: true,
+      transitionMs: 260,
       color: '#53c3d8',
       label: 'Click'
     })
@@ -381,5 +383,101 @@ describe('cursor annotation item', () => {
     expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 10, y: 20, fromX: 5 }] })).toBeNull()
     expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 10, y: 20, clicking: 'yes' }] })).toBeNull()
     expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 10, y: 20, extra: 1 }] })).toBeNull()
+  })
+})
+
+describe('annotation cards', () => {
+  const card = { type: 'card', title: '<em>Title</em>', body: 'A\n B', x: -0.5, y: 799 }
+  it('rejects a card outside all connected displays before showing a window', () => {
+    const overlay = createAnnotationOverlay({ preloadPath: '/annotation.js' })
+    expect(overlay.show({ items: [{ ...card, y: -300 }] })).toEqual({ ok: false, error: 'invalid' })
+    expect(overlay.getWindowIds()).toEqual([])
+  })
+
+  it('projects only to the anchor display, including fractional edge points', () => {
+    const payload = sanitizeAnnotationPayload({ items: [card] })!
+    expect(projectAnnotationsForDisplay(payload, state.displays[0].bounds, true)).toBeNull()
+    expect(projectAnnotationsForDisplay(payload, state.displays[1].bounds, false)?.items).toEqual([
+      expect.objectContaining({ ...card, x: 1279.5, body: 'A B' })
+    ])
+  })
+
+  it('rejects malformed or executable fields and bounds both strings', () => {
+    for (const patch of [{ type: 'html' }, { x: Infinity }, { y: '9' }, { color: 'url(x)' }, { html: 'x' },
+      { title: ' ' }, { body: 42 }]) {
+      expect(sanitizeAnnotationPayload({ items: [{ ...card, ...patch }] })).toBeNull()
+    }
+    const item = { ...card, title: 'a'.repeat(500), body: 'b'.repeat(500) }
+    expect(sanitizeAnnotationPayload({ items: [item] })?.items[0]).toMatchObject({
+      title: 'a'.repeat(80), body: 'b'.repeat(360)
+    })
+  })
+})
+
+
+describe('annotation checklist and styled text contracts', () => {
+  const card = { type: 'card', x: -40, y: 80, title: 'Steps', body: 'Progress' }
+
+  it('accepts at most twelve strict plain-text checklist rows', () => {
+    const checklist = Array.from({ length: 12 }, (_, i) => ({ text: `<b>Step ${i}</b>`, checked: i === 0 }))
+    const clean = sanitizeAnnotationPayload({ items: [{ ...card, checklist }] })!
+    expect(clean.items[0]).toMatchObject({ checklist })
+    expect(projectAnnotationsForDisplay(clean, state.displays[1].bounds, false)?.items[0])
+      .toMatchObject({ x: 1240, checklist })
+    for (const invalid of [null, {}, [...checklist, checklist[0]], [{ text: 'a', checked: 1 }],
+      [{ text: 'a', checked: 'false' }], [{ text: 'a' }], [{ checked: false }],
+      [{ text: ' ', checked: false }], [{ text: 42, checked: false }],
+      [{ text: 'x'.repeat(161), checked: false }], [{ text: 'a', checked: false, html: 'x' }]]) {
+      expect(sanitizeAnnotationPayload({ items: [{ ...card, checklist: invalid }] })).toBeNull()
+    }
+  })
+
+  it('projects styled text only onto its anchor display and rejects arbitrary styling', () => {
+    const text = { type: 'text', x: -0.5, y: 80, text: '<img src=x>', color: '#123456', fontSize: 32, fontWeight: 'bold' }
+    const clean = sanitizeAnnotationPayload({ items: [text], caption: 'Here' })!
+    expect(clean.items[0]).toEqual(text)
+    expect(projectAnnotationsForDisplay(clean, state.displays[0].bounds, true)).toBeNull()
+    expect(projectAnnotationsForDisplay(clean, state.displays[1].bounds, false)?.items[0])
+      .toMatchObject({ ...text, x: 1279.5 })
+    for (const patch of [{ text: ' ' }, { text: false }, { x: Infinity }, { fontSize: '32' },
+      { fontSize: 11 }, { fontSize: 73 }, { fontSize: NaN }, { fontWeight: 'bolder' },
+      { style: 'position:fixed' }, { color: 'url(x)' }, { html: 'x' }]) {
+      expect(sanitizeAnnotationPayload({ items: [{ ...text, ...patch }] })).toBeNull()
+    }
+    expect(sanitizeAnnotationPayload({ items: [{ type: 'text', x: 0, y: 0, text: 'Hello' }] })?.items[0])
+      .toMatchObject({ fontSize: 20, fontWeight: 'normal', color: '#53c3d8' })
+  })
+})
+
+describe('cursor transition settings', () => {
+  it('clamps finite explicit durations and rejects nonnumeric durations', () => {
+    for (const [transitionMs, expected] of [[-1, 40], [40, 40], [500, 500], [5000, 1200]]) {
+      expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 20, y: 30, transitionMs }] })?.items[0])
+        .toMatchObject({ transitionMs: expected })
+    }
+    for (const transitionMs of ['500', null, false, NaN, Infinity]) {
+      expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 20, y: 30, transitionMs }] })).toBeNull()
+    }
+  })
+
+  it('reads the current setting per show, gives explicit durations priority, and safely falls back', () => {
+    const getCursorTransitionMs = vi.fn(() => 600)
+    const overlay = createAnnotationOverlay({ preloadPath: '/annotation.js', getCursorTransitionMs })
+    const cursor = { type: 'cursor', x: -40, y: 80 }
+    const latestCursor = () => {
+      const panel = state.windows.findLast(win => win.bounds.x === -1280 && !win.destroyed)!
+      return (panel.sent.at(-1)!.payload as { items: unknown[] }).items[0]
+    }
+    expect(overlay.show({ items: [cursor] })).toEqual({ ok: true })
+    expect(latestCursor()).toMatchObject({ transitionMs: 600, x: 1240 })
+    getCursorTransitionMs.mockReturnValue(900)
+    overlay.show({ items: [cursor] })
+    expect(latestCursor()).toMatchObject({ transitionMs: 900 })
+    overlay.show({ items: [{ ...cursor, transitionMs: 100 }] })
+    expect(latestCursor()).toMatchObject({ transitionMs: 100 })
+    getCursorTransitionMs.mockReturnValue(NaN)
+    overlay.show({ items: [cursor] })
+    expect(latestCursor()).toMatchObject({ transitionMs: 260 })
+    overlay.dispose()
   })
 })

@@ -1762,8 +1762,16 @@ export const esOverrides = {
       contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.'
     },
     pointAndChat: {
+      cursorSpeed: 'Velocidad del cursor',
+      cursorSpeedDeliberate: 'Pausada',
+      cursorSpeedBalanced: 'Equilibrada',
+      cursorSpeedFast: 'Rápida',
       pin: 'Fijar HUD',
       openInChat: 'Abrir en el chat',
+      tuck: 'Plegar chat',
+      alwaysOn: 'Llamada continua',
+      chained: 'Voz por turnos',
+      voiceUnavailable: 'Voz no disponible',
       voiceOrb: 'Orbe de voz',
       chatMode: 'Chat',
       orbMode: 'Voz',

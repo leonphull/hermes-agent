@@ -53,13 +53,21 @@ export interface QuickEntryPresentation {
   pointAndChatUnavailable?: boolean
 }
 
-export type PointAndChatStatus = QuickEntrySettings & QuickEntryRegistration
+export const CURSOR_SPEED_MS = { deliberate: 480, balanced: 260, fast: 90 } as const
+export type CursorSpeed = keyof typeof CURSOR_SPEED_MS
+export type PointAndChatSettings = QuickEntrySettings & { cursorSpeed: CursorSpeed }
+export type PointAndChatStatus = PointAndChatSettings & QuickEntryRegistration
 
-export function sanitizePointAndChatSettings(raw: unknown, platform = process.platform): QuickEntrySettings {
+export function isCursorSpeed(value: unknown): value is CursorSpeed {
+  return value === 'deliberate' || value === 'balanced' || value === 'fast'
+}
+
+export function sanitizePointAndChatSettings(raw: unknown, platform = process.platform): PointAndChatSettings {
   const record = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
   const parsed = parseQuickEntryShortcut(record.shortcut)
 
   return {
+    cursorSpeed: isCursorSpeed(record.cursorSpeed) ? record.cursorSpeed : 'balanced',
     enabled: record.enabled === undefined ? true : record.enabled === true,
     shortcut: parsed.ok ? parsed.accelerator : platform === 'darwin' ? 'Option+Space' : 'Alt+Space'
   }

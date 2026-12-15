@@ -36,6 +36,8 @@ import {
   autoFallbackMode,
   configuredVoiceChatMode,
   engineStatusFor,
+  hudCallReady,
+  hudVoiceStatusCurrent,
   liveEngineToStart,
   refreshVoiceLiveStatus,
   selectedVoiceChatMode,
@@ -61,6 +63,7 @@ import { useVoiceRecorder } from './use-voice-recorder'
 import { useVoiceSpokenLineBinding } from './use-voice-spoken-line-binding'
 
 interface UseComposerVoiceArgs {
+  hudMode?: boolean
   busy: boolean
   clearDraft: () => void
   disabled: boolean
@@ -97,6 +100,7 @@ interface UseComposerVoiceArgs {
  * so it lifts cleanly out of ChatBar.
  */
 export function useComposerVoice({
+  hudMode = false,
   busy,
   clearDraft,
   disabled,
@@ -345,6 +349,11 @@ export function useComposerVoice({
    *  that connects (and bills), never the call that just ended. */
   const activateConversation = useCallback(() => {
     const status = $voiceLiveStatus.get()
+    if (hudMode && !hudCallReady(status)) {
+      void refreshVoiceLiveStatus().catch(() => undefined)
+      notify({ id: 'hud-voice-unavailable', kind: 'warning', message: t.settings.pointAndChat.voiceUnavailable })
+      return
+    }
     const mode = selectedVoiceChatMode(status)
     const liveMode = liveEngineToStart(status)
 
@@ -371,7 +380,7 @@ export function useComposerVoice({
     setActiveLiveMode(liveMode)
     setVoiceConversationActive(true)
     recordFeatureUse('voice_conversation')
-  }, [t])
+  }, [hudMode, t])
 
   const callAgain = useCallback(() => {
     if (!callAgainBlockedRef.current) {
@@ -447,7 +456,8 @@ export function useComposerVoice({
    *  voice not in the plan): say so in the user's words and offer the API key, switching this
    *  engine to it in one click when a key exists. Anything else keeps the hook's own toast. */
   const reportRefusedSubscription = (error: unknown, refused: LiveEngineMode): boolean => {
-    const engine = engineStatusFor($voiceLiveStatus.get(), refused)
+    const status = $voiceLiveStatus.get()
+    const engine = engineStatusFor(status, refused)
     const signIn = LIVE_ENGINE_SIGN_IN[refused]
 
     // auto with a key or Nous credits: those were tried after the plan, so the failure is theirs (the
@@ -466,10 +476,13 @@ export function useComposerVoice({
       action: hasKey
         ? {
             label: t.notifications.voice.useApiKey(LIVE_ENGINE_VENDOR[refused]),
-            onClick: () =>
-              void setLiveEngineAuth(refused, 'api_key').catch(err =>
-                notifyError(err, t.composer.voiceEngineChangeFailed)
-              )
+            onClick: () => {
+              if (!hudMode || hudVoiceStatusCurrent(status)) {
+                void setLiveEngineAuth(refused, 'api_key').catch(err =>
+                  notifyError(err, t.composer.voiceEngineChangeFailed)
+                )
+              }
+            }
           }
         : {
             label: t.notifications.actions.openKeys,
@@ -630,10 +643,13 @@ export function useComposerVoice({
   )
 
   useEffect(() => {
+    if (hudMode) {
+      return
+    }
     if (target === 'main' && !disabled && takeVoiceConversationStart(voiceStartRequest) && !voiceConversationActive) {
       startCall()
     }
-  }, [disabled, startCall, target, voiceConversationActive, voiceStartRequest])
+  }, [disabled, hudMode, startCall, target, voiceConversationActive, voiceStartRequest])
 
   const resumeWakeIfPaused = useCallback(() => {
     if (!wakePausedRef.current) {
@@ -774,6 +790,7 @@ export function useComposerVoice({
   })
 
   return {
+    activeLiveMode,
     cancelDictation,
     conversation,
     dictate,

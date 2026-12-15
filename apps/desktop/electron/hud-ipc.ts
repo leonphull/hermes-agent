@@ -6,6 +6,7 @@ import { type BrowserWindow, ipcMain, screen } from 'electron'
 
 import { createHudDragSession } from './hud-drag'
 import { normalizeHudResizeBounds } from './hud-geometry'
+import { isNotchTucked, setNotchTucked } from './hud-placement'
 import { hudWindowingView, resolveHudWindowing } from './hud-windowing'
 import type { PointedPick } from './point-and-chat'
 import { hudFrostFor, type TranslucencyState } from './translucency'
@@ -41,6 +42,14 @@ export function registerHudIpc({
     Boolean(
       win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
     )
+
+  ipcMain.handle('hermes:hud:tuck', (event, value: unknown) => {
+    const win = getHudWindow()
+    if (!isMac || !isHudFrame(event, win) || typeof value !== 'boolean') {
+      return false
+    }
+    return setNotchTucked(win, value)
+  })
 
   ipcMain.handle('hermes:hud:read-pointed-pick', event => {
     const win = getHudWindow()
@@ -189,10 +198,10 @@ export function registerHudIpc({
   // rectangle is a faded-out band over whatever the user is actually working in.
   // `forward` keeps mousemove flowing so the renderer can re-arm when the cursor
   // reaches the bar.
-  ipcMain.on('hermes:hud:ignore-mouse', (_event, ignore) => {
+  ipcMain.on('hermes:hud:ignore-mouse', (event, ignore) => {
     const hudWindow = getHudWindow()
 
-    if (!hudWindow || hudWindow.isDestroyed()) {
+    if (!hudWindow || hudWindow.isDestroyed() || event.sender !== hudWindow.webContents || isNotchTucked(hudWindow)) {
       return
     }
 
@@ -214,6 +223,7 @@ export function registerHudIpc({
       !hudWindow ||
       hudWindow.isDestroyed() ||
       event.sender !== hudWindow.webContents ||
+      isMac ||
       !hudWindowing().clientPlacement
     ) {
       return
@@ -243,7 +253,7 @@ export function registerHudIpc({
     const width = Number(delta?.width)
     const height = Number(delta?.height)
 
-    if (!Number.isFinite(width) || !Number.isFinite(height) || !hudWindowing().clientPlacement) {
+    if (isMac || !Number.isFinite(width) || !Number.isFinite(height) || !hudWindowing().clientPlacement) {
       return
     }
 
@@ -274,7 +284,7 @@ export function registerHudIpc({
   ipcMain.on('hermes:hud:set-bounds', (event, bounds) => {
     const hudWindow = getHudWindow()
 
-    if (!hudWindow || hudWindow.isDestroyed() || event.sender !== hudWindow.webContents || !bounds) {
+    if (isMac || !hudWindow || hudWindow.isDestroyed() || event.sender !== hudWindow.webContents || !bounds) {
       return
     }
 

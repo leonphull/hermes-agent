@@ -155,6 +155,14 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     open: request => ipcRenderer.invoke('hermes:hud:open', request),
     close: () => ipcRenderer.invoke('hermes:hud:close'),
     openInChat: sessionId => ipcRenderer.invoke('hermes:hud:openInChat', sessionId),
+    setTucked: process.platform === 'darwin'
+      ? (value: boolean) => ipcRenderer.invoke('hermes:hud:tuck', value)
+      : undefined,
+    onExpand: (callback: () => void) => {
+      const listener = () => callback()
+      ipcRenderer.on('hermes:hud:expand', listener)
+      return () => ipcRenderer.removeListener('hermes:hud:expand', listener)
+    },
     readPointedPick: () => ipcRenderer.invoke('hermes:hud:read-pointed-pick'),
     ackPointedPick: id => ipcRenderer.invoke('hermes:hud:ack-pointed-pick', id),
     onPointedPick: callback => {

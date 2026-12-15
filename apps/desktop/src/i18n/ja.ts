@@ -1172,8 +1172,16 @@ export const jaOverrides = {
       contextChanged: '撮影中に現在の下書きが変わりました。画像は添付も送信もされていません。'
     },
     pointAndChat: {
+      cursorSpeed: 'カーソル速度',
+      cursorSpeedDeliberate: 'ゆっくり',
+      cursorSpeedBalanced: '標準',
+      cursorSpeedFast: '速い',
       pin: 'HUDを固定',
       openInChat: 'チャットで開く',
+      tuck: 'チャットを折りたたむ',
+      alwaysOn: '常時通話',
+      chained: '交互に会話',
+      voiceUnavailable: '音声を利用できません',
       voiceOrb: '音声オーブ',
       chatMode: 'チャット',
       orbMode: '音声',

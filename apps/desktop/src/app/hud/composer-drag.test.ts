@@ -56,6 +56,18 @@ afterEach(() => {
 })
 
 describe('useHudComposerDrag', () => {
+  it('leaves placement to the native notch even after a long press', () => {
+    Object.assign(desktopWindow.hermesDesktop!.hud!, { setTucked: vi.fn() })
+    const { result } = renderHook(() => useHudComposerDrag(true))
+    const target = pressTarget()
+    act(() => {
+      result.current.onPointerDown({ button: 0, currentTarget: target, pointerId: 1 } as never)
+      vi.advanceTimersByTime(LONG_PRESS_MS)
+    })
+    expect(beginMove).not.toHaveBeenCalled()
+    expect(result.current.grabbing).toBe(false)
+  })
+
   it('sends every move with the size snapshotted at press, so main can pin it', () => {
     const target = pressTarget()
     const { result } = renderHook(() => useHudComposerDrag(true))

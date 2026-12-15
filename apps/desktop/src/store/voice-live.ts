@@ -32,6 +32,21 @@ export const $voiceLiveStatus = atom<null | VoiceLiveStatus>(null)
 // Bumped by every mode write: a fetch issued before the write reads the old
 // mode, so it must neither be joined nor allowed to publish afterwards.
 let writeEpoch = 0
+let loadedScope: string | null = null
+let pendingWrites = 0
+
+/** A HUD can stay mounted while its gateway changes. A row rendered before
+ * the change must neither edit the incoming profile nor start its microphone. */
+export function hudVoiceStatusCurrent(status: VoiceLiveStatus | null): status is VoiceLiveStatus {
+  return status !== null && status === $voiceLiveStatus.get() && !pendingWrites && loadedScope === voiceLiveScopeKey()
+}
+
+export function hudCallReady(status: VoiceLiveStatus | null): boolean {
+  if (!hudVoiceStatusCurrent(status) || (status.selected !== 'auto' && status.selected !== status.mode)) {
+    return false
+  }
+  return status.mode === 'chained' || (status.available && liveEngineToStart(status) !== null)
+}
 
 let inflight: null | { key: string; promise: Promise<null | VoiceLiveStatus> } = null
 
@@ -50,11 +65,12 @@ export async function refreshVoiceLiveStatus(): Promise<null | VoiceLiveStatus> 
 
   const flight = {
     key,
-    promise: fetchVoiceLiveStatus()
+    promise: fetchVoiceLiveStatus({ connectionId: activeGatewayConnectionId(), profile: activeGatewayProfileKey() })
       .then(status => {
         // A late answer for a previous scope still resolves for its caller but
         // must not overwrite the status the current profile/connection reads.
         if (voiceLiveScopeKey() === key) {
+          loadedScope = key
           $voiceLiveStatus.set(status)
         }
 
@@ -166,11 +182,16 @@ async function writeVoiceConfig(key: string, value: string): Promise<null | Voic
   // The profile rides in the params too: on a backend shared by several
   // profiles an unscoped write edits its launch profile.
   const profile = activeGatewayProfileKey()
-  await requestGatewayForActiveRoute(profile, 'config.set', {
-    key,
-    profile,
-    value
-  })
+  pendingWrites += 1
+  try {
+    await requestGatewayForActiveRoute(profile, 'config.set', {
+      key,
+      profile,
+      value
+    })
+  } finally {
+    pendingWrites -= 1
+  }
 
   writeEpoch += 1
   // A prewarmed grant carries the old engine's persona/voice.

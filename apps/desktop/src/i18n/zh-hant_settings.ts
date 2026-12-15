@@ -963,8 +963,16 @@ export const zhHantSettings = {
       contextChanged: '截圖期間目前的草稿已變更。截圖未附加或傳送。'
     },
     pointAndChat: {
+      cursorSpeed: '游標速度',
+      cursorSpeedDeliberate: '緩慢',
+      cursorSpeedBalanced: '平衡',
+      cursorSpeedFast: '快速',
       pin: '釘選浮動視窗',
       openInChat: '在聊天中開啟',
+      tuck: '收合聊天',
+      alwaysOn: '持續通話',
+      chained: '輪流對話',
+      voiceUnavailable: '語音無法使用',
       voiceOrb: '語音懸浮球',
       chatMode: '聊天',
       orbMode: '語音',

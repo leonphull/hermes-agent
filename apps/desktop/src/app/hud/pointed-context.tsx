@@ -1,11 +1,16 @@
-import { IconExternalLink, IconPin, IconX } from '@tabler/icons-react'
+import { useStore } from '@nanostores/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
+import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { isSlashCommandText } from '@/lib/chat-runtime'
 import { dataUrlToBlob } from '@/lib/embedded-images'
+import { ExternalLink as IconExternalLink, Pin as IconPin, X as IconX } from '@/lib/icons'
+import type { LiveEngineMode } from '@/lib/voice-live'
+import { engineShortName } from '@/lib/voice-live-copy'
 import { $selectedStoredSessionId } from '@/store/session'
+import { $voiceLiveStatus, hudCallReady, selectedVoiceChatMode } from '@/store/voice-live'
 
 import {
   flattenPointedPicks,
@@ -16,6 +21,7 @@ import {
   type PointedPick
 } from '../../../electron/point-and-chat'
 import type { ComposerTarget } from '../chat/composer/focus'
+import type { useComposerVoice } from '../chat/composer/hooks/use-composer-voice'
 import type { ChatBarProps } from '../chat/composer/types'
 
 interface PickEntry {
@@ -24,6 +30,7 @@ interface PickEntry {
 }
 
 const HudControls = createContext<{
+  expand: () => void
   pinned: boolean
   togglePin: () => void
   openInChat: () => void
@@ -50,6 +57,7 @@ export function usePointedComposer({
   onRemoveAttachment: ChatBarProps['onRemoveAttachment']
   target: ComposerTarget
 }) {
+  const expand = useContext(HudControls)?.expand
   const enabled = hudMode && target === 'main'
   const [entries, setEntries] = useState<PickEntry[]>([])
   const [mode, setMode] = useState<PointAndChatMode>('ask')
@@ -116,6 +124,11 @@ export function usePointedComposer({
         .then(next => {
           if (live && next && next.id > seenId) {
             seenId = next.id
+            // Native placement signals expansion on success. A delayed pick
+            // must not reopen a handle the user has since tucked again.
+            if (!api.setTucked) {
+              expand?.()
+            }
             clear()
             const flat = flattenPointedPicks(next.pick)
             const nextEntries = flat.map(item => ({ key: nextEntryKey.current++, pick: item }))
@@ -145,7 +158,7 @@ export function usePointedComposer({
       offGoto?.()
       offSession()
     }
-  }, [clear, enabled])
+  }, [clear, enabled, expand])
 
   useEffect(() => {
     if (loading || !entries.length) {
@@ -222,10 +235,74 @@ export function usePointedComposer({
   }
 }
 
+interface HudVoiceControls {
+  active: boolean
+  activeLiveMode: LiveEngineMode | null
+  autoSpeak: boolean
+  disabled: boolean
+  end: () => void
+  start: () => void
+  toggleSpeech: () => void
+}
+
+export function hudVoiceControls(
+  voice: ReturnType<typeof useComposerVoice>,
+  autoSpeak: boolean,
+  disabled: boolean
+): HudVoiceControls {
+  return {
+    active: voice.voiceConversationActive,
+    activeLiveMode: voice.activeLiveMode,
+    autoSpeak,
+    disabled: disabled || voice.voiceStatus !== 'idle',
+    end: voice.endConversation,
+    start: voice.startConversation,
+    toggleSpeech: voice.handleToggleAutoSpeak
+  }
+}
+
+function HudVoiceActions({ voice }: { voice: HudVoiceControls }) {
+  const { t } = useI18n()
+  const status = useStore($voiceLiveStatus)
+  const copy = t.settings.pointAndChat
+  const mode = voice.active ? voice.activeLiveMode ?? 'chained' : selectedVoiceChatMode(status)
+  const engine = mode === 'chained' ? copy.chained : engineShortName(t.composer, mode)
+  const ready = hudCallReady(status)
+
+  return (
+    <>
+      <Button
+        aria-pressed={voice.autoSpeak}
+        disabled={voice.active || voice.disabled}
+        onClick={voice.toggleSpeech}
+        size="xs"
+        type="button"
+        variant={voice.autoSpeak ? 'secondary' : 'ghost'}
+      >
+        {t.composer.speakReplies}
+      </Button>
+      <Button
+        aria-pressed={voice.active}
+        data-hud-call={voice.active ? 'active' : 'idle'}
+        disabled={!voice.active && (voice.disabled || !ready)}
+        onClick={voice.active ? voice.end : voice.start}
+        size="xs"
+        type="button"
+        variant={voice.active ? 'secondary' : 'ghost'}
+      >
+        {voice.active ? t.composer.endConversation : copy.alwaysOn}
+        <span className="truncate">{voice.active || ready ? engine : copy.voiceUnavailable}</span>
+      </Button>
+    </>
+  )
+}
+
 export function HudComposerChrome({
   hudMode,
-  pointed
+  pointed,
+  voice
 }: {
+  voice?: HudVoiceControls
   hudMode: boolean
   pointed: ReturnType<typeof usePointedComposer>
 }) {
@@ -252,18 +329,20 @@ export function HudComposerChrome({
 
   return (
     <div className="flex min-w-0 flex-col gap-1" data-hud-composer-chrome>
-      <div className="flex items-center justify-end gap-1">
-        <Button
-          aria-label={copy.pin}
-          aria-pressed={hud.pinned}
-          onClick={hud.togglePin}
-          size="icon-sm"
-          title={copy.pin}
-          type="button"
-          variant={hud.pinned ? 'secondary' : 'ghost'}
-        >
-          <IconPin aria-hidden />
-        </Button>
+      <div className="flex flex-wrap items-center justify-end gap-1">
+        {voice && <HudVoiceActions voice={voice} />}
+        <Tip label={copy.pin} placement="control">
+          <Button
+            aria-label={copy.pin}
+            aria-pressed={hud.pinned}
+            onClick={hud.togglePin}
+            size="icon-sm"
+            type="button"
+            variant={hud.pinned ? 'secondary' : 'ghost'}
+          >
+            <IconPin aria-hidden />
+          </Button>
+        </Tip>
         <Button onClick={hud.openInChat} size="sm" type="button" variant="secondary">
           <IconExternalLink aria-hidden /> {copy.openInChat}
         </Button>
@@ -285,27 +364,29 @@ export function HudComposerChrome({
               >
                 {copy.ask}
               </Button>
-              <Button
-                aria-pressed={mode === 'act'}
-                disabled={!hasActTarget}
-                onClick={() => setMode('act')}
-                size="xs"
-                title={copy.actTarget}
-                type="button"
-                variant={mode === 'act' ? 'secondary' : 'ghost'}
-              >
-                {copy.act}
-              </Button>
-              <Button
-                aria-label={copy.clearContext}
-                onClick={clear}
-                size="icon-xs"
-                title={copy.clearContext}
-                type="button"
-                variant="ghost"
-              >
-                <IconX aria-hidden />
-              </Button>
+              <Tip label={copy.actTarget} placement="control">
+                <Button
+                  aria-pressed={mode === 'act'}
+                  disabled={!hasActTarget}
+                  onClick={() => setMode('act')}
+                  size="xs"
+                  type="button"
+                  variant={mode === 'act' ? 'secondary' : 'ghost'}
+                >
+                  {copy.act}
+                </Button>
+              </Tip>
+              <Tip label={copy.clearContext} placement="control">
+                <Button
+                  aria-label={copy.clearContext}
+                  onClick={clear}
+                  size="icon-xs"
+                  type="button"
+                  variant="ghost"
+                >
+                  <IconX aria-hidden />
+                </Button>
+              </Tip>
             </div>
           ) : (
             <div className="flex min-w-0 flex-col gap-1">
@@ -322,27 +403,29 @@ export function HudComposerChrome({
                 >
                   {copy.ask}
                 </Button>
-                <Button
-                  aria-pressed={mode === 'act'}
-                  disabled={!hasActTarget}
-                  onClick={() => setMode('act')}
-                  size="xs"
-                  title={copy.actTarget}
-                  type="button"
-                  variant={mode === 'act' ? 'secondary' : 'ghost'}
-                >
-                  {copy.act}
-                </Button>
-                <Button
-                  aria-label={copy.clearContext}
-                  onClick={clear}
-                  size="icon-xs"
-                  title={copy.clearContext}
-                  type="button"
-                  variant="ghost"
-                >
-                  <IconX aria-hidden />
-                </Button>
+                <Tip label={copy.actTarget} placement="control">
+                  <Button
+                    aria-pressed={mode === 'act'}
+                    disabled={!hasActTarget}
+                    onClick={() => setMode('act')}
+                    size="xs"
+                    type="button"
+                    variant={mode === 'act' ? 'secondary' : 'ghost'}
+                  >
+                    {copy.act}
+                  </Button>
+                </Tip>
+                <Tip label={copy.clearContext} placement="control">
+                  <Button
+                    aria-label={copy.clearContext}
+                    onClick={clear}
+                    size="icon-xs"
+                    type="button"
+                    variant="ghost"
+                  >
+                    <IconX aria-hidden />
+                  </Button>
+                </Tip>
               </div>
               <div className="flex min-w-0 flex-col gap-0.5">
                 {picks.map((item, index) => {
@@ -361,7 +444,6 @@ export function HudComposerChrome({
                         aria-label={`${copy.clearContext} ${index + 1}`}
                         onClick={() => removePick(index)}
                         size="icon-xs"
-                        title={copy.clearContext}
                         type="button"
                         variant="ghost"
                       >

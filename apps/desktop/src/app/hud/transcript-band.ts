@@ -69,7 +69,7 @@ export function useHudTranscriptBand(rootRef: RefObject<HTMLDivElement | null>):
       const visible = hudTranscriptHeight({
         barHeight,
         contentHeight: contentSpan,
-        viewportHeight: window.innerHeight
+        viewportHeight: root.querySelector<HTMLElement>('[data-hud-chat-pane]')?.clientHeight ?? window.innerHeight
       })
 
       root.toggleAttribute('data-hud-band', visible > 0)

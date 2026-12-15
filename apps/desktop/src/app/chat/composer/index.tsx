@@ -13,7 +13,7 @@ import {
 import { clipboardMediaDrops } from '@/app/chat/hooks/use-composer-actions'
 import { useTourMarker } from '@/app/chat/tour-marker'
 import { useHudComposerDrag } from '@/app/hud/composer-drag'
-import { HudComposerChrome, usePointedComposer } from '@/app/hud/pointed-context'
+import { HudComposerChrome, hudVoiceControls, usePointedComposer } from '@/app/hud/pointed-context'
 import { ComposerSurfaceBacking } from '@/app/redesign/composer-surface-backing'
 import { composerFloatingStrip, composerInputBacking, composerSurfaceRing } from '@/components/chat/composer-dock'
 import { useSetupChatView } from '@/components/onboarding/first-run/assembly'
@@ -92,6 +92,7 @@ import { useComposerUndo } from './hooks/use-composer-undo'
 import { useComposerUrlDialog } from './hooks/use-composer-url-dialog'
 import { useComposerVoice } from './hooks/use-composer-voice'
 import { useEmojiCompletions } from './hooks/use-emoji-completions'
+import { useHudComposerShortcuts } from './hooks/use-hud-composer-shortcuts'
 import { useComposerMicroActions } from './hooks/use-micro-actions'
 import { useMiddlewareSubmit } from './hooks/use-middleware-submit'
 import { useSlashCompletions } from './hooks/use-slash-completions'
@@ -1009,6 +1010,29 @@ export function ChatBar({
     scheduleFlushEditorToDraft(event.currentTarget)
   }
 
+  const handleEditorEscape = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape') {
+      return
+    }
+    // Keep unsent HUD text intact; explicit Stop and the native emergency stop are separate.
+    if (hudMode && liveComposerDraft(event.currentTarget, draftRef.current).trim()) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (queueEdit) {
+      event.preventDefault()
+      exitQueuedEdit('cancel')
+      return
+    }
+    // Leave parked approval and clarification prompts alone.
+    if (canEscapeHaltTurn(sessionLoading, awaitingInput, busy, voiceStatus)) {
+      event.preventDefault()
+      triggerHaptic('cancel')
+      void Promise.resolve(haltRun())
+    }
+  }
+
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Self-heal a stale composition flag before the guard below reads it.
     // compositionend can be missed (focus jumps, input-source switches, or a
@@ -1376,24 +1400,7 @@ export function ChatBar({
       return
     }
 
-    if (event.key === 'Escape') {
-      // Editing a queued turn → Esc cancels the edit, restoring the prior draft.
-      if (queueEdit) {
-        event.preventDefault()
-        exitQueuedEdit('cancel')
-
-        return
-      }
-
-      // Otherwise Esc interrupts the running turn (Stop-button parity) — unless
-      // the turn is parked waiting on the user, where Esc must not discard the
-      // pending prompt. An explicit halt, so it parks the queue too.
-      if (canEscapeHaltTurn(sessionLoading, awaitingInput, busy, voiceStatus)) {
-        event.preventDefault()
-        triggerHaptic('cancel')
-        void Promise.resolve(haltRun())
-      }
-    }
+    handleEditorEscape(event)
   }
 
   const handleEditorKeyUp = triggerKeyUpHandler(triggerKeyConsumedRef, refreshTrigger)
@@ -1408,24 +1415,14 @@ export function ChatBar({
     handleInputDrop
   } = useComposerDrop({ cwd, insertInlineRefs, onAttachDroppedItems, recordUndoPoint, requestMainFocus, sessionId })
 
-  const {
-    cancelDictation,
-    conversation,
-    dictate,
-    endConversation,
-    handleToggleAutoSpeak,
-    startConversation,
-    stopAndSend,
-    voiceActivityState,
-    voiceConversationActive,
-    voiceStatus
-  } = useComposerVoice({
+  const voice = useComposerVoice({
+    hudMode,
     busy,
     clearDraft,
     disabled: composerControlsDisabled,
     focusInput,
     insertText,
-    // Voice barge-in mid-generation halts the run like the Stop button.
+    // An explicit cancellation halts the run. Mid-turn asides use onSteerHidden.
     onInterrupt: haltRun,
     onSteer,
     onSteerHidden,
@@ -1455,6 +1452,29 @@ export function ChatBar({
     // announcement before the voice engine's effect runs, and only that
     // handoff (not a real chat switch) may keep voice running (HADESK-620).
     sessionHandoff: newSessionDraftAnnouncedFor(activeQueueSessionKey),
+    target: scope.target
+  })
+
+  const {
+    cancelDictation,
+    conversation,
+    dictate,
+    endConversation,
+    handleToggleAutoSpeak,
+    startConversation,
+    stopAndSend,
+    voiceActivityState,
+    voiceConversationActive,
+    voiceStatus
+  } = voice
+
+  useHudComposerShortcuts({
+    active: voiceConversationActive,
+    disabled: composerControlsDisabled,
+    enabled: hudMode,
+    focusInput,
+    onEnd: endConversation,
+    onStart: startConversation,
     target: scope.target
   })
 
@@ -1786,7 +1806,11 @@ export function ChatBar({
                   )}
                   data-slot="composer-fade"
                 >
-                  <HudComposerChrome hudMode={hudMode} pointed={pointed} />
+                  <HudComposerChrome
+                    hudMode={hudMode}
+                    pointed={pointed}
+                    voice={hudVoiceControls(voice, autoSpeak, composerControlsDisabled)}
+                  />
                   {/* Contribution seams: banners above, a row below, inline
                     additions beside the "+" menu and before the controls.
                     All four render nothing until something contributes. */}

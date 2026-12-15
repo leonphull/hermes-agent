@@ -706,6 +706,32 @@ const tour: Handler = ({ deps, isActiveSession, request, sessionId }) => {
     return
   }
 
+  if (p.action === 'card') {
+    const show = window.hermesDesktop?.annotations?.show
+    const card = Array.isArray(p.steps) && p.steps.length === 1 ? p.steps[0] : null
+    const scope = $apiRequestScope.get()
+    if (
+      !show ||
+      !sessionId ||
+      deps.sessionInterrupted(sessionId) ||
+      request.replayed ||
+      normalizeProfileKey(request.profile) !== normalizeProfileKey(scope.profile) ||
+      (request.connectionId ?? 'local') !== (scope.connectionId ?? 'local') ||
+      p.surface !== 'app' ||
+      card?.type !== 'card'
+    ) {
+      answerValue(request, { success: false, error: 'Desktop card unavailable.' })
+      return
+    }
+
+    // Main validates every field and the display before creating a non-activating panel.
+    void show({ items: [card] }).then(
+      result => answerValue(request, { success: result.ok, error: result.error }),
+      () => answerValue(request, { success: false, error: 'Desktop card failed.' })
+    )
+    return
+  }
+
   const kind = (str(p.action) || 'stop') as TourAction['kind']
 
   // The built-in tour waits for local-model data before it opens, and the user

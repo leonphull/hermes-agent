@@ -10,6 +10,7 @@ const ANNOTATION_RENDER_EVENT = 'hermes:annotations:render'
 export const DEFAULT_ANNOTATION_TTL_MS = 4000
 export const MIN_ANNOTATION_TTL_MS = 250
 export const MAX_ANNOTATION_TTL_MS = 30_000
+export const DEFAULT_CURSOR_TRANSITION_MS = 260
 const MAX_ANNOTATION_ITEMS = 24
 const DEFAULT_COLOR = '#53c3d8'
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
@@ -50,11 +51,37 @@ export interface AnnotationCursorItem {
   fromX?: number
   fromY?: number
   clicking?: boolean
+  transitionMs?: number
   color?: string
   label?: string
 }
 
-export type AnnotationItem = AnnotationCircleItem | AnnotationArrowItem | AnnotationRectItem | AnnotationCursorItem
+export interface AnnotationChecklistItem {
+  text: string
+  checked: boolean
+}
+
+export interface AnnotationTextItem {
+  type: 'text'
+  x: number
+  y: number
+  text: string
+  color?: string
+  fontSize?: number
+  fontWeight?: 'normal' | 'bold'
+}
+
+export interface AnnotationCardItem {
+  type: 'card'
+  x: number
+  y: number
+  title: string
+  body: string
+  checklist?: AnnotationChecklistItem[]
+  color?: string
+}
+
+export type AnnotationItem = AnnotationTextItem | AnnotationCardItem | AnnotationCircleItem | AnnotationArrowItem | AnnotationRectItem | AnnotationCursorItem
 
 export interface AnnotationShowPayload {
   items?: AnnotationItem[]
@@ -64,11 +91,13 @@ export interface AnnotationShowPayload {
 }
 
 export type SanitizedAnnotationItem =
+  | (AnnotationCardItem & { color: string })
+  | Required<AnnotationTextItem>
   | { type: 'circle'; x: number; y: number; radius: number; color: string; label: string }
   | { type: 'ring'; x: number; y: number; radius: number; color: string; label: string }
   | { type: 'arrow'; fromX: number; fromY: number; toX: number; toY: number; color: string; label: string }
   | { type: 'rect'; x: number; y: number; width: number; height: number; color: string; label: string }
-  | { type: 'cursor'; x: number; y: number; fromX: number; fromY: number; clicking: boolean; color: string; label: string }
+  | { type: 'cursor'; x: number; y: number; fromX: number; fromY: number; clicking: boolean; transitionMs: number; color: string; label: string }
 
 export interface SanitizedAnnotationPayload {
   items: SanitizedAnnotationItem[]
@@ -97,7 +126,7 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
 }
 .agent-cursor {
   position: fixed; left: 0; top: 0; width: 40px; height: 40px; pointer-events: none;
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
   filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.42));
 }
 .agent-cursor.clicking svg { animation: hermes-click-press 220ms ease-out; }
@@ -121,6 +150,21 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
   background: rgba(13, 13, 15, 0.86); color: #f5f6f8; border: 1px solid #53c3d8;
   font: 500 11px/1.35 -apple-system, BlinkMacSystemFont, sans-serif;
   white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.annotation-card {
+  position: fixed; box-sizing: border-box; width: min(320px, 100vw - 24px); max-width: none;
+  max-height: calc(100vh - 24px); overflow: hidden; overflow-wrap: anywhere;
+  white-space: normal; border-radius: 12px; padding: 12px;
+  font: 500 14px/1.4 "Mona Sans", system-ui, sans-serif;
+}
+.annotation-card strong { display: block; font: 600 16px/1.4 "Oswald", system-ui, sans-serif; }
+.annotation-checklist { list-style: none; margin: 8px 0 0; padding: 0; }
+.annotation-checklist li { display: flex; gap: 7px; margin-top: 4px; }
+.annotation-checklist .checked { opacity: 0.65; }
+.annotation-checklist .checked .checklist-text { text-decoration: line-through; }
+.annotation-text { position: fixed; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px);
+  overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; pointer-events: none;
+  font-family: "Mona Sans", system-ui, sans-serif; line-height: 1.4;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); }
 #caption { position: fixed; padding: 5px 11px; border-radius: 999px;
   background: rgba(13, 13, 15, 0.88); color: #f5f6f8; border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
@@ -158,11 +202,13 @@ function sanitizeColor(value: unknown): string | null {
 }
 
 const ITEM_FIELDS: Record<string, readonly string[]> = {
+  card: ['type', 'x', 'y', 'color', 'title', 'body', 'checklist'],
+  text: ['type', 'x', 'y', 'text', 'color', 'fontSize', 'fontWeight'],
   circle: ['type', 'x', 'y', 'radius', 'color', 'label'],
   ring: ['type', 'x', 'y', 'radius', 'color', 'label'],
   arrow: ['type', 'fromX', 'fromY', 'toX', 'toY', 'color', 'label'],
   rect: ['type', 'x', 'y', 'width', 'height', 'color', 'label'],
-  cursor: ['type', 'x', 'y', 'fromX', 'fromY', 'clicking', 'color', 'label']
+  cursor: ['type', 'x', 'y', 'fromX', 'fromY', 'clicking', 'transitionMs', 'color', 'label']
 }
 
 function sanitizeCircleItem(
@@ -207,7 +253,9 @@ function sanitizeRectItem(raw: Record<string, unknown>, color: string, label: st
   return { type: 'rect', x: raw.x, y: raw.y, width: raw.width, height: raw.height, color, label }
 }
 
-function sanitizeCursorItem(raw: Record<string, unknown>, color: string, label: string): SanitizedAnnotationItem | null {
+function sanitizeCursorItem(
+  raw: Record<string, unknown>, color: string, label: string, defaultTransitionMs: number
+): SanitizedAnnotationItem | null {
   if (!isFiniteCoord(raw.x) || !isFiniteCoord(raw.y)) {
     return null
   }
@@ -224,6 +272,10 @@ function sanitizeCursorItem(raw: Record<string, unknown>, color: string, label: 
   if (raw.clicking !== undefined && typeof raw.clicking !== 'boolean') {
     return null
   }
+  if (raw.transitionMs !== undefined &&
+    (typeof raw.transitionMs !== 'number' || !Number.isFinite(raw.transitionMs))) {
+    return null
+  }
   return {
     type: 'cursor',
     x: raw.x,
@@ -231,12 +283,63 @@ function sanitizeCursorItem(raw: Record<string, unknown>, color: string, label: 
     fromX,
     fromY,
     clicking: raw.clicking === true,
+    transitionMs: clampCursorTransitionMs(raw.transitionMs ?? defaultTransitionMs),
     color,
     label
   }
 }
 
-function sanitizeItem(raw: unknown): SanitizedAnnotationItem | null {
+export function clampCursorTransitionMs(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(40, Math.min(1200, value))
+    : DEFAULT_CURSOR_TRANSITION_MS
+}
+
+function sanitizeChecklist(value: unknown): AnnotationChecklistItem[] | null {
+  if (!Array.isArray(value) || value.length > 12) {
+    return null
+  }
+  const items: AnnotationChecklistItem[] = []
+  for (const entry of value) {
+    if (!isRecord(entry) || Object.keys(entry).some(key => key !== 'text' && key !== 'checked') ||
+      typeof entry.checked !== 'boolean' || typeof entry.text !== 'string' || entry.text.length > 160) {
+      return null
+    }
+    const text = sanitizeText(entry.text, 160)
+    if (!text) {
+      return null
+    }
+    items.push({ text, checked: entry.checked })
+  }
+  return items
+}
+
+function sanitizeTextItem(raw: Record<string, unknown>, color: string): SanitizedAnnotationItem | null {
+  const text = sanitizeText(raw.text, 360)
+  const fontSize = raw.fontSize === undefined ? 20 : raw.fontSize
+  const fontWeight = raw.fontWeight === undefined ? 'normal' : raw.fontWeight
+  if (!text || !isFiniteCoord(raw.x) || !isFiniteCoord(raw.y) ||
+    typeof fontSize !== 'number' || !Number.isFinite(fontSize) || fontSize < 12 || fontSize > 72 ||
+    (fontWeight !== 'normal' && fontWeight !== 'bold')) {
+    return null
+  }
+  return { type: 'text', x: raw.x, y: raw.y, text, color, fontSize, fontWeight }
+}
+
+function sanitizeCardItem(raw: Record<string, unknown>, color: string): SanitizedAnnotationItem | null {
+  const title = sanitizeText(raw.title, 80)
+  const body = sanitizeText(raw.body, 360)
+  if (!title || !body || !isFiniteCoord(raw.x) || !isFiniteCoord(raw.y)) {
+    return null
+  }
+  const checklist = raw.checklist === undefined ? undefined : sanitizeChecklist(raw.checklist)
+  if (checklist === null) {
+    return null
+  }
+  return { type: 'card', title, body, x: raw.x, y: raw.y, color, ...(checklist === undefined ? {} : { checklist }) }
+}
+
+function sanitizeItem(raw: unknown, defaultTransitionMs: number): SanitizedAnnotationItem | null {
   if (!isRecord(raw)) {
     return null
   }
@@ -251,6 +354,12 @@ function sanitizeItem(raw: unknown): SanitizedAnnotationItem | null {
     return null
   }
 
+  if (raw.type === 'card') {
+    return sanitizeCardItem(raw, color)
+  }
+  if (raw.type === 'text') {
+    return sanitizeTextItem(raw, color)
+  }
   if (raw.type === 'circle' || raw.type === 'ring') {
     return sanitizeCircleItem(raw, raw.type, color, label)
   }
@@ -261,7 +370,7 @@ function sanitizeItem(raw: unknown): SanitizedAnnotationItem | null {
     return sanitizeRectItem(raw, color, label)
   }
   if (raw.type === 'cursor') {
-    return sanitizeCursorItem(raw, color, label)
+    return sanitizeCursorItem(raw, color, label, defaultTransitionMs)
   }
   return null
 }
@@ -278,7 +387,9 @@ function parseAnnotationTtl(value: unknown): number | null {
     : null
 }
 
-export function sanitizeAnnotationPayload(raw: unknown): SanitizedAnnotationPayload | null {
+export function sanitizeAnnotationPayload(
+  raw: unknown, defaultTransitionMs = DEFAULT_CURSOR_TRANSITION_MS
+): SanitizedAnnotationPayload | null {
   if (!isRecord(raw)) {
     return null
   }
@@ -292,7 +403,7 @@ export function sanitizeAnnotationPayload(raw: unknown): SanitizedAnnotationPayl
   const items: SanitizedAnnotationItem[] = []
   if (Array.isArray(raw.items)) {
     for (const entry of raw.items) {
-      const sanitized = sanitizeItem(entry)
+      const sanitized = sanitizeItem(entry, defaultTransitionMs)
       if (!sanitized) {
         return null
       }
@@ -328,7 +439,7 @@ export function sanitizeAnnotationPayload(raw: unknown): SanitizedAnnotationPayl
   return { items, caption, captionPoint, ttlMs }
 }
 
-function itemBoundingBox(item: SanitizedAnnotationItem): ScreenBounds {
+function itemBoundingBox(item: Exclude<SanitizedAnnotationItem, { type: 'card' | 'text' }>): ScreenBounds {
   if (item.type === 'circle' || item.type === 'ring') {
     const pad = item.radius + 8
     return { x: item.x - pad, y: item.y - pad, width: pad * 2, height: pad * 2 }
@@ -360,6 +471,45 @@ function pointInBounds(point: { x: number; y: number }, bounds: ScreenBounds): b
   )
 }
 
+function projectAnchoredItem(
+  item: Extract<SanitizedAnnotationItem, { type: 'card' | 'text' }>, bounds: ScreenBounds
+): SanitizedAnnotationItem[] {
+  return pointInBounds(item, bounds) ? [{ ...item, x: item.x - bounds.x, y: item.y - bounds.y }] : []
+}
+
+function projectCaption(
+  payload: SanitizedAnnotationPayload,
+  displayBounds: ScreenBounds,
+  anchor: SanitizedAnnotationItem | undefined,
+  isPrimary: boolean
+): Pick<DisplayAnnotationPayload, 'caption' | 'captionPoint'> {
+  const empty = { caption: '', captionPoint: null }
+  if (!payload.caption) {
+    return empty
+  }
+  const { caption, captionPoint } = payload
+  if (captionPoint) {
+    return pointInBounds(captionPoint, displayBounds)
+      ? { caption, captionPoint: { x: captionPoint.x - displayBounds.x, y: captionPoint.y - displayBounds.y } }
+      : empty
+  }
+  if (!anchor) {
+    return isPrimary && !payload.items.some(item => item.type === 'card' || item.type === 'text')
+      ? { caption, captionPoint: null }
+      : empty
+  }
+  if (anchor.type === 'arrow') {
+    return { caption, captionPoint: { x: anchor.toX, y: anchor.toY } }
+  }
+  if (anchor.type === 'rect') {
+    return { caption, captionPoint: { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height } }
+  }
+  if (anchor.type === 'ring' || anchor.type === 'circle') {
+    return { caption, captionPoint: { x: anchor.x, y: anchor.y + anchor.radius } }
+  }
+  return { caption, captionPoint: { x: anchor.x + 18, y: anchor.y + 24 } }
+}
+
 export function projectAnnotationsForDisplay(
   payload: SanitizedAnnotationPayload,
   displayBounds: ScreenBounds,
@@ -367,6 +517,10 @@ export function projectAnnotationsForDisplay(
 ): DisplayAnnotationPayload | null {
   const localItems: SanitizedAnnotationItem[] = []
   for (const item of payload.items) {
+    if (item.type === 'card' || item.type === 'text') {
+      localItems.push(...projectAnchoredItem(item, displayBounds))
+      continue
+    }
     if (!intersectScreenBounds(itemBoundingBox(item), displayBounds)) {
       continue
     }
@@ -393,32 +547,7 @@ export function projectAnnotationsForDisplay(
     }
   }
 
-  let caption = ''
-  let captionPoint: { x: number; y: number } | null = null
-  if (payload.caption) {
-    if (payload.captionPoint) {
-      if (pointInBounds(payload.captionPoint, displayBounds)) {
-        caption = payload.caption
-        captionPoint = {
-          x: payload.captionPoint.x - displayBounds.x,
-          y: payload.captionPoint.y - displayBounds.y
-        }
-      }
-    } else if (localItems.length > 0) {
-      caption = payload.caption
-      const anchor = localItems[0]
-      captionPoint =
-        anchor.type === 'arrow'
-          ? { x: anchor.toX, y: anchor.toY }
-          : anchor.type === 'rect'
-            ? { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height }
-            : anchor.type === 'cursor'
-              ? { x: anchor.x + 18, y: anchor.y + 24 }
-              : { x: anchor.x, y: anchor.y + anchor.radius }
-    } else if (isPrimary) {
-      caption = payload.caption
-    }
-  }
+  const { caption, captionPoint } = projectCaption(payload, displayBounds, localItems[0], isPrimary)
 
   if (!localItems.length && !caption) {
     return null
@@ -428,11 +557,12 @@ export function projectAnnotationsForDisplay(
 
 export interface AnnotationOverlayOptions {
   preloadPath: string
+  getCursorTransitionMs?: () => number
   isAllowedSender?: (event: Electron.IpcMainInvokeEvent) => boolean
 }
 
 /** Minimal Skydive-style click-through, non-activating on-screen annotation overlay per display. */
-export function createAnnotationOverlay({ preloadPath, isAllowedSender }: AnnotationOverlayOptions) {
+export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCursorTransitionMs }: AnnotationOverlayOptions) {
   const panels = new Map<number, { window: BrowserWindow; bounds: ScreenBounds; ready: boolean }>()
   let clearTimer: ReturnType<typeof setTimeout> | undefined
   let latestPayload: SanitizedAnnotationPayload | null = null
@@ -535,8 +665,10 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender }: Annota
   }
 
   const show = (raw: unknown): { ok: true } | { ok: false; error: 'invalid' } => {
-    const payload = sanitizeAnnotationPayload(raw)
-    if (!payload) {
+    const payload = sanitizeAnnotationPayload(raw, clampCursorTransitionMs(getCursorTransitionMs?.()))
+    if (!payload || payload.items.some(item =>
+      (item.type === 'card' || item.type === 'text') && !screen.getAllDisplays().some(display => pointInBounds(item, display.bounds))
+    )) {
       return { ok: false, error: 'invalid' }
     }
     latestPayload = payload

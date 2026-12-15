@@ -9,6 +9,13 @@ export interface HudWorkArea {
   y: number
 }
 
+/** macOS uses global DIP coordinates, including negative display origins. */
+export function notchBounds(area: HudWorkArea, tucked: boolean): HudWorkArea {
+  const width = Math.min(tucked ? 144 : HUD_WIDTH, area.width)
+  const height = Math.min(tucked ? 24 : 480, area.height)
+  return { width, height, x: area.x + Math.round((area.width - width) / 2), y: area.y }
+}
+
 /** Display-aware default bounds used to spawn and recover the HUD layout. */
 export function defaultHudBounds(area?: HudWorkArea): {
   height: number

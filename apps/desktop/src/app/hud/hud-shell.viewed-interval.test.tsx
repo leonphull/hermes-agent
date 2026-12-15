@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -54,6 +54,36 @@ describe('HudShell edge poll', () => {
     cleanup()
     vi.useRealTimers()
     vi.restoreAllMocks()
+  })
+
+  it('tucks natively, wakes on hover and accepts a shortcut without starting voice', () => {
+    const setTucked = vi.fn(async () => true)
+    let expand = () => {}
+    const previous = window.hermesDesktop
+    const hud = { setTucked, onExpand: (fn: () => void) => { expand = fn } }
+    Object.assign(window, { hermesDesktop: { hud } })
+    try {
+      const { container } = render(<MemoryRouter><HudShell /></MemoryRouter>)
+      const shell = container.querySelector('[data-hud-shell]')!
+      const pane = shell.querySelector('[data-hud-chat-pane]')
+      expect(shell.getAttribute('data-hud-mode')).toBe('chat')
+      const tuck = () => fireEvent.click(shell.querySelector('[data-skydive-orb]')!)
+      tuck()
+      expect(shell.hasAttribute('data-notch-tucked')).toBe(true)
+      expect(setTucked).toHaveBeenLastCalledWith(true)
+      expect(shell.querySelector('[data-hud-resize]')).toBeNull()
+      fireEvent.mouseEnter(shell.querySelector('[data-notch-handle]')!)
+      expect(setTucked).toHaveBeenLastCalledWith(false)
+      tuck()
+      setTucked.mockClear()
+      act(() => expand())
+      act(() => expand())
+      expect(setTucked).not.toHaveBeenCalled()
+      expect(shell.hasAttribute('data-notch-tucked')).toBe(false)
+      expect(shell.querySelector('[data-hud-chat-pane]')).toBe(pane)
+    } finally {
+      Object.assign(window, { hermesDesktop: previous })
+    }
   })
 
   // #88275: the window's screen position only moves while someone can see the

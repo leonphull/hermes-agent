@@ -9,7 +9,7 @@ import type { GatewayServiceBridge } from '../electron/gateway-service-types'
 import type { HudModifierApi } from '../electron/hud-modifier-types'
 import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
-import type { PointAndChatStatus, PointedPick, QuickEntryPresentation } from '../electron/point-and-chat'
+import type { CursorSpeed, PointAndChatStatus, PointedPick, QuickEntryPresentation } from '../electron/point-and-chat'
 import type { AnnotationShowPayload } from '../electron/point-and-chat-annotation-overlay'
 import type { KeepAwakeMode } from '../electron/power-save'
 import type { PresenceSnapshot } from '../electron/presence'
@@ -192,6 +192,8 @@ declare global {
         open: (request?: { sessionId?: null | string; profile?: null | string }) => Promise<{ ok: boolean }>
         close: () => Promise<{ ok: boolean }>
         openInChat: (sessionId: null | string) => Promise<{ ok: boolean }>
+        setTucked?: (value: boolean) => Promise<boolean>
+        onExpand?: (callback: () => void) => () => void
         readPointedPick: () => Promise<{ id: number; pick: PointedPick } | null>
         ackPointedPick: (id: number) => Promise<void>
         onPointedPick: (callback: () => void) => () => void
@@ -253,7 +255,7 @@ declare global {
       }
       pointAndChat?: {
         getSettings: () => Promise<PointAndChatStatus>
-        setSettings: (patch: { enabled?: boolean; shortcut?: string }) => Promise<PointAndChatStatus>
+        setSettings: (patch: { cursorSpeed?: CursorSpeed; enabled?: boolean; shortcut?: string }) => Promise<PointAndChatStatus>
         openAccessibilitySettings: () => Promise<void>
       }
       annotations?: {

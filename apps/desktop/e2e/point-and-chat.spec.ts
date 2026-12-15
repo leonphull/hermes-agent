@@ -183,7 +183,7 @@ test('macOS Pick Mode native capture rejects a mismatched window before screen c
   expect({ id, ok, code }).toEqual({ id: 1, ok: false, code: 'unavailable' })
 })
 
-test('Hermes HUD pins across blur and opens the exact live chat', async () => {
+test('Hermes HUD pins across blur and opens the exact live chat', async ({}, testInfo) => {
   test.setTimeout(240_000)
   // Use two disposable homes and a loopback gateway so the smoke does not
   // depend on the machine's Desktop install, gateway owner or provider.
@@ -193,8 +193,9 @@ test('Hermes HUD pins across blur and opens the exact live chat', async () => {
   const release = gate()
   const question = 'Point and Chat HUD smoke'
   provider.scriptPrompt('hud', question, [{ text: ['HUD reply', ' finished'], holdAfterFirstChunk: release }])
-  writeProviderHome(server.hermesHome, provider.url)
-  writeProviderHome(client.hermesHome, provider.url)
+  const locale = 'display:\n  language: en\n'
+  writeProviderHome(server.hermesHome, provider.url, locale)
+  writeProviderHome(client.hermesHome, provider.url, locale)
   let remote: Awaited<ReturnType<typeof startRemoteBackend>> | undefined
   let live: Awaited<ReturnType<typeof launchCoreApp>> | undefined
   try {
@@ -208,12 +209,46 @@ test('Hermes HUD pins across blur and opens the exact live chat', async () => {
     const shell = hud.locator('[data-hud-shell]')
     const input = hud.locator('[data-slot="composer-rich-input"]').first()
     await expect(input).toBeEditable({ timeout: 45_000 })
+    await expect(shell).toHaveAttribute('data-hud-mode', 'chat')
+    await expect(hud.locator('[data-hud-call]')).toHaveAttribute('data-hud-call', 'idle')
+    await expect(hud.getByRole('button', { name: 'Read replies aloud' })).toHaveAttribute('aria-pressed', 'false')
     const freshRoute = await hud.evaluate(() => location.hash)
     await input.fill(question)
-    await input.press('Enter')
-    await expect.poll(() => hud.evaluate(() => location.hash)).not.toBe(freshRoute)
+    await expect(input).toHaveText(question)
+    const send = hud.getByRole('button', { name: 'Send', exact: true })
+    await expect(send).toBeEnabled({ timeout: 30_000 })
+    await send.click()
+    await expect.poll(() => hud.evaluate(() => location.hash), { timeout: 30_000 }).not.toBe(freshRoute)
     const sessionRoute = await hud.evaluate(() => location.hash)
     await expect(hud.getByText('HUD reply', { exact: true })).toBeVisible()
+    if (process.platform === 'darwin') {
+      const speed = hud.getByRole('combobox', { name: 'Cursor speed' })
+      await expect(speed).toHaveValue('balanced')
+      await speed.selectOption('fast')
+      await expect(speed).toBeEnabled()
+      await expect(speed).toHaveValue('fast')
+      const geometry = () => fixture.app.evaluate(({ BrowserWindow, screen }) => {
+        const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes('win=hud'))!
+        const bounds = win.getBounds()
+        const area = screen.getDisplayMatching(bounds).workArea
+        return {
+          centered: Math.abs(bounds.x + bounds.width / 2 - area.x - area.width / 2) <= 1,
+          top: bounds.y === area.y,
+          height: bounds.height,
+          width: bounds.width
+        }
+      })
+      await expect(hud.locator('[data-skydive-orb] [data-slot="agent-orb"]')).toBeVisible()
+      await testInfo.attach('notch-expanded', { body: await hud.screenshot(), contentType: 'image/png' })
+      await hud.locator('[data-skydive-orb]').click()
+      await expect.poll(geometry).toEqual({ centered: true, top: true, width: 144, height: 24 })
+      await expect(shell).toHaveAttribute('data-notch-tucked', '')
+      await testInfo.attach('notch-tucked', { body: await hud.screenshot(), contentType: 'image/png' })
+      await hud.locator('[data-notch-handle]').hover()
+      await expect.poll(geometry).toMatchObject({ centered: true, top: true, width: 620 })
+      await expect(hud.getByText('HUD reply', { exact: true })).toBeVisible()
+      expect(await hud.evaluate(() => location.hash)).toBe(sessionRoute)
+    }
     const pin = hud.getByRole('button', { name: 'Pin HUD' })
     await pin.click()
     await expect(pin).toHaveAttribute('aria-pressed', 'true')
@@ -223,11 +258,15 @@ test('Hermes HUD pins across blur and opens the exact live chat', async () => {
     const closed = hud.waitForEvent('close')
     await hud.getByRole('button', { name: 'Open in Chat' }).click()
     await closed
-    await expect.poll(() => fixture.page.evaluate(() => location.hash)).toBe(sessionRoute)
+    // Main omits the default-profile query; HUD includes it. The route path is the stored session ID.
+    const storedSessionPath = sessionRoute.split('?')[0]
+    await expect.poll(() => fixture.page.evaluate(() => location.hash.split('?')[0])).toBe(storedSessionPath)
     release.open()
-    await expect(fixture.page.getByText(question, { exact: true })).toBeVisible()
-    await expect(fixture.page.getByText('HUD reply finished', { exact: true })).toBeVisible()
-    console.log(`Pinned HUD stream resumed in main window: ${sessionRoute}`)
+    const userTurn = fixture.page.locator('[data-slot="aui_user-message-root"]')
+    const assistantTurn = fixture.page.locator('[data-slot="aui_assistant-message-root"]')
+    await expect(userTurn.getByText(question, { exact: true })).toBeVisible()
+    await expect(assistantTurn.getByText('HUD reply finished', { exact: true })).toBeVisible({ timeout: 30_000 })
+    console.log('Pinned HUD stream resumed in the same stored session in the main window')
   } finally {
     release.open()
     await live?.app.close().catch(() => undefined)

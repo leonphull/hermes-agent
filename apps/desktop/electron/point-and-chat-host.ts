@@ -1,13 +1,15 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { app, type BrowserWindow, globalShortcut, ipcMain, screen, shell } from 'electron'
+import { app, type BrowserWindow, globalShortcut, ipcMain, shell } from 'electron'
 
 import { errorMessage } from './hardening'
-import { hudBoundsBelowPick } from './hud-geometry'
 import {
+  CURSOR_SPEED_MS,
   highlightOverlayBounds,
+  isCursorSpeed,
   POINT_AND_CHAT_EXTRA_HEIGHT,
+  type PointAndChatSettings,
   type PointedPick,
   quickEntryBoundsNearTarget,
   type QuickEntryPresentation,
@@ -21,7 +23,6 @@ import {
   createQuickEntryShortcut,
   parseQuickEntryShortcut,
   QUICK_ENTRY_WINDOW_HEIGHT,
-  type QuickEntrySettings,
   quickEntryWindowBounds
 } from './quick-entry'
 
@@ -42,9 +43,11 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
   const inspector = new PointAndChatInspector({ appPath: app.getAppPath() })
   let overlay: BrowserWindow | null = null
   let outline: Electron.Rectangle | null = null
+  let cursorSpeed = readSettings().cursorSpeed
 
   const annotations = createAnnotationOverlay({
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-annotation-preload.js'),
+    getCursorTransitionMs: () => CURSOR_SPEED_MS[cursorSpeed],
     isAllowedSender: event =>
       [options.getMainWindow(), options.getHudWindow?.()].some(win =>
         Boolean(
@@ -73,10 +76,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
     inspector,
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-pick-preload.js'),
     getExcludeWindowIds,
-    onPick(pick, bounds) {
-      const { workArea } = screen.getDisplayMatching(bounds)
-      options.openPointedHud(pick, hudBoundsBelowPick(bounds, workArea))
-    }
+    onPick: options.openPointedHud
   })
   const shortcut = createQuickEntryShortcut(globalShortcut, () => {
     options.dismissQuickEntry()
@@ -91,10 +91,10 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
     }
   }
 
-  function applySettings(settings: QuickEntrySettings) {
+  function applySettings(settings: PointAndChatSettings) {
     picker.cancel()
     const registration = shortcut.apply({ ...settings, enabled: options.isMac && settings.enabled })
-    return { ...registration, enabled: settings.enabled }
+    return { ...registration, ...settings }
   }
 
   function clearHighlight() {
@@ -107,20 +107,32 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
 
   function registerIpc() {
     ipcMain.handle('hermes:point-and-chat:settings:get', () => ({ ...shortcut.current(), ...readSettings() }))
-    ipcMain.handle('hermes:point-and-chat:settings:set', (_event, patch) => {
+    ipcMain.handle('hermes:point-and-chat:settings:set', (event, patch) => {
       const current = readSettings()
       const parsed = parseQuickEntryShortcut(patch?.shortcut ?? current.shortcut)
-      if (!parsed.ok) {
+      const speed = patch?.cursorSpeed
+      if (!parsed.ok || (speed !== undefined && !isCursorSpeed(speed))) {
         return { ...shortcut.current(), ...current, error: 'invalid' }
       }
 
-      const next = {
+      // Speed changes from the dock must come from the actual HUD main frame.
+      if (speed !== undefined) {
+        const hud = options.getHudWindow?.()
+        if (!hud || hud.isDestroyed() || event.sender !== hud.webContents || event.senderFrame !== hud.webContents.mainFrame) {
+          return { ...shortcut.current(), ...current, error: 'invalid' }
+        }
+      }
+      const next: PointAndChatSettings = {
+        cursorSpeed: speed ?? current.cursorSpeed,
         enabled: typeof patch?.enabled === 'boolean' ? patch.enabled : current.enabled,
         shortcut: parsed.accelerator
       }
       fs.mkdirSync(path.dirname(configPath), { recursive: true })
       fs.writeFileSync(configPath, JSON.stringify(next, null, 2), 'utf8')
-      return applySettings(next)
+      cursorSpeed = next.cursorSpeed
+      return next.enabled === current.enabled && next.shortcut === current.shortcut
+        ? { ...shortcut.current(), ...next }
+        : applySettings(next)
     })
 
     ipcMain.handle('hermes:point-and-chat:open-accessibility-settings', async () => {

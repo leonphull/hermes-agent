@@ -754,8 +754,16 @@ export const arSettings = {
       contextChanged: 'تغيّرت المسودة الحالية أثناء الالتقاط. لم تُرفق اللقطة أو تُرسل.'
     },
     pointAndChat: {
+      cursorSpeed: 'سرعة المؤشر',
+      cursorSpeedDeliberate: 'متأنية',
+      cursorSpeedBalanced: 'متوازنة',
+      cursorSpeedFast: 'سريعة',
       pin: 'تثبيت النافذة العائمة',
       openInChat: 'فتح في المحادثة',
+      tuck: 'طي المحادثة',
+      alwaysOn: 'مكالمة مستمرة',
+      chained: 'التحدث بالتناوب',
+      voiceUnavailable: 'الصوت غير متاح',
       voiceOrb: 'كرة الصوت',
       chatMode: 'محادثة',
       orbMode: 'صوت',

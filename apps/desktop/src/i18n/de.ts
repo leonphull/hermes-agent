@@ -1762,8 +1762,16 @@ export const deOverrides = {
         'Der aktuelle Entwurf hat sich während der Aufnahme geändert. Der Screenshot wurde weder angehängt noch gesendet.'
     },
     pointAndChat: {
+      cursorSpeed: 'Zeigergeschwindigkeit',
+      cursorSpeedDeliberate: 'Langsam',
+      cursorSpeedBalanced: 'Ausgewogen',
+      cursorSpeedFast: 'Schnell',
       pin: 'HUD anheften',
       openInChat: 'Im Chat öffnen',
+      tuck: 'Chat einklappen',
+      alwaysOn: 'Daueranruf',
+      chained: 'Sprechen im Wechsel',
+      voiceUnavailable: 'Sprache nicht verfügbar',
       voiceOrb: 'Voice-Orb',
       chatMode: 'Chat',
       orbMode: 'Voice',

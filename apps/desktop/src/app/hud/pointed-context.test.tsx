@@ -194,6 +194,12 @@ describe('Pointed HUD', () => {
       }
     )
     const api = bridge({ ...pick, jpeg: null })
+    let expand = () => {}
+    const setTucked = vi.fn(async () => true)
+    Object.assign(window.hermesDesktop!.hud!, {
+      onExpand: (callback: () => void) => { expand = callback },
+      setTucked
+    })
     $selectedStoredSessionId.set('stored-session-42')
     const { container } = render(
       <MemoryRouter>
@@ -201,6 +207,13 @@ describe('Pointed HUD', () => {
       </MemoryRouter>
     )
     await screen.findByText('TextEdit · Draft · Example')
+    fireEvent.click(container.querySelector('[data-skydive-orb]')!)
+    expect(container.querySelector('[data-notch-tucked]')).not.toBeNull()
+    await act(async () => api.replace({ ...pick, jpeg: null }))
+    expect(container.querySelector('[data-notch-tucked]')).not.toBeNull()
+    act(() => expand())
+    expect(container.querySelector('[data-notch-tucked]')).toBeNull()
+    expect(setTucked).toHaveBeenCalledExactlyOnceWith(true)
     const pin = screen.getByRole('button', { name: 'Pin HUD' })
     fireEvent.click(pin)
     fireEvent.blur(window)

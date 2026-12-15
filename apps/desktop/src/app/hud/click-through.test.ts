@@ -47,6 +47,13 @@ describe('hudIgnoresMouse', () => {
     expect(hudIgnoresMouse(shell, overlay, null, true)).toBe(false)
   })
 
+  it('passes through empty macOS notch space even with a caret', () => {
+    const { mount, shell, bar } = hud()
+    shell.setAttribute('data-native-notch', '')
+    expect(hudIgnoresMouse(shell, mount, bar, true)).toBe(true)
+    expect(hudIgnoresMouse(shell, bar, bar, true)).toBe(false)
+  })
+
   it('keeps the native HUD window solid while the composer holds the caret', () => {
     const { bar, mount, shell } = hud()
 

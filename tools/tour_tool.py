@@ -7,13 +7,14 @@ selector matched. Registered in ``desktop_ui`` and hidden from the model when to
 tour covers the whole screen, so "off" must mean the model is never told the tool exists rather
 than offered a call that fails."""
 
+import re
 from typing import Callable, Optional
 
 from tools import desktop_ui
 from tools.registry import registry, tool_error
 from tools.tour_presets import TourPreset
 
-ACTIONS = ("targets", "show", "start", "next", "prev", "stop")
+ACTIONS = ("targets", "show", "start", "next", "prev", "stop", "card")
 SURFACES = ("app", "preview")
 SIDES = ("top", "right", "bottom", "left")
 
@@ -21,10 +22,40 @@ SIDES = ("top", "right", "bottom", "left")
 PRESETS = tuple(TourPreset)
 
 
+def _valid_card(card: object) -> bool:
+    if not isinstance(card, dict) or card.get("type") != "card":
+        return False
+    if card.keys() - {"type", "x", "y", "title", "body", "color", "checklist"}:
+        return False
+    for axis in ("x", "y"):
+        value = card.get(axis)
+        if type(value) not in (int, float) or not -100_000 <= value <= 100_000:
+            return False
+    for key, limit in (("title", 80), ("body", 360)):
+        value = card.get(key)
+        if not isinstance(value, str) or not value.strip() or len(value) > limit:
+            return False
+    if "checklist" in card:
+        checklist = card["checklist"]
+        if not isinstance(checklist, list) or len(checklist) > 12:
+            return False
+        for item in checklist:
+            if not isinstance(item, dict) or item.keys() != {"text", "checked"}:
+                return False
+            if type(item["checked"]) is not bool:
+                return False
+            text = item["text"]
+            if not isinstance(text, str) or not text.strip() or len(text) > 160:
+                return False
+    color = card.get("color", "#000000")
+    return isinstance(color, str) and bool(re.fullmatch(r"#[a-fA-F0-9]{6}", color))
+
+
 def tour_tool(action: str = "", surface: Optional[str] = None, selector: Optional[str] = None,
               title: Optional[str] = None, text: Optional[str] = None, side: Optional[str] = None,
               steps: Optional[list] = None, step_index: Optional[int] = None,
-              preset: Optional[str] = None, callback: Optional[Callable] = None) -> str:
+              preset: Optional[str] = None, callback: Optional[Callable] = None,
+              card: Optional[dict] = None) -> str:
     """Dispatch one tour action to the desktop renderer and return its outcome."""
     if callback is None:
         return tool_error("tour is only available in the Hermes desktop app.")
@@ -56,6 +87,12 @@ def tour_tool(action: str = "", surface: Optional[str] = None, selector: Optiona
                 return tool_error(f"steps[{i}] needs a selector and/or title/text.")
     fields = {"action": verb, "surface": where, "selector": selector, "title": title,
               "text": text, "side": side, "steps": steps, "step_index": step_index, "preset": preset}
+    if verb == "card":
+        if where != "app" or not _valid_card(card):
+            return tool_error("Provide a plain-text card with a global screen point on the app surface.")
+        # TourStep admits surface-specific fields. Keep this one ephemeral step on the
+        # session-owned request rail, separate from the DOM selector tour.
+        fields = {"action": verb, "surface": where, "steps": [card]}
     try:
         raw = callback({key: val for key, val in fields.items() if val is not None})
     except Exception as exc:
@@ -109,6 +146,32 @@ TOUR_SCHEMA = {
                 "enum": list(ACTIONS),
                 "description": "start alone runs the built-in tour; targets first for custom steps.",
             },
+            "card": {
+                "type": "object",
+                "description": "action=card: show a temporary, click-through text card at known global desktop coordinates in logical points. No markup.",
+                "additionalProperties": False,
+                "required": ["type", "x", "y", "title", "body"],
+                "properties": {
+                    "type": {"type": "string", "enum": ["card"]},
+                    "x": {"type": "number", "minimum": -100000, "maximum": 100000},
+                    "y": {"type": "number", "minimum": -100000, "maximum": 100000},
+                    "title": {"type": "string", "maxLength": 80},
+                    "body": {"type": "string", "maxLength": 360},
+                    "color": {"type": "string", "pattern": "^#[a-fA-F0-9]{6}$"},
+                    "checklist": {
+                        "type": "array", "maxItems": 12,
+                        "description": "Read-only progress; replace the card to update checked states.",
+                        "items": {
+                            "type": "object", "additionalProperties": False,
+                            "required": ["text", "checked"],
+                            "properties": {
+                                "text": {"type": "string", "minLength": 1, "maxLength": 160},
+                                "checked": {"type": "boolean"},
+                            },
+                        },
+                    },
+                },
+            },
             "surface": {
                 "type": "string",
                 "enum": list(SURFACES),
@@ -156,5 +219,5 @@ registry.register(
     handler=lambda args, **kw: tour_tool(
         action=args.get("action", ""), callback=kw.get("callback"),
         **{k: args.get(k) for k in ("surface", "selector", "title", "text", "side", "steps",
-                                    "step_index", "preset")}),
+                                    "step_index", "preset", "card")}),
     emoji="🧭")

@@ -1468,8 +1468,16 @@ export const zhOverrides = {
       contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。'
     },
     pointAndChat: {
+      cursorSpeed: '光标速度',
+      cursorSpeedDeliberate: '缓慢',
+      cursorSpeedBalanced: '均衡',
+      cursorSpeedFast: '快速',
       pin: '固定悬浮窗',
       openInChat: '在聊天中打开',
+      tuck: '收起聊天',
+      alwaysOn: '持续通话',
+      chained: '轮流对话',
+      voiceUnavailable: '语音不可用',
       voiceOrb: '语音悬浮球',
       chatMode: '聊天',
       orbMode: '语音',

@@ -391,7 +391,7 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
         "tools.tour_tool", "tour_tool", "tour_callback",
         ("action", "action", ""), ("surface", "surface"), ("selector", "selector"), ("title", "title"),
         ("text", "text"), ("side", "side"), ("steps", "steps"), ("step_index", "step_index"),
-        ("preset", "preset"),
+        ("preset", "preset"), ("card", "card"),
     ),
     "set_theme": _callback_tool(
         "tools.set_theme_tool", "set_theme_tool", "theme_callback",

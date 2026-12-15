@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   combinePointedPicks,
+  CURSOR_SPEED_MS,
   flattenPointedPicks,
   formatMultiPointAndChatPrompt,
   formatPointAndChatPrompt,
@@ -29,13 +30,21 @@ const context: PointedContext = {
 
 describe('Point and Chat settings', () => {
   it('uses platform defaults, canonicalizes valid chords, and rejects reserved ones', () => {
-    expect(sanitizePointAndChatSettings(null, 'darwin')).toEqual({ enabled: true, shortcut: 'Option+Space' })
-    expect(sanitizePointAndChatSettings(null, 'linux')).toEqual({ enabled: true, shortcut: 'Alt+Space' })
+    expect(sanitizePointAndChatSettings(null, 'darwin')).toEqual({ cursorSpeed: 'balanced', enabled: true, shortcut: 'Option+Space' })
+    expect(sanitizePointAndChatSettings(null, 'linux')).toEqual({ cursorSpeed: 'balanced', enabled: true, shortcut: 'Alt+Space' })
     expect(sanitizePointAndChatSettings({ enabled: false, shortcut: ' shift + ctrl + k ' }, 'darwin')).toEqual({
+      cursorSpeed: 'balanced',
       enabled: false,
       shortcut: 'Control+Shift+K'
     })
     expect(sanitizePointAndChatSettings({ shortcut: 'Option+Escape' }, 'darwin').shortcut).toBe('Option+Space')
+  })
+
+  it('accepts only the three cursor speeds and maps them to durations', () => {
+    for (const [cursorSpeed, ms] of [['deliberate', 480], ['balanced', 260], ['fast', 90]] as const) {
+      expect(CURSOR_SPEED_MS[sanitizePointAndChatSettings({ cursorSpeed }).cursorSpeed]).toBe(ms)
+    }
+    expect(sanitizePointAndChatSettings({ cursorSpeed: '__proto__' }).cursorSpeed).toBe('balanced')
   })
 })
 

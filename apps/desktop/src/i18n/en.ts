@@ -1337,8 +1337,16 @@ export const en: Translations = {
       contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.'
     },
     pointAndChat: {
+      cursorSpeed: 'Cursor speed',
+      cursorSpeedDeliberate: 'Deliberate',
+      cursorSpeedBalanced: 'Balanced',
+      cursorSpeedFast: 'Fast',
       pin: 'Pin HUD',
       openInChat: 'Open in Chat',
+      tuck: 'Tuck chat',
+      alwaysOn: 'Always-On call',
+      chained: 'Turn-based speech',
+      voiceUnavailable: 'Voice unavailable',
       voiceOrb: 'Voice orb',
       chatMode: 'Chat',
       orbMode: 'Voice',

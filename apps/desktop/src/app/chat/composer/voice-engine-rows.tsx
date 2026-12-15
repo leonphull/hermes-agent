@@ -16,10 +16,12 @@ import { requestRoute } from '@/store/recovery-requests'
 import {
   $voiceLiveStatus,
   configuredVoiceChatMode,
+  hudVoiceStatusCurrent,
   selectedVoiceChatMode,
   setVoiceChatMode,
   signInForLiveEngine
 } from '@/store/voice-live'
+import { isHudWindow } from '@/store/windows'
 
 function isVoiceChatMode(value: string): value is VoiceChatMode {
   return value === 'auto' || value === 'chained' || isLiveEngineMode(value)
@@ -60,6 +62,9 @@ export function VoiceEngineRows({ disabled }: { disabled: boolean }) {
       <DropdownMenuRadioGroup
         onValueChange={value => {
           if (!isVoiceChatMode(value)) {
+            return
+          }
+          if (isHudWindow() && (!hudVoiceStatusCurrent(status) || (isLiveEngineMode(value) && !status.engines[value]?.available))) {
             return
           }
 

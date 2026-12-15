@@ -93,3 +93,45 @@ def test_callback_failure_is_reported():
         raise RuntimeError("renderer went away")
 
     assert "renderer went away" in _run(action="stop", callback=_boom)["error"]
+
+
+def test_card_reaches_foreground_tour_bridge_only_with_valid_geometry_and_text():
+    calls = []
+    card = {"type": "card", "title": "<b>Literal</b>", "body": "Details", "x": -10, "y": 2}
+    handler = registry.get_entry("gui_tour").handler
+
+    def send(item):
+        return json.loads(handler({"action": "card", "card": item},
+                                  callback=lambda p: calls.append(p) or '{"success":true}'))
+
+    for patch in ({"type": "html"}, {"x": True}, {"y": float("inf")}, {"color": "red"},
+                  {"body": " "}, {"title": "a" * 81}, {"url": "bad"}):
+        assert "error" in send(card | patch)
+    assert send(card)["success"]
+    assert calls == [{"action": "card", "surface": "app", "steps": [card]}]
+
+
+
+def test_card_checklist_is_strict_bounded_and_preserved_on_the_bridge():
+    calls = []
+    handler = registry.get_entry("gui_tour").handler
+    card = {"type": "card", "x": -10, "y": 20, "title": "Steps", "body": "Progress"}
+    checklist = [{"text": f"<b>Step {i}</b>", "checked": i == 0} for i in range(12)]
+
+    def send(value):
+        return json.loads(handler({"action": "card", "card": card | {"checklist": value}},
+                                  callback=lambda p: calls.append(p) or '{"success":true}'))
+
+    for invalid in (None, {}, checklist + [checklist[0]], [{"text": "a", "checked": 1}],
+                    [{"text": "a", "checked": "false"}], [{"text": "a"}],
+                    [{"text": " ", "checked": False}], [{"text": 42, "checked": False}],
+                    [{"text": "x" * 161, "checked": False}],
+                    [{"text": "a", "checked": False, "html": "bad"}]):
+        assert "error" in send(invalid)
+    assert calls == []
+    assert send(checklist)["success"]
+    assert calls[-1]["steps"] == [card | {"checklist": checklist}]
+    updated = [{"text": "Done", "checked": True}]
+    assert send(updated)["success"]
+    assert calls[-1]["steps"] == [card | {"checklist": updated}]
+    assert send([])["success"]
