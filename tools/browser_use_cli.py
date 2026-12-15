@@ -36,6 +36,9 @@ from browser.session import REAL_PROFILE_SUFFIX, register_real_profile_session
 from browser.session_cloud import is_headed_mode
 from browser.session_lifecycle import record_session_created_targets
 from tools.browser_use_shot import ACTIVATE_NEVER, CREATED_TARGETS_ENV, harness_command
+from tools.context import hosted_tool_refusal
+from tools.orbit_safety_gate import check_mutation_allowed
+from tools.registry import tool_error, tool_result
 from utils import is_truthy_value
 
 logger = logging.getLogger(__name__)
@@ -849,15 +852,30 @@ def _no_code_error(code: str) -> Optional[str]:
     return None
 
 
+def _browser_entry_refusal(code: str) -> str | None:
+    if refusal := hosted_tool_refusal("browser_exec") or _no_code_error(code):
+        return tool_error(refusal)
+    # Arbitrary harness Python has raw CDP access and cannot be made read-only by ref helpers.
+    if blocked := check_mutation_allowed():
+        return json.dumps(blocked)
+    return None
+
+
+def _set_session_env(env: dict, session: str) -> str | None:
+    if not session:
+        return None
+    if not _SESSION_RE.match(session):
+        return f"Invalid session name {session!r}: use 1-64 letters, digits, dashes, or underscores (e.g. 'r7k2')."
+    env["BU_NAME"] = session
+    return None
+
+
 def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT_S,
                  task_id: Optional[str] = None, local: bool = False):
     """Run Python code through the browser-use CLI, and return its output"""
     from agent.redact import redact_sensitive_text
-    from tools.context import hosted_tool_refusal
-    from tools.registry import tool_error, tool_result
-    # A direct (non-dispatch) entry meets the same allowlist, before any setup.
-    if refusal := hosted_tool_refusal("browser_exec") or _no_code_error(code):
-        return tool_error(refusal)
+    if refused := _browser_entry_refusal(code):
+        return refused
 
     # The verdict is carried into the route, never re-derived: the predicate resolves DNS, so a second
     # evaluation could relax the floor and still pick the cloud for a rebinding host.
@@ -875,11 +893,8 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
                           "Run `hermes update` to re-sync it.")
 
     env = _base_subprocess_env()
-    if session:
-        if not _SESSION_RE.match(session):
-            return tool_error(f"Invalid session name {session!r}: use 1-64 letters, digits, "
-                              "dashes, or underscores (e.g. 'r7k2').")
-        env["BU_NAME"] = session
+    if invalid := _set_session_env(env, session):
+        return tool_error(invalid)
     env, route_err, local_sidecar, generation = _route_exec_current(
         env, session, task_id, bool(local), local_sidecar, route_key)
     if route_err:
@@ -901,7 +916,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
     # Only managed local Chromium has a known relationship to the Desktop's screen.
     pointer_home = str(get_hermes_home()) if local_engine == "local" and _quiet(is_headed_mode, False) else None
     cmd = harness_command(cmd, activate=env.pop(_CLOUD_BROWSER_SENTINEL, None) or ACTIVATE_NEVER,
-                          pointer_home=pointer_home)
+                          pointer_home=pointer_home, safety_home=str(get_hermes_home()))
     session_cache_key = (env.pop(_REAL_PROFILE_KEY_SENTINEL, None)
                          or _backend_cache_key(task_id, session, sidecar=local_sidecar))
 

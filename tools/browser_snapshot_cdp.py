@@ -5,10 +5,14 @@ from __future__ import annotations
 import contextlib
 import math
 from collections.abc import Iterator
+from contextvars import ContextVar
 from dataclasses import replace
+from functools import wraps
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
+from . import orbit_safety_gate as orbit
+from .computer_use import cua_safety
 from .browser_snapshot_diff import (
     CompactAXNode,
     SnapshotDocument,
@@ -16,7 +20,6 @@ from .browser_snapshot_diff import (
     StaleRefError,
     build_ax_snapshot,
     diff_snapshots,
-    match_sensitive_action,
     match_sensitive_text,
 )
 from .cua_pointer_receipt import record_pointer_motion
@@ -168,6 +171,47 @@ def _focused_node(cdp: _Cdp, node: CompactAXNode, *, allow_bring_to_front: bool 
                 cdp("Runtime.releaseObject", objectId=active)
 
 
+class _ActionBlocked(Exception):
+    def __init__(self, result: dict[str, Any]):
+        self.result = result
+
+
+_action_fence: ContextVar[str] = ContextVar("cdp_action_fence", default="")
+_GUARDED_CDP = frozenset({"DOM.focus", "DOM.scrollIntoViewIfNeeded", "Runtime.callFunctionOn",
+                          "Input.insertText", "Input.dispatchKeyEvent", "Input.dispatchMouseEvent",
+                          "Page.bringToFront", "Target.activateTarget"})
+
+
+def _guarded_action(fn: Callable[..., dict[str, Any]]) -> Callable[..., dict[str, Any]]:
+    @wraps(fn)
+    def run(self: CdpSnapshotSession, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        generation = self._fresh_fence_generation
+        if blocked := cua_safety.check_execution_allowed(generation):
+            return blocked
+        token = _action_fence.set(generation)
+        try:
+            return fn(self, *args, **kwargs)
+        except _ActionBlocked as exc:
+            return exc.result
+        finally:
+            _action_fence.reset(token)
+    return run
+
+
+def _guarded_cdp(cdp: _Cdp) -> _Cdp:
+    def call(method: str, *args: Any, **kwargs: Any) -> Any:
+        if method in _GUARDED_CDP and (blocked := cua_safety.check_execution_allowed(_action_fence.get())):
+            raise _ActionBlocked(blocked)
+        return cdp(method, *args, **kwargs)
+    return call
+
+
+def _sensitive_label(text: str) -> str | None:
+    pattern = match_sensitive_text(text)
+    word = cua_safety.SENSITIVE_CONTROL.search(text)
+    return pattern or (word.group(0).lower() if word else None)
+
+
 class CdpSnapshotSession:
     """CDP driver with call-local refs, optional per-OOPIF routes, and Action-plus-Diff."""
 
@@ -187,6 +231,7 @@ class CdpSnapshotSession:
         self.registry = registry or SnapshotRegistry()
         self._allow_activate = allow_activate
         self._pointer_home = pointer_home
+        self._fresh_fence_generation = ""
         self._frame_routes: dict[tuple[str, str], dict[str, _Cdp]] = {}
         self._generations: dict[tuple[str, str], int] = {}
         self._last_document: dict[tuple[str, str], tuple[str, str]] = {}
@@ -260,6 +305,7 @@ class CdpSnapshotSession:
 
     def snapshot(self, *, interactive_only: bool = True, include_iframes: bool = True) -> SnapshotDocument:
         """Capture a fresh compact AX snapshot and register its refs (invalidating older refs)."""
+        fence = cua_safety.read_local_fence()
         target_id, main_frame_id, url, loaders = self._probe_identity()
         scope = (target_id, main_frame_id)
         main_loader = loaders.get(main_frame_id, "")
@@ -286,7 +332,10 @@ class CdpSnapshotSession:
             document_generation=gen, url=url, interactive_only=interactive_only, iframe_trees=iframe_trees,
         )
         self._frame_routes[scope] = routes
-        return self.registry.register(replace(doc, frame_identities=tuple(identities), skipped_frames=tuple(skipped)))
+        registered = self.registry.register(replace(doc, frame_identities=tuple(identities), skipped_frames=tuple(skipped)))
+        if fence[0] == "active" and fence == cua_safety.read_local_fence() and raw_nodes and main_loader:
+            self._fresh_fence_generation = fence[1]
+        return registered
 
     def _validate_frame(self, node: CompactAXNode, active: SnapshotDocument, loaders: dict[str, str]) -> _Cdp:
         scope = active.identity.scope_key()
@@ -399,42 +448,36 @@ class CdpSnapshotSession:
                     " this.innerText, this.textContent].filter(Boolean).join(' ');"
                     " }",
                 )
-                return str(res.get("value") or "")
+                return value if isinstance(value := res.get("value"), str) else ""
         except _CDP_ERRORS:
             return ""
 
-    @staticmethod
-    def _sensitive_blocked_result(
-        ref_id: str,
-        node: CompactAXNode,
-        before: SnapshotDocument,
-        matched: str,
-    ) -> dict[str, Any]:
-        return {
-            "action": "click",
-            "ref": ref_id,
-            "blocked": True,
-            "advisory": True,
-            "requires_confirmation": True,
-            "matched_pattern": matched,
-            "reason": (
-                f"Advisory sensitive-action check paused click on {node.role} {node.name!r} "
-                f"(matched {matched!r}). Confirm with the user, then re-call with allow_sensitive=True."
-            ),
-            "target": {"ref": node.ref, "role": node.role, "name": node.name},
-            "snapshot_id": before.snapshot_id,
-            "has_changes": False,
-            "navigated": False,
-        }
+    def _confirmation(
+        self, action: str, cdp: _Cdp, node: CompactAXNode, before: SnapshotDocument,
+        confirmation_id: str | None, *, detail: tuple[Any, ...] = (), submit_key: bool = False, consume: bool = True,
+    ) -> dict[str, Any] | None:
+        live_label = self._live_element_label(cdp, node)
+        live_match = _sensitive_label(live_label)
+        snapshot_match = _sensitive_label(node.name)
+        matched = snapshot_match or live_match
+        if not (matched or submit_key or confirmation_id is not None):
+            return None
+        label = node.name if snapshot_match or not live_match else live_label
+        target = orbit.fingerprint(f"{before.identity.url}|{node.role}|{label}|{node.ref}")
+        kind = orbit.action_binding("browser", action, detail, before.frame_identities, node.frame_id,
+                                    node.backend_node_id, live_label, _action_fence.get())
+        summary = f"Browser {action}: {node.role} {label[:120]}"
+        if live_match and live_label != label:
+            summary += f" (live: {live_label[:120]})"
+        blocked = orbit.require_confirmation(kind, target, summary, confirmation_id, consume=consume)
+        return ({**blocked, "action": action, "ref": node.ref, "matched_pattern": matched,
+                 "snapshot_id": before.snapshot_id, "has_changes": False, "navigated": False} if blocked else None)
 
     def _click_node(
-        self,
-        cdp: _Cdp,
-        node: CompactAXNode,
-        before: SnapshotDocument,
-        *,
-        allow_sensitive: bool = False,
-    ) -> tuple[Optional[tuple[int, int]], Optional[str]]:
+        self, cdp: _Cdp, node: CompactAXNode, before: SnapshotDocument,
+        confirmation_id: str | None,
+    ) -> tuple[int, int] | dict[str, Any]:
+        raw_cdp, cdp = cdp, _guarded_cdp(cdp)
         backend_id = _require_backend_node_id(node)
         if node.role == "option" and self._is_native_option(cdp, backend_id):
             raise RuntimeError(
@@ -478,41 +521,31 @@ class CdpSnapshotSession:
             x, y = _box_center()
             original_hit = self._hit_test(cdp, node, x, y)
         cdp("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
-        # Check live post-hover label BEFORE final ref + hit-test verification so no CDP call
-        # intervenes between the final hit-test and mousePressed.
-        if not allow_sensitive:
-            live_label = self._live_element_label(cdp, node)
-            if (live_match := match_sensitive_text(live_label)) is not None:
-                return None, live_match
-        # Hover handlers can navigate, move the target, or insert an overlay.
-        self._confirm_live_ref(node, before, cdp)
+        # Hover handlers can change the label or click destination. Bind approval to the final label.
+        blocked = self._confirmation("click", cdp, node, before, confirmation_id)
+        if blocked:
+            return blocked
+        self._confirm_live_ref(node, before, raw_cdp)
         if self._hit_test(cdp, node, x, y) != original_hit:
             raise StaleRefError(node.ref, "click hit target changed after hover")
         cdp("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
         cdp("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
-        return (x, y), None
+        return x, y
 
+    @_guarded_action
     def click_ref(
-        self,
-        ref_id: str,
-        *,
-        interactive_only: bool = True,
-        allow_sensitive: bool = False,
+        self, ref_id: str, *, interactive_only: bool = True,
+        confirmation_id: str | None = None, allow_sensitive: bool = False,
     ) -> dict[str, Any]:
-        """Click an element by virtual ref and return compact Action-plus-Diff.
-
-        Includes an advisory client-side heuristic that pauses obvious high-stakes
-        labels (checkout, buy, send email, permanently delete) with
-        ``requires_confirmation=True`` unless ``allow_sensitive=True``; this is a
-        UX safeguard, not an independent authorization boundary.
-        """
+        """Click a ref; the legacy allow_sensitive flag never grants permission."""
         node, before, cdp = self._resolve_live_ref(ref_id)
-        if not allow_sensitive and (matched := match_sensitive_action(node)) is not None:
-            return self._sensitive_blocked_result(ref_id, node, before, matched)
-        coords, live_block = self._click_node(cdp, node, before, allow_sensitive=allow_sensitive)
-        if live_block is not None:
-            return self._sensitive_blocked_result(ref_id, node, before, live_block)
-        assert coords is not None
+        if confirmation_id is not None or _sensitive_label(node.name):
+            blocked = self._confirmation("click", _guarded_cdp(cdp), node, before, confirmation_id, consume=False)
+            if blocked:
+                return blocked
+        coords = self._click_node(cdp, node, before, confirmation_id)
+        if isinstance(coords, dict):
+            return coords
         x, y = coords
         # A routed OOPIF's action point need not be relative to the top-level viewport.
         if self._pointer_home is not None and cdp is self._cdp:
@@ -529,6 +562,7 @@ class CdpSnapshotSession:
             "navigated": diff.navigated,
         }
 
+    @_guarded_action
     def type_ref(
         self,
         ref_id: str,
@@ -536,23 +570,41 @@ class CdpSnapshotSession:
         *,
         clear: bool = False,
         interactive_only: bool = True,
+        confirmation_id: str | None = None,
     ) -> dict[str, Any]:
         """Focus an element by virtual ref, type text, and return compact Action-plus-Diff."""
-        node, before, cdp = self._resolve_live_ref(ref_id)
+        node, before, raw_cdp = self._resolve_live_ref(ref_id)
+        cdp = _guarded_cdp(raw_cdp)
+        # Re-read live labels only for activation controls, not ordinary drafts.
+        needs_gate = (node.role in {"button", "link", "menuitem"} or bool(_sensitive_label(node.name))
+                      or confirmation_id is not None)
+
+        def authorize(*, consume: bool) -> dict[str, Any] | None:
+            if needs_gate:
+                return self._confirmation("type", cdp, node, before, confirmation_id,
+                                          detail=(str(text), clear), consume=consume)
+            return None
+
+        if blocked := authorize(consume=False):
+            return blocked
         cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
-        self._confirm_live_ref(node, before, cdp)
+        self._confirm_live_ref(node, before, raw_cdp)
         if clear:
             with _focused_node(cdp, node, allow_bring_to_front=self._can_activate()) as target:
+                if blocked := authorize(consume=True):
+                    return blocked
                 cleared = _run_on_object(cdp, target,
                     "function() { if (!('value' in this)) throw Error('unsupported-control'); "
                     "this.value = ''; this.dispatchEvent(new Event('input', {bubbles:true})); "
                     "return this.value === ''; }").get("value")
                 if cleared is not True:
                     raise RuntimeError("Input clear failed; no text inserted")
-            self._confirm_live_ref(node, before, cdp)
+            self._confirm_live_ref(node, before, raw_cdp)
         with _focused_node(cdp, node, allow_bring_to_front=self._can_activate()):
+            if not clear and (blocked := authorize(consume=True)):
+                return blocked
             cdp("Input.insertText", text=str(text))
-        if self._pointer_home is not None and cdp is self._cdp:
+        if self._pointer_home is not None and raw_cdp is self._cdp:
             _publish_pointer(cdp, self._pointer_home, backend_id=node.backend_node_id, clicking=False)
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
@@ -565,9 +617,46 @@ class CdpSnapshotSession:
             "navigated": diff.navigated,
         }
 
+    @_guarded_action
+    def press_ref(self, ref_id: str, key: str = "Enter", *, confirmation_id: str | None = None,
+                  interactive_only: bool = True) -> dict[str, Any]:
+        """Press Enter on a live ref. Implicit form submission also requires approval."""
+        if key.casefold() not in {"enter", "return"}:
+            return {"ok": False, "blocked_by": "unsupported_ref_key"}
+        node, before, raw_cdp = self._resolve_live_ref(ref_id)
+        cdp = _guarded_cdp(raw_cdp)
+        binding = {"detail": ("Enter",), "submit_key": True}
+        if blocked := self._confirmation("press", cdp, node, before, confirmation_id, consume=False, **binding):
+            return blocked
+        cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
+        self._confirm_live_ref(node, before, raw_cdp)
+        with _focused_node(cdp, node, allow_bring_to_front=self._can_activate()):
+            if blocked := self._confirmation("press", cdp, node, before, confirmation_id, **binding):
+                return blocked
+            for event in ("keyDown", "keyUp"):
+                cdp("Input.dispatchKeyEvent", type=event, key="Enter", code="Enter", windowsVirtualKeyCode=13,
+                    **({"text": "\r"} if event == "keyDown" else {}))
+        return self._action_diff("press", ref_id, before, interactive_only)
+
+    @_guarded_action
+    def scroll_ref(self, ref_id: str, *, interactive_only: bool = True) -> dict[str, Any]:
+        """Scroll a live ref into view, subject to the same input fence."""
+        node, before, cdp = self._resolve_live_ref(ref_id)
+        _guarded_cdp(cdp)("DOM.scrollIntoViewIfNeeded", backendNodeId=_require_backend_node_id(node))
+        return self._action_diff("scroll", ref_id, before, interactive_only)
+
+    def _action_diff(self, action: str, ref_id: str, before: SnapshotDocument,
+                     interactive_only: bool) -> dict[str, Any]:
+        after = self.snapshot(interactive_only=interactive_only)
+        diff = diff_snapshots(before, after)
+        return {"action": action, "ref": ref_id, "snapshot_id": after.snapshot_id, "diff": diff.format_text(),
+                "has_changes": diff.has_changes(), "navigated": diff.navigated}
+
+    @_guarded_action
     def select_ref(self, ref_id: str, value: str, *, interactive_only: bool = True) -> dict[str, Any]:
         """Select an option on a native ``<select>`` by value or unique label and return compact Action-plus-Diff."""
         node, before, cdp = self._resolve_live_ref(ref_id)
+        cdp = _guarded_cdp(cdp)
         selected_value = str(value)
         with _resolved_node(cdp, node) as target:
             result = _run_on_object(
@@ -651,24 +740,17 @@ def install_snapshot_helpers(
         """Capture a compact interactive AX snapshot with virtual refs (e1, e2, f1e1...)."""
         return session.snapshot(interactive_only=interactive_only, include_iframes=include_iframes).format_text()
 
-    def click_ref(
-        ref_id: str,
-        interactive_only: bool = True,
-        allow_sensitive: bool = False,
-    ) -> dict[str, Any]:
-        """Click an element by virtual ref and return compact Action-plus-Diff."""
-        return session.click_ref(
-            ref_id,
-            interactive_only=interactive_only,
-            allow_sensitive=allow_sensitive,
-        )
+    # Keep positional compatibility for scripts generated before host confirmation.
+    def click_ref(ref_id: str, interactive_only: bool = True, allow_sensitive: bool = False,
+                  confirmation_id: str | None = None) -> dict[str, Any]:
+        return session.click_ref(ref_id, interactive_only=interactive_only, confirmation_id=confirmation_id)
 
-    def type_ref(ref_id: str, text: str, clear: bool = False, interactive_only: bool = True) -> dict[str, Any]:
-        """Type into an element by virtual ref and return compact Action-plus-Diff."""
-        return session.type_ref(ref_id, text, clear=clear, interactive_only=interactive_only)
+    def type_ref(ref_id: str, text: str, clear: bool = False, interactive_only: bool = True,
+                 confirmation_id: str | None = None) -> dict[str, Any]:
+        return session.type_ref(ref_id, text, clear=clear, interactive_only=interactive_only,
+                                confirmation_id=confirmation_id)
 
     def select_ref(ref_id: str, value: str, interactive_only: bool = True) -> dict[str, Any]:
-        """Select a value on an element by virtual ref and return compact Action-plus-Diff."""
         return session.select_ref(ref_id, value, interactive_only=interactive_only)
 
     bindings = {
@@ -676,6 +758,8 @@ def install_snapshot_helpers(
         "click_ref": click_ref,
         "type_ref": type_ref,
         "select_ref": select_ref,
+        "press_ref": session.press_ref,
+        "scroll_ref": session.scroll_ref,
         "snapshot_session": session,
     }
     for name, fn in bindings.items():

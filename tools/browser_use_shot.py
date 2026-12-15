@@ -21,6 +21,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
+from .orbit_safety_gate import host_home
 from .browser_snapshot_cdp import install_snapshot_helpers
 from .cua_frame_cache import CuaFrameCache, OverlayExclusionMeta
 
@@ -244,23 +245,26 @@ def install(helpers: Any, activate: str = ACTIVATE_NEVER, *,
 
 _HARNESS_MODULE_ARGS = ["-m", "browser_harness.run"]
 _LAUNCHER = """\
-import os, runpy, sys, types
+import contextlib, os, runpy, sys, types
 package = types.ModuleType('_hermes_browser_exec')
 package.__path__ = [os.path.dirname({path!r})]
 sys.modules[package.__name__] = package
 from _hermes_browser_exec import browser_use_shot as shot
 import browser_harness.helpers as helpers
-with shot._harness_frame_routes(helpers) as frame_routes:
+from pathlib import Path
+home = {safety_home!r}
+with (shot.host_home(Path(home)) if home else contextlib.nullcontext()), shot._harness_frame_routes(helpers) as frame_routes:
     shot.install(helpers, activate={activate!r}, cdp_for_target=frame_routes, pointer_home={pointer_home!r})
     runpy.run_module('browser_harness.run', run_name='__main__', alter_sys=True)
 """
 
 
-def harness_command(cmd: list[str], activate: str, *, pointer_home: str | None = None) -> list[str]:
+def harness_command(cmd: list[str], activate: str, *, pointer_home: str | None = None,
+                    safety_home: str | None = None) -> list[str]:
     """``python -m browser_harness.run`` as a launcher that installs these helpers first. The model's code
     still arrives untouched on stdin (no preamble shifting its traceback line numbers). This file is loaded
     by path: the harness interpreter has no Hermes checkout on sys.path."""
     if cmd[1:] != _HARNESS_MODULE_ARGS:
         return cmd
     return [cmd[0], "-c", _LAUNCHER.format(path=os.path.abspath(__file__), activate=activate,
-                                           pointer_home=pointer_home)]
+                                           pointer_home=pointer_home, safety_home=safety_home or pointer_home)]
