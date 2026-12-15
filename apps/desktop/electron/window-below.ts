@@ -125,15 +125,36 @@ export function pickWindowBelow(
   return { below, frontmost }
 }
 
-type GetWindowsModule = {
-  openWindows: (options?: { accessibilityPermission?: boolean; screenRecordingPermission?: boolean }) => Promise<
-    Array<{
-      bounds?: { height?: number; width?: number; x?: number; y?: number }
-      id?: number
-      owner?: { name?: string; processId?: number }
-      title?: string
-    }>
-  >
+interface NativeWindow {
+  bounds?: { height?: number; width?: number; x?: number; y?: number }
+  id?: number
+  owner?: { name?: string; processId?: number }
+  title?: string
+}
+
+interface GetWindowsOptions {
+  accessibilityPermission?: boolean
+  screenRecordingPermission?: boolean
+}
+
+interface GetWindowsModule {
+  openWindows: (options?: GetWindowsOptions) => Promise<NativeWindow[]>
+  activeWindow: (options?: GetWindowsOptions) => Promise<NativeWindow | undefined>
+}
+
+function normalizeWindow(w: NativeWindow): EnumeratedWindow {
+  return {
+    app: w.owner?.name ?? '',
+    bounds: {
+      x: w.bounds?.x ?? 0,
+      y: w.bounds?.y ?? 0,
+      width: w.bounds?.width ?? 0,
+      height: w.bounds?.height ?? 0
+    },
+    id: w.id ?? 0,
+    pid: w.owner?.processId ?? 0,
+    title: w.title ?? ''
+  }
 }
 
 /** Enumeration couldn't run at all, and why. Distinct from an empty list,
@@ -269,18 +290,19 @@ async function enumerateViaGetWindows(titlesAvailable: boolean): Promise<Enumera
   // must be reversed to match. (Verified against get-windows 9.3.0.)
   const ordered = process.platform === 'linux' ? [...raw].reverse() : raw
 
-  return ordered.map(w => ({
-    app: w.owner?.name ?? '',
-    bounds: {
-      x: w.bounds?.x ?? 0,
-      y: w.bounds?.y ?? 0,
-      width: w.bounds?.width ?? 0,
-      height: w.bounds?.height ?? 0
-    },
-    id: w.id ?? 0,
-    pid: w.owner?.processId ?? 0,
-    title: w.title ?? ''
-  }))
+  return ordered.map(normalizeWindow)
+}
+
+/** The OS focus, not the topmost window in z-order (which may be a floating overlay). */
+export async function readActiveWindow(titlesAvailable: boolean): Promise<EnumeratedWindow | null> {
+  const provider = await loadGetWindows()
+  if (enumerationFailed(provider)) {return null}
+  try {
+    const active = await provider.activeWindow({ accessibilityPermission: false, screenRecordingPermission: titlesAvailable })
+    return active ? normalizeWindow(active) : null
+  } catch {
+    return null
+  }
 }
 
 /**

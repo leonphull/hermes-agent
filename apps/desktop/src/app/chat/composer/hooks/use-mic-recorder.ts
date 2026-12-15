@@ -7,6 +7,8 @@ import { startVoiceLevelMeter } from '@/lib/voice-level-meter'
 import { createSharedMic, type SharedMic } from '@/lib/voice-shared-mic'
 import { openUncancelled } from '@/lib/voice-talk-over'
 
+import { configureOrbitAnalyser, type OrbitVadEngine } from './orbit-vad'
+
 type BrowserAudioContext = typeof AudioContext
 
 export interface MicRecorderOptions {
@@ -14,8 +16,8 @@ export interface MicRecorderOptions {
   onError?: (error: Error) => void
   onSilence?: () => void
   adaptiveSilence?: boolean
-  /** Continuous ms above threshold required before speech starts (filters short keyboard clacks). */
-  minSpeechOnsetMs?: number
+  /** Orbit uses spectral speech detection; other recorders keep the RMS gate. */
+  orbitVad?: () => OrbitVadEngine
   /** Temporarily suppresses speech onset while the user is actively typing. */
   isSpeechSuppressed?: () => boolean
   /** The level meter died (AudioContext device/renderer error). Recording
@@ -87,19 +89,21 @@ function adaptiveSpeechGate() {
   }
 }
 
-function createSpeechOnsetGate(minOnsetMs = 0, isSuppressed?: () => boolean) {
-  let onsetStartedAt: number | null = null
-  return (active: boolean, now: number, alreadyHeard: boolean): 'hold' | 'ready' | 'silent' => {
-    if (alreadyHeard) {
-      return active ? 'ready' : 'silent'
-    }
-    if (!active || isSuppressed?.() === true) {
-      onsetStartedAt = null
-      return 'silent'
-    }
-    onsetStartedAt ??= now
-    return minOnsetMs > 0 && now - onsetStartedAt < minOnsetMs ? 'hold' : 'ready'
+function speechClassifier(options: MicRecorderOptions, analyser: AnalyserNode | null, sampleRate: number) {
+  const spectral = options.orbitVad?.()
+  if (spectral && analyser) {
+    configureOrbitAnalyser(analyser)
+    const readPcm = (target: Float32Array<ArrayBuffer>) => analyser.getFloatTimeDomainData(target)
+    return (_level: number, threshold: number, timeMs: number, current: boolean, heard: boolean) =>
+      current ? spectral.classify({
+        analyser, sampleRate, timeMs, readPcm,
+        suppressed: !heard && options.isSpeechSuppressed?.() === true,
+        sensitivity: threshold / 0.075
+      }) : 'hold'
   }
+  const adaptive = options.adaptiveSilence ? adaptiveSpeechGate() : null
+  return (level: number, threshold: number, _timeMs: number, _current: boolean, heard: boolean) =>
+    level >= (adaptive?.(level, threshold, heard) ?? threshold) ? 'voice' : 'silent'
 }
 
 /** "Microphone unsupported" copy. The Webapp opened over plain HTTP from another machine is an
@@ -324,9 +328,10 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
 
   /** Speech/silence tracking for one take's level frames. `isLive` fences a
    *  replaced meter; `meterStartedAt` anchors the idle (no speech) timer. */
-  const levelHandler = (options: MicRecorderOptions, isLive: () => boolean, meterStartedAt: () => number) => {
-    const gate = options.adaptiveSilence ? adaptiveSpeechGate() : null
-    const onset = createSpeechOnsetGate(options.minSpeechOnsetMs, options.isSpeechSuppressed)
+  const levelHandler = (
+    options: MicRecorderOptions, isLive: () => boolean, meterStartedAt: () => number,
+    classify: ReturnType<typeof speechClassifier>
+  ) => {
     return (normalized: number, now: number, isCurrent: boolean) => {
       if (!isLive()) {
         return
@@ -346,12 +351,11 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
         typeof options.silenceLevel === 'function' ? options.silenceLevel() : (options.silenceLevel ?? 0)
 
       if (speechThreshold > 0 && options.onSilence && !silenceTriggeredRef.current) {
-        const threshold = gate?.(normalized, speechThreshold, heardSpeechRef.current) ?? speechThreshold
-        const state = onset(normalized >= threshold, now, heardSpeechRef.current)
+        const state = classify(normalized, speechThreshold, now, isCurrent, heardSpeechRef.current)
         if (state === 'hold') {
           return
         }
-        if (state === 'ready') {
+        if (state === 'voice') {
           if (!heardSpeechRef.current) {
             heardSpeechRef.current = true
             options.onSpeechStart?.()
@@ -421,7 +425,13 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
     const startedAt = mic.audioTimeMs()
     const generation = generationRef.current
     const live = () => generationRef.current === generation
-    const offLevel = mic.onLevel(levelHandler(options, live, () => startedAt))
+    const analyser = options.orbitVad ? mic.getAnalyser() : null
+    if (options.orbitVad && !analyser) {
+      failMeter()
+      return
+    }
+    const classify = speechClassifier(options, analyser, mic.sampleRate)
+    const offLevel = mic.onLevel(levelHandler(options, live, () => startedAt, classify))
     const offPcm = options.onPcm ? mic.onPcm(options.onPcm) : () => undefined
     const offFailure = mic.onFailure(failMeter)
 
@@ -467,13 +477,16 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
         }
       }
 
+      const analyser = options.orbitVad ? audioContext.createAnalyser() : null
+      if (analyser) {source.connect(analyser)}
       const meter = startVoiceLevelMeter(
         audioContext,
         source,
         levelHandler(
           options,
           () => audioContextRef.current === audioContext,
-          () => meterStartedAt
+          () => meterStartedAt,
+          speechClassifier(options, analyser, audioContext.sampleRate)
         ),
         failIfCurrent
       )

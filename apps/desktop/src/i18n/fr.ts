@@ -1767,6 +1767,18 @@ export const frOverrides = {
       contextChanged: "Le brouillon actuel a changé pendant la capture. L'image n'a pas été jointe ni envoyée."
     },
     orbit: {
+      ambientVision: {
+        title: 'Vision ambiante',
+        buffer: 'Tampon d’écran en RAM',
+        continuous: 'Modèle de vision en continu',
+        endpoint: 'URL du service',
+        model: 'Nom du modèle',
+        interval: 'Intervalle (s)',
+        apply: 'Appliquer',
+        idle: 'Inactif',
+        paused: 'En pause',
+        watching: (frames, notes) => `Actif · ${frames} images · ${notes} notes`
+      },
       title: 'Hermes Orbit',
       shortcuts: 'Raccourcis',
       openShortcut: 'Ouvrir Orbit / Pointer et discuter',

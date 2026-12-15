@@ -5,6 +5,7 @@ import { unwrapCloudSignInIpc } from '../../shared/src/cloud-signin-ipc'
 import type { DesktopDefaultProfileChange, DesktopProfileRoute } from './desktop-profile'
 import type { GatewayServiceBridge, GatewayServiceStatus } from './gateway-service-types'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
+import type { OrbitVisionBridge } from './orbit-vision-ipc'
 import { customWindowControlsEnabled } from './window-controls'
 
 // Which translucency the OS can back. Asked synchronously because the renderer
@@ -329,6 +330,12 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       return () => ipcRenderer.removeListener('hermes:quick-entry:late-result', listener)
     }
   },
+  orbitVision: {
+    status: () => ipcRenderer.invoke('orbit-vision:status'),
+    configure: patch => ipcRenderer.invoke('orbit-vision:configure', patch),
+    getAmbientVisualContext: options => ipcRenderer.invoke('orbit-vision:get-context', options),
+    clear: () => ipcRenderer.invoke('orbit-vision:clear')
+  } satisfies OrbitVisionBridge,
   pointAndChat: {
     getPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:get'),
     verifyPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:verify'),

@@ -4,6 +4,8 @@ import path from 'node:path'
 
 import { CuaKillSwitch, type CuaPoint, type CuaSafetyAction } from '../cua-killswitch'
 
+export type AgentPointer = CuaPoint & { visualExpiresAt?: number }
+
 export interface CuaKillSwitchControllerDeps {
   hermesHome: string
   shortcuts: {
@@ -13,7 +15,7 @@ export interface CuaKillSwitchControllerDeps {
   cursor: () => CuaPoint
   apply: (action: CuaSafetyAction) => void
   notify: (action: 'pause' | 'stop') => void
-  onAgentPointer?: (point: CuaPoint | null) => void
+  onAgentPointer?: (point: AgentPointer | null) => void
   now?: () => number
 }
 
@@ -25,7 +27,7 @@ export class CuaKillSwitchController {
   private expectedMotion: { point: CuaPoint | null; expiresAt: number } | null = null
   private localReceipt = 0
   private lastPointerSeq: string | null = null
-  private pendingOpaquePointer: { clicking: boolean } | null = null
+  private pendingOpaquePointer: Omit<AgentPointer, 'x' | 'y'> | null = null
   private lastCursor: CuaPoint | null = null
   private readonly now: () => number
 
@@ -133,6 +135,10 @@ export class CuaKillSwitchController {
         const seq = typeof value?.seq === 'string' && value.seq ? value.seq : String(expiresAt)
         if (seq !== this.lastPointerSeq) {
           this.lastPointerSeq = seq
+          const visual = value.visual_expires_at
+          const visualExpiresAt = Number.isFinite(visual) && visual > now && visual <= now + 2500 ? visual : undefined
+          const marker = visualExpiresAt === undefined
+            ? { clicking: value.clicking === true } : { clicking: value.clicking === true, visualExpiresAt }
           if (
             typeof value?.x === 'number' &&
             Number.isFinite(value.x) &&
@@ -141,12 +147,12 @@ export class CuaKillSwitchController {
           ) {
             this.pendingOpaquePointer = null
             this.deps.onAgentPointer?.({
-              clicking: value.clicking === true,
+              ...marker,
               x: value.x,
               y: value.y
             })
           } else {
-            this.pendingOpaquePointer = { clicking: value?.clicking === true }
+            this.pendingOpaquePointer = marker
           }
         }
       }
@@ -175,7 +181,7 @@ export class CuaKillSwitchController {
       if (this.pendingOpaquePointer) {
         const pending = this.pendingOpaquePointer
         this.pendingOpaquePointer = null
-        this.deps.onAgentPointer?.({ clicking: pending.clicking, x: point.x, y: point.y })
+        this.deps.onAgentPointer?.({ ...pending, x: point.x, y: point.y })
       }
     }
     const result = this.machine.recordUserMouseMove(point, { synthetic: Boolean(synthetic) })

@@ -1337,6 +1337,18 @@ export const en: Translations = {
       contextChanged: 'The current draft changed during capture. The screenshot was not attached or sent.'
     },
     orbit: {
+      ambientVision: {
+        title: 'Ambient Vision',
+        buffer: 'RAM Screen Buffer',
+        continuous: 'Continuous Vision Model',
+        endpoint: 'Endpoint URL',
+        model: 'Model Name',
+        interval: 'Interval (s)',
+        apply: 'Apply',
+        idle: 'Idle',
+        paused: 'Paused',
+        watching: (frames, notes) => `Watching · ${frames} frames · ${notes} notes`
+      },
       title: 'Hermes Orbit',
       shortcuts: 'Shortcuts',
       openShortcut: 'Open Orbit / Point and Chat',

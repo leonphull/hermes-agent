@@ -16,6 +16,7 @@ export function fakeSharedMic(overrides: Partial<SharedMic> = {}) {
     echoCancellation: true,
     failed: false,
     audioTimeMs: () => 0,
+    getAnalyser: () => null,
     onLevel: (listener: MicLevelListener) => (levels.add(listener), () => void levels.delete(listener)),
     onPcm: (listener: (chunk: ArrayBuffer) => void) => (pcm.add(listener), () => void pcm.delete(listener)),
     onFailure: (listener: () => void) => (failures.add(listener), () => void failures.delete(listener)),

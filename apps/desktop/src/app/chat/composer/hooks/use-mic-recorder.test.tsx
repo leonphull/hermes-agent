@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { $orbitMicSensitivity, orbitMicThresholdMultiplier } from '@/app/hud/orbit-prefs'
 import { createSharedMic } from '@/lib/voice-shared-mic'
 
+import { createOrbitSpectralVad } from './orbit-vad'
 import { type MicRecorderErrorCopy, type MicRecording, useMicRecorder } from './use-mic-recorder'
 
 const meter = vi.hoisted(() => ({
@@ -70,6 +71,15 @@ class FakeAudioContext extends EventTarget {
   static throwOnConstruct = false
   state: AudioContextState = 'running'
   currentTime = 40
+  sampleRate = 48_000
+  spectrum = new Uint8Array(512)
+
+  createAnalyser() {
+    return {
+      frequencyBinCount: this.spectrum.length,
+      getByteFrequencyData: (bins: Uint8Array) => bins.set(this.spectrum)
+    }
+  }
   closing = deferred()
 
   constructor() {
@@ -533,6 +543,30 @@ describe('a capture the OS ends under a take', () => {
     // The waiting stop took the take: no separate "capture ended" notice.
     await flush()
     expect(onCaptureEnded).not.toHaveBeenCalled()
+  })
+
+  it('uses the shared mic spectrum, not RMS, to open an Orbit take', async () => {
+    const { stream } = endableStream()
+    const mic = await createSharedMic(stream, { uncancelled: Promise.resolve(null), voiceAudible: () => false })
+    const { result } = renderHook(() => useMicRecorder(copy))
+    const onSpeechStart = vi.fn()
+    const onSilence = vi.fn()
+    await act(async () => result.current.handle.start({
+      mic, orbitVad: createOrbitSpectralVad, onSpeechStart, onSilence, silenceLevel: 0.075, silenceMs: 200
+    }))
+    const context = FakeAudioContext.instances[0]
+    try {
+      context.spectrum[3] = 220
+      act(() => { for (let ms = 40_000; ms <= 40_200; ms += 20) {meter.onLevel?.(0.9, ms)} })
+      expect(onSpeechStart).not.toHaveBeenCalled()
+      context.spectrum[18] = 235
+      context.spectrum[33] = 225
+      act(() => { for (let ms = 40_220; ms <= 40_380; ms += 20) {meter.onLevel?.(0.02, ms)} })
+      expect(onSpeechStart).toHaveBeenCalledOnce()
+      await act(async () => { expect((await result.current.handle.stop())?.heardSpeech).toBe(true) })
+    } finally {
+      mic.release()
+    }
   })
 
   it('reads a shared conversation mic whose capture ended as failed, so the next take reopens the device', async () => {

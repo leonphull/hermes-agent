@@ -1150,6 +1150,18 @@ export const ruOverrides = {
       contextChanged: 'Текущий черновик изменился во время съёмки. Снимок не прикреплён и не отправлен.'
     },
     orbit: {
+      ambientVision: {
+        title: 'Фоновое зрение',
+        buffer: 'Буфер снимков в ОЗУ',
+        continuous: 'Непрерывная модель зрения',
+        endpoint: 'URL сервиса',
+        model: 'Имя модели',
+        interval: 'Интервал (с)',
+        apply: 'Применить',
+        idle: 'Неактивно',
+        paused: 'Приостановлено',
+        watching: (frames, notes) => `Наблюдение · кадров: ${frames} · заметок: ${notes}`
+      },
       title: 'Hermes Orbit',
       shortcuts: 'Сочетания клавиш',
       openShortcut: 'Открыть Orbit / Навести и спросить',

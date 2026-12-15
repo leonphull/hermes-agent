@@ -1134,6 +1134,18 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       contextChanged: string
     }
     orbit: {
+      ambientVision: {
+        title: string
+        buffer: string
+        continuous: string
+        endpoint: string
+        model: string
+        interval: string
+        apply: string
+        idle: string
+        paused: string
+        watching: (frames: number, notes: number) => string
+      }
       title: string
       shortcuts: string
       openShortcut: string

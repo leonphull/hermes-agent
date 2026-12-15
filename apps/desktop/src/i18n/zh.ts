@@ -1468,6 +1468,18 @@ export const zhOverrides = {
       contextChanged: '截图期间当前草稿发生了变化。截图未附加或发送。'
     },
     orbit: {
+      ambientVision: {
+        title: '环境视觉',
+        buffer: '屏幕内存缓冲区',
+        continuous: '持续视觉模型',
+        endpoint: '端点 URL',
+        model: '模型名称',
+        interval: '间隔（秒）',
+        apply: '应用',
+        idle: '空闲',
+        paused: '已暂停',
+        watching: (frames, notes) => `监看中 · ${frames} 帧 · ${notes} 条记录`
+      },
       title: 'Hermes Orbit',
       shortcuts: '快捷键',
       openShortcut: '打开 Orbit / 指点聊天',

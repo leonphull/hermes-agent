@@ -1172,6 +1172,18 @@ export const jaOverrides = {
       contextChanged: '撮影中に現在の下書きが変わりました。画像は添付も送信もされていません。'
     },
     orbit: {
+      ambientVision: {
+        title: 'アンビエントビジョン',
+        buffer: '画面のRAMバッファー',
+        continuous: '常時ビジョンモデル',
+        endpoint: 'エンドポイントURL',
+        model: 'モデル名',
+        interval: '間隔（秒）',
+        apply: '適用',
+        idle: '待機中',
+        paused: '一時停止中',
+        watching: (frames, notes) => `監視中 · 画像 ${frames} 件 · メモ ${notes} 件`
+      },
       title: 'Hermes Orbit',
       shortcuts: 'ショートカット',
       openShortcut: 'Orbit / ポイント＆チャットを開く',

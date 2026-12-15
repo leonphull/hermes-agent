@@ -3,8 +3,10 @@ import * as path from 'node:path'
 
 import { app, type BrowserWindow, desktopCapturer, globalShortcut, ipcMain, nativeImage, shell, systemPreferences } from 'electron'
 
+import type { AgentPointer } from './cua-killswitch/controller'
 import { errorMessage } from './hardening'
 import { linuxOzoneBackend } from './hud-windowing'
+import { createOrbitVisionHost } from './orbit-vision-ipc'
 import {
   CURSOR_SPEED_MS,
   highlightOverlayBounds,
@@ -185,6 +187,12 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
         win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
     )
 
+  const fencePath = path.join(hermesHome, 'cua-killswitch.json')
+  const vision = createOrbitVisionHost({
+    configPath: path.join(app.getPath('userData'), 'orbit-vision.json'), platform, fencePath,
+    isAllowedSender: event => event.sender === options.getMainWindow()?.webContents && isPointAndChatSender(event)
+  })
+
   const annotations = createAnnotationOverlay({
     platform,
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-annotation-preload.js'),
@@ -313,6 +321,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
 
   function registerIpc() {
     registerPermissionIpc()
+    vision.registerIpc()
     ipcMain.handle('hermes:point-and-chat:settings:get', event => {
       if (!isPointAndChatSender(event)) {
         throw new Error('Untrusted Point and Chat sender')
@@ -340,6 +349,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
       fs.writeFileSync(configPath, JSON.stringify(next, null, 2), 'utf8')
       cursorSpeed = next.cursorSpeed
       if (alwaysOnActive(next) !== alwaysOnActive(current)) {
+        vision.setOrbitActive(alwaysOnActive(next))
         options.onAlwaysOnChanged?.(alwaysOnActive(next))
       }
       return next.enabled === current.enabled && next.shortcut === current.shortcut
@@ -373,12 +383,15 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     annotations.registerIpc()
   }
 
-  function emitAgentCursor(point: { x: number; y: number; clicking?: boolean } | null) {
+  function emitAgentCursor(point: AgentPointer | null) {
     if (!point) {
       lastAgentCursor = null
+      vision.checkGate()
       annotations.setCursor(null)
       return
     }
+    const ttl = point.visualExpiresAt === undefined ? undefined : Math.floor(point.visualExpiresAt - Date.now())
+    if (ttl !== undefined && (ttl < 250 || ttl > 2500)) {return}
     const fromX = lastAgentCursor?.x ?? point.x
     const fromY = lastAgentCursor?.y ?? point.y
     lastAgentCursor = { x: point.x, y: point.y }
@@ -389,7 +402,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
       fromX,
       fromY,
       clicking: point.clicking === true
-    })
+    }, ttl)
   }
 
   function watchBrowserPointer() {
@@ -399,28 +412,29 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     let lastSeq: string | undefined
     try {
       browserPointerWatch = fs.watch(hermesHome, { persistent: false }, (_event, file) => {
+        if (file === 'cua-killswitch.json') {vision.checkGate()}
         if (file !== 'browser-pointer.json' || !readSettings().enabled) {
           return
         }
         try {
-          const fencePath = path.join(hermesHome, 'cua-killswitch.json')
           if (fs.existsSync(fencePath) && JSON.parse(fs.readFileSync(fencePath, 'utf8')).state !== 'active') {
             return
           }
-          const { seq, expiresAt, x, y, clicking } = JSON.parse(fs.readFileSync(path.join(hermesHome, file), 'utf8'))
+          const { seq, expiresAt, visual_expires_at: visualExpiresAt, x, y, clicking } =
+            JSON.parse(fs.readFileSync(path.join(hermesHome, file), 'utf8'))
           const now = Date.now()
+          const expiry = visualExpiresAt ?? expiresAt
+          const ceiling = visualExpiresAt === undefined ? 250 : 2500
           if (
             typeof seq === 'string' &&
             seq &&
             seq !== lastSeq &&
-            typeof expiresAt === 'number' &&
-            expiresAt > now &&
-            expiresAt <= now + 250 &&
+            typeof expiry === 'number' && expiry > now && expiry <= now + ceiling &&
             Number.isFinite(x) &&
             Number.isFinite(y)
           ) {
             lastSeq = seq
-            emitAgentCursor({ x, y, clicking: clicking === true })
+            emitAgentCursor({ x, y, clicking: clicking === true, visualExpiresAt })
           }
         } catch {
           // Browser markers are cosmetic. The session and actual pointer are unaffected.
@@ -443,6 +457,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     dispose() {
       browserPointerWatch?.close()
       browserPointerWatch = undefined
+      vision.dispose()
       shortcut.dispose()
       picker.cancel()
       annotations.dispose()
@@ -458,6 +473,8 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
       const settings = readSettings()
       applySettings(settings)
       watchBrowserPointer()
+      vision.bindPower()
+      vision.setOrbitActive(alwaysOnActive(settings))
       options.onAlwaysOnChanged?.(alwaysOnActive(settings))
     },
     showHighlight(win: BrowserWindow) {

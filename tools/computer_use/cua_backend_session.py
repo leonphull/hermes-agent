@@ -481,6 +481,7 @@ class _CuaDriverSession:
                 x=px if (screen_global and isinstance(px, (int, float))) else None,
                 y=py if (screen_global and isinstance(py, (int, float))) else None,
                 clicking=name in {"click", "double_click"},
+                action_label="scrolling" if name == "scroll" else None,
             )
         return await self._run_guarded_input(session, name, args, started)
 

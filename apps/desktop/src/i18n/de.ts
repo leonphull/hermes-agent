@@ -1762,6 +1762,18 @@ export const deOverrides = {
         'Der aktuelle Entwurf hat sich während der Aufnahme geändert. Der Screenshot wurde weder angehängt noch gesendet.'
     },
     orbit: {
+      ambientVision: {
+        title: 'Ambient Vision',
+        buffer: 'Bildschirmpuffer im RAM',
+        continuous: 'Kontinuierliches Bildmodell',
+        endpoint: 'Endpunkt-URL',
+        model: 'Modellname',
+        interval: 'Intervall (s)',
+        apply: 'Übernehmen',
+        idle: 'Inaktiv',
+        paused: 'Pausiert',
+        watching: (frames, notes) => `Aktiv · ${frames} Bilder · ${notes} Notizen`
+      },
       title: 'Hermes Orbit',
       shortcuts: 'Tastenkürzel',
       openShortcut: 'Orbit / Zeigen und Chat öffnen',
