@@ -13,6 +13,7 @@ import { isVoiceStopCommand } from '@/lib/voice-stop-word'
 import { beginVoiceTurnTiming, markVoiceTiming, type VoiceTurnTiming } from '@/lib/voice-timing'
 import { startUtteranceStream, type UtteranceStream } from '@/lib/voice-utterance-stream'
 import { $voiceEndpointMaxMs, $voiceEndpointMs, $voiceSilenceMs, $voiceSilenceOverrideMs } from '@/store/voice-prefs'
+import type { VoicePrompt } from '@/store/voice-prompts'
 
 import { type MicRecorderErrorCopy, openSharedMic } from './use-mic-recorder'
 
@@ -40,7 +41,7 @@ export interface ConversationListener {
   ensureMic: (copy: MicRecorderErrorCopy, isCurrent: () => boolean) => Promise<SharedMic>
   currentMic: () => null | SharedMic
   releaseMic: () => void
-  beginTake: (owner: ResolvedOwner) => ListenTake
+  beginTake: (owner: ResolvedOwner, silencePauseMs?: () => number) => ListenTake
 }
 
 function legacyHold(): number {
@@ -104,10 +105,10 @@ export function createConversationListener(voiceAudible: () => boolean): Convers
       .catch(() => undefined)
   }
 
-  const beginTake = (owner: ResolvedOwner): ListenTake => {
+  const beginTake: ConversationListener['beginTake'] = (owner, silencePauseMs) => {
     const timing = beginVoiceTurnTiming()
     let stream: null | UtteranceStream = null
-    let lastHold = legacyHold()
+    let lastHold = silencePauseMs?.() ?? legacyHold()
     let done = false
     const token = {}
 
@@ -124,7 +125,7 @@ export function createConversationListener(voiceAudible: () => boolean): Convers
     const holdMs = () => {
       // Preview words lag the audio: they must not end a turn on their own, so the hold stays the
       // silence timer a take without live STT uses.
-      lastHold =
+      lastHold = silencePauseMs?.() ?? (
         stream && !stream.preview
           ? endpointHoldMs(stream.partial(), {
             endpointMaxMs: $voiceEndpointMaxMs.get(),
@@ -133,6 +134,7 @@ export function createConversationListener(voiceAudible: () => boolean): Convers
             isStopPhrase: isVoiceStopCommand
           })
         : legacyHold()
+      )
 
       return lastHold
     }
@@ -204,6 +206,51 @@ export function createConversationListener(voiceAudible: () => boolean): Convers
     probeStreaming,
     releaseMic
   }
+}
+
+export interface HandsFreeVoiceIngress {
+  admitFinal: (text: string, awaitingConfirmation: boolean) => string | Promise<string>
+  runLocalCommand: (text: string) => boolean | Promise<boolean>
+  silencePauseMs: () => number
+  speaks: () => boolean
+}
+
+/** A final take can go stale while classifying or executing a local command. */
+export async function prepareVoiceFinal(
+  raw: string,
+  live: () => boolean,
+  echo: () => boolean,
+  handsFree?: HandsFreeVoiceIngress,
+  askedPromptKey?: () => string | undefined
+): Promise<null | string> {
+  if (!raw || echo()) {
+    return ''
+  }
+  if (!handsFree) {
+    return live() ? raw : null
+  }
+  const prompt = askedPromptKey?.()
+  const admission = handsFree.admitFinal(raw, Boolean(prompt))
+  const text = typeof admission === 'string' ? admission : await admission
+  if (!live()) {
+    return null
+  }
+  if (!text || prompt !== askedPromptKey?.()) {
+    return ''
+  }
+  const local = handsFree.runLocalCommand(text)
+  const consumed = typeof local === 'boolean' ? local : await local
+  return !live() ? null : consumed ? '' : text
+}
+
+export function voiceApprovalReply(prompt: VoicePrompt, transcript: string, handsFree?: HandsFreeVoiceIngress): string {
+  if (!handsFree || prompt.kind !== 'approval') {
+    return transcript
+  }
+  if (/^(?:ja|bestätigen|okay mach)[.!]*$/iu.test(transcript)) {
+    return 'yes'
+  }
+  return /^(?:nein|abbrechen)[.!]*$/iu.test(transcript) ? 'no' : transcript
 }
 
 export interface TranscribeTakeOptions {

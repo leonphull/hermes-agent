@@ -5,6 +5,14 @@ import { playSpeechText, stopVoicePlayback } from '@/lib/voice-playback'
 
 import { decideHudVoiceSteer, type HudVoiceSteerDecision, type TranscriptEvent } from './voice-steer'
 
+export type OrbitSpeedMode = 'deliberate' | 'balanced' | 'fast' | 'ultrafast'
+
+const VOICE_PAUSE_MS: Record<OrbitSpeedMode, number> = { deliberate: 450, balanced: 360, fast: 260, ultrafast: 260 }
+
+export function resolveVoiceSilencePauseMs(mode: OrbitSpeedMode = 'balanced'): number {
+  return VOICE_PAUSE_MS[mode]
+}
+
 export type HudVoicePhase = 'idle' | 'listening' | 'speaking' | 'thinking'
 
 export type HudDisplayCardKind = 'draft' | 'question' | 'summary'
@@ -26,6 +34,7 @@ export interface ResolvedSttRoute {
 
 export interface FastVoicePipelineConfig {
   owner?: OwnerScope
+  speedMode?: () => OrbitSpeedMode
   /** Shortest sentence emitted on its own; defaults to Hermes's sentence chunker threshold. */
   minSentenceChars?: null | number
   /** Allow the first chunk to cut on a clause boundary for even faster time-to-first-audio. */
@@ -33,6 +42,8 @@ export interface FastVoicePipelineConfig {
 }
 
 export interface FastVoicePipelineDeps {
+  /** Optional admission runs before playback, actions or model dispatch. */
+  admitFinal?: (event: TranscriptEvent) => string | Promise<string>
   /** Probe Hermes's existing STT/TTS config (e.g. local Spark Whisper or gateway relay). */
   fetchVoiceConfig?: (owner?: OwnerScope) => Promise<null | VoiceClientConfig>
   /** Dispatch a finalized utterance to the active Frontier model session (or `session.redirect`). */
@@ -56,6 +67,7 @@ export interface FastVoicePipelineState {
 }
 
 export interface FastVoicePipeline {
+  silencePauseMs: () => number
   resolveSttRoute: (owner?: OwnerScope) => Promise<ResolvedSttRoute>
   transcribe: (audio: Blob, relay: () => Promise<string>, owner?: OwnerScope) => Promise<string>
   startListening: () => void
@@ -286,6 +298,8 @@ export function createFastVoicePipeline(
   }
 
   return {
+    silencePauseMs: () => resolveVoiceSilencePauseMs(config.speedMode?.()),
+
     async resolveSttRoute(owner?: OwnerScope): Promise<ResolvedSttRoute> {
       return (await resolveStt(owner)).route
     },
@@ -307,14 +321,25 @@ export function createFastVoicePipeline(
       if (gate.route === 'ignore-partial' || gate.route === 'ignore-empty') {
         return gate
       }
+      const beforeAdmission = generation
+      let text: string
+      try {
+        const admission = deps.admitFinal?.(event) ?? gate.text
+        text = typeof admission === 'string' ? admission : await admission
+      } catch {
+        return { ...gate, route: 'ignore-ambient', text: '' }
+      }
+      if (!text.trim() || beforeAdmission !== generation) {
+        return { ...gate, route: 'ignore-ambient', text: '' }
+      }
       bargeIn('speech')
       const ownGeneration = generation
       // Transcription is done. Returning the recorder to idle is not a cancel.
       setPhase('thinking')
 
       try {
-        const decision = await deps.dispatchUtterance(event)
-        if (ownGeneration === generation && (decision.route === 'ignore-empty' || decision.route === 'ignore-partial')) {
+        const decision = await deps.dispatchUtterance({ ...event, text })
+        if (ownGeneration === generation && (decision.route.startsWith('ignore-') || decision.route === 'local-command')) {
           setPhase('idle')
         }
         return decision

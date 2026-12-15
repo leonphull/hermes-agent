@@ -5,12 +5,14 @@ import { knownOwnerForSession } from '@/store/session-states'
 
 export type HudVoiceModality = 'voice' | 'text'
 
-export type HudSteerRoute = 'ignore-empty' | 'ignore-partial' | 'prompt.submit' | 'session.redirect'
+export type HudSteerRoute = 'ignore-empty' | 'ignore-partial' | 'ignore-ambient' | 'local-command' | 'prompt.submit' | 'session.redirect'
 
 export interface TranscriptEvent {
   text: string
   /** Hard safety gate: only finalized end-of-turn utterances may dispatch or steer. */
   isFinal: boolean
+  /** An ungated hands-free final. Omitted for explicit input or an admitted recorder final. */
+  alwaysOn?: boolean
   confidence?: number
   source?: 'manual' | 'stt-stream' | 'whisper-clip'
 }
@@ -18,6 +20,7 @@ export interface TranscriptEvent {
 export interface HudVoiceSteerDecision {
   route: HudSteerRoute
   text: string
+  status?: string
   modality: HudVoiceModality
   /** True when a mid-action redirect supersedes any unexecuted queued actions. */
   discardedQueuedActions: boolean

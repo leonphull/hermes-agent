@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { VoiceClientConfig } from '@/lib/voice-client-direct'
 
-import { createFastVoicePipeline, extractSpeakableSentences } from './fast-voice-pipeline'
+import { createFastVoicePipeline, extractSpeakableSentences, type OrbitSpeedMode, resolveVoiceSilencePauseMs } from './fast-voice-pipeline'
 import { createHudVoiceSteerController } from './voice-steer'
 
 describe('Fonio-speed HUD voice pipeline', () => {
@@ -234,5 +234,49 @@ describe('Fonio-speed HUD voice pipeline', () => {
 
     const flushed = extractSpeakableSentences('Here is code.\n```ts\nconst x = 1.\n```', true)
     expect(flushed.sentences).toEqual(['Here is code.'])
+  })
+})
+
+describe('Orbit endpointing and transcript admission', () => {
+  it.each([['deliberate', 450], ['balanced', 360], ['fast', 260], ['ultrafast', 260]] as const)(
+    'holds %s for %d ms', (mode, ms) => expect(resolveVoiceSilencePauseMs(mode)).toBe(ms)
+  )
+
+  it('updates the live hold when the local speed setting changes', () => {
+    let mode: OrbitSpeedMode = 'balanced'
+    const pipeline = createFastVoicePipeline({ dispatchUtterance: vi.fn() }, { speedMode: () => mode })
+    expect(resolveVoiceSilencePauseMs()).toBe(360)
+    expect(pipeline.silencePauseMs()).toBe(360)
+    mode = 'fast'
+    expect(pipeline.silencePauseMs()).toBe(260)
+  })
+
+  it('never classifies, barges in, dispatches, or acts on a partial command', async () => {
+    const admitFinal = vi.fn()
+    const dispatchUtterance = vi.fn()
+    const stopSpeech = vi.fn()
+    const pipeline = createFastVoicePipeline({ admitFinal, dispatchUtterance, stopSpeech })
+    const result = await pipeline.pushTranscript({ text: 'Hey Orbit, stop', isFinal: false, alwaysOn: true })
+    expect(result.route).toBe('ignore-partial')
+    expect(admitFinal).not.toHaveBeenCalled()
+    expect(dispatchUtterance).not.toHaveBeenCalled()
+    expect(stopSpeech).not.toHaveBeenCalled()
+  })
+
+  it('drops pending classification after Escape and fails closed on classifier errors', async () => {
+    let accept!: (text: string) => void
+    const admitFinal = vi.fn(() => new Promise<string>(resolve => { accept = resolve }))
+    const dispatchUtterance = vi.fn()
+    const stopSpeech = vi.fn()
+    const pipeline = createFastVoicePipeline({ admitFinal, dispatchUtterance, stopSpeech })
+    const event = { text: 'check it', isFinal: true, alwaysOn: true }
+    const pending = pipeline.pushTranscript(event)
+    pipeline.bargeIn('escape')
+    accept('check it')
+    expect((await pending).route).toBe('ignore-ambient')
+    admitFinal.mockRejectedValueOnce(new Error('offline'))
+    expect((await pipeline.pushTranscript(event)).route).toBe('ignore-ambient')
+    expect(dispatchUtterance).not.toHaveBeenCalled()
+    expect(stopSpeech).toHaveBeenCalledOnce()
   })
 })

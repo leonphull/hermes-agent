@@ -1,6 +1,8 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { evaluateOrbitAddressing } from '@/app/hud/orbit-addressing-gate'
+import { parseOrbitCommand } from '@/app/hud/orbit-commands'
 import type { SharedMic } from '@/lib/voice-shared-mic'
 import { recentVoiceTurnTimings } from '@/lib/voice-timing'
 import { $autoSpeakReplies } from '@/store/voice-prefs'
@@ -90,7 +92,10 @@ function lastStartOptions(): MicRecorderOptions {
   return micHandle.start.mock.calls.at(-1)?.[0] as MicRecorderOptions
 }
 
-function renderConversation(onTranscribeAudio = vi.fn(async () => 'from the clip')) {
+function renderConversation(
+  onTranscribeAudio = vi.fn(async () => 'from the clip'),
+  options: Partial<Parameters<typeof useVoiceConversation>[0]> = {}
+) {
   const onSubmit = vi.fn()
 
   const hook = renderHook(() =>
@@ -100,7 +105,8 @@ function renderConversation(onTranscribeAudio = vi.fn(async () => 'from the clip
       enabled: true,
       onSubmit,
       onTranscribeAudio,
-      pendingResponse: () => null
+      pendingResponse: () => null,
+      ...options
     })
   )
 
@@ -283,5 +289,43 @@ describe('useVoiceConversation listening', () => {
     await waitFor(() => expect(onSubmit).toHaveBeenCalledWith('from the clip'))
     expect(live.sessions).toHaveLength(0)
     expect(lastStartOptions().silenceMs).toBeTypeOf('function')
+  })
+})
+
+describe.each([true, false])('HUD hands-free recorder (streaming: %s)', streaming => {
+  afterEach(cleanup)
+
+  it('uses the HUD hold, ignores ambient finals, consumes a command, and submits the next addressed request', async () => {
+    live.sessions.length = 0
+    live.config = { stt: { mode: 'relay', streaming_conversation: streaming }, tts: { mode: 'relay' } }
+    let final = 'They were talking in the hallway.'
+    live.final = async () => final
+    const onTranscribeAudio = vi.fn(async () => final)
+    const onUserSpeech = vi.fn()
+    const admitted = vi.fn((text: string, awaitingConfirmation: boolean) =>
+      Promise.resolve(evaluateOrbitAddressing(text, { alwaysOn: true, awaitingConfirmation })).then(value => value.cleanedText))
+    const runLocalCommand = vi.fn((text: string) => Boolean(parseOrbitCommand(text)))
+    const { hook, onSubmit } = renderConversation(onTranscribeAudio, {
+      onUserSpeech,
+      handsFree: { admitFinal: admitted, runLocalCommand, silencePauseMs: () => 260, speaks: () => true }
+    })
+    await act(async () => { await hook.result.current.start() })
+    await waitFor(() => expect(hook.result.current.status).toBe('listening'))
+    expect((lastStartOptions().silenceMs as () => number)()).toBe(260)
+    await speakTurn('Hey Orbit, stop')
+    expect(admitted).toHaveBeenCalledExactlyOnceWith('They were talking in the hallway.', false)
+    expect(onUserSpeech).not.toHaveBeenCalled()
+    expect(runLocalCommand).not.toHaveBeenCalled()
+    expect(onSubmit).not.toHaveBeenCalled()
+    await waitFor(() => expect(hook.result.current.status).toBe('listening'))
+    final = 'Hey Hermes, pause'
+    await speakTurn()
+    expect(runLocalCommand).toHaveBeenCalledExactlyOnceWith('pause')
+    expect(onSubmit).not.toHaveBeenCalled()
+    await waitFor(() => expect(hook.result.current.status).toBe('listening'))
+    final = 'Hey Orbit, what time is it?'
+    await speakTurn()
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('what time is it?')
+    expect(onTranscribeAudio).toHaveBeenCalledTimes(streaming ? 0 : 3)
   })
 })

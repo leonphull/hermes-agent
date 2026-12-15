@@ -36,8 +36,11 @@ import { useVoiceAcknowledgement } from './use-voice-acknowledgement'
 import {
   type ConversationListener,
   createConversationListener,
+  type HandsFreeVoiceIngress,
   type ListenTake,
-  transcribeListenTake
+  prepareVoiceFinal,
+  transcribeListenTake,
+  voiceApprovalReply
 } from './voice-conversation-listener'
 import { owedNothing, submitSaid, userBeingHeard, waitsForUnheardAnswer } from './voice-conversation-owed'
 import {
@@ -55,6 +58,40 @@ function useConversationOwner() {
   return ownerRef
 }
 
+function useVoicePromptResponses(voicePrompts: VoicePrompts | undefined, handsFree: HandsFreeVoiceIngress | undefined) {
+  const voicePromptsRef = useRef(voicePrompts)
+  voicePromptsRef.current = voicePrompts
+  // The card asked aloud (its key): the next utterance answers it.
+  const askedPromptRef = useRef<null | string>(null)
+
+  const askedPromptKey = useCallback(() => {
+    const pending = voicePromptsRef.current?.pending()?.key
+    return pending === askedPromptRef.current ? pending : undefined
+  }, [])
+
+  /** The utterance answers the card asked aloud: true when it did (nothing else may use it). */
+  const answerAskedPrompt = useCallback(async (transcript: string): Promise<boolean> => {
+    const prompts = voicePromptsRef.current
+    const prompt = prompts?.pending() ?? null
+
+    if (!prompts || !prompt || prompt.key !== askedPromptRef.current) {
+      return false
+    }
+
+    return prompts.answer(prompt, voiceApprovalReply(prompt, transcript, handsFree)).catch(() => false)
+  }, [handsFree])
+  return { answerAskedPrompt, askedPromptKey, askedPromptRef, voicePromptsRef }
+}
+
+function cancelHudPlaybackForAcceptedVoice(handsFree: HandsFreeVoiceIngress | undefined, onUserSpeech?: () => void): void {
+  if (handsFree) {
+    // Ambient audio may trip the meter, but must not stop the reply before admission.
+    onUserSpeech?.()
+    markVoicePlaybackInterrupted()
+    stopVoicePlayback()
+  }
+}
+
 function ackSpeechDisabled(externalSpeech: boolean, conversation: Conversation | null): boolean {
   return externalSpeech || conversation?.speaks === false
 }
@@ -69,10 +106,11 @@ interface VoiceConversationOptions {
   busy: boolean
   enabled: boolean
   onFatalError?: () => void
-  /** Speech onset cancels an external HUD sentence stream before STT completes. */
+  /** HUD cancels its sentence stream only after admitting the final transcript. */
   onUserSpeech?: () => void
   /** Another surface owns reply audio; do not start a competing acknowledgement. */
   externalSpeech?: boolean
+  handsFree?: HandsFreeVoiceIngress
   /** Interrupt the in-flight agent turn (the same seam as the Stop button).
    *  Fired when the user speaks while the model is still generating. */
   onInterrupt?: () => Promise<void> | void
@@ -255,6 +293,7 @@ export function useVoiceConversation({
   onFatalError,
   onUserSpeech,
   externalSpeech = false,
+  handsFree,
   onInterrupt,
   onStopWord,
   onAside,
@@ -328,22 +367,7 @@ export function useVoiceConversation({
   const onSubmitRef = useRef(onSubmit)
   const onAsideRef = useRef(onAside)
   onAsideRef.current = onAside
-  const voicePromptsRef = useRef(voicePrompts)
-  voicePromptsRef.current = voicePrompts
-  // The card asked aloud (its key): the next utterance answers it.
-  const askedPromptRef = useRef<null | string>(null)
-
-  /** The utterance answers the card asked aloud: true when it did (nothing else may use it). */
-  const answerAskedPrompt = useCallback(async (transcript: string): Promise<boolean> => {
-    const prompts = voicePromptsRef.current
-    const prompt = prompts?.pending() ?? null
-
-    if (!prompts || !prompt || prompt.key !== askedPromptRef.current) {
-      return false
-    }
-
-    return prompts.answer(prompt, transcript).catch(() => false)
-  }, [])
+  const { answerAskedPrompt, askedPromptKey, askedPromptRef, voicePromptsRef } = useVoicePromptResponses(voicePrompts, handsFree)
   // The barge capture tripped while the turn was still running: its words go to that turn.
   const bargedMidTurnRef = useRef(false)
   const owedRef = useRef(owedNothing())
@@ -616,21 +640,19 @@ export function useVoiceConversation({
         }
 
         try {
-          const transcript = await transcribeTake(result.audio, take, conversation, live)
+          const raw = await transcribeTake(result.audio, take, conversation, live)
 
-          if (transcript === null) {
+          if (raw === null) {
             return
           }
 
-          // Silence, or the reply's own tail heard by a take that opened right
-          // after it finished playing over speakers (same echo guard as a barge
-          // capture): re-listen instead of submitting.
-          if (!transcript || heardOwnReply(transcript, result, takeEndedAt)) {
-            resumeAfterEmptyTake(enabledRef.current)
-
+          const transcript = await prepareVoiceFinal(raw, live, () => heardOwnReply(raw, result, takeEndedAt), handsFree, askedPromptKey)
+          if (!transcript) {
+            if (transcript === '') {
+              resumeAfterEmptyTake(enabledRef.current)
+            }
             return
           }
-
           if (consumeStopPhrase(transcript)) {
             return
           }
@@ -688,10 +710,12 @@ export function useVoiceConversation({
     [
       ackGate,
       answerAskedPrompt,
+      askedPromptKey,
       consumePendingResponse,
       consumeStopPhrase,
       externalSpeech,
       handle,
+      handsFree,
       meterGaveUp,
       onSubmit,
       onTranscribeAudio,
@@ -752,7 +776,7 @@ export function useVoiceConversation({
         return
       }
 
-      take = listener.beginTake(conversation.owner)
+      take = listener.beginTake(conversation.owner, handsFree?.silencePauseMs)
       takeRef.current = take
       // VAD tuning mirrors `speech.voice.mode` defaults so the browser loop matches the CLI.
       // The hold is the take's: adaptive on the live transcript while STT streams, else
@@ -764,7 +788,9 @@ export function useVoiceConversation({
         silenceMs: take.holdMs,
         idleSilenceMs: stopPendingRef.current ? STOP_FOLLOW_UP_MS : IDLE_LISTEN_MS,
         onSpeechStart: () => {
-          onUserSpeech?.()
+          if (!handsFree) {
+            onUserSpeech?.()
+          }
           take?.speechStarted()
         },
         onPcm: take.pushPcm,
@@ -823,7 +849,7 @@ export function useVoiceConversation({
       setStatus('idle')
       onFatalError?.()
     }
-  }, [handle, handleTurn, listener, onFatalError, onUserSpeech, pauseWakeBeforeFirstOpen, voiceCopy])
+  }, [handle, handleTurn, handsFree, listener, onFatalError, onUserSpeech, pauseWakeBeforeFirstOpen, voiceCopy])
 
   const settleAfterSpeech = useCallback(
     (barged: boolean, stoppedDuringSetup = false) => {
@@ -920,11 +946,8 @@ export function useVoiceConversation({
       bargeEchoTextRef.current = ''
 
       const resumeListening = () => {
-        if (enabledRef.current && !mutedRef.current) {
-          pendingStartRef.current = true
-        }
-
-        setStatus('idle')
+        pendingStartRef.current = enabledRef.current && !mutedRef.current
+        setStatus(handsFree && busyRef.current ? 'thinking' : 'idle')
       }
 
       if (!conversation || !live()) {
@@ -953,17 +976,21 @@ export function useVoiceConversation({
         // Same readiness barrier as handleTurn (inside transcribeTake): the
         // barge capture transcribes with the warm-up issued when this
         // conversation last started listening.
-        const transcript = await transcribeTake(audio, take, conversation, live)
+        const raw = await transcribeTake(audio, take, conversation, live)
 
-        if (transcript === null) {
+        if (raw === null) {
           return
         }
 
+        const transcript = await prepareVoiceFinal(raw, live, () => isTtsEcho(raw, echoSource), handsFree, askedPromptKey)
         if (!transcript) {
-          resumeListening()
-
+          if (transcript === '') {
+            takeVoicePlaybackInterrupted()
+            resumeListening()
+          }
           return
         }
+        cancelHudPlaybackForAcceptedVoice(handsFree, onUserSpeech)
 
         const trippedMidTurn = bargedMidTurnRef.current
         const midTurn = trippedMidTurn && busyRef.current
@@ -985,18 +1012,6 @@ export function useVoiceConversation({
         // A spoken stop command while barging: playback was already cut at trip
         // time. It ends the conversation only if nothing follows.
         if (consumeStopPhrase(transcript)) {
-          return
-        }
-
-        // Fail-closed echo guard (speech/voice_mode_transcript.is_tts_echo):
-        // over speakers the reply bleeds into the mic and trips the playback-
-        // phase trigger. A transcript matching what was being spoken is
-        // Hermes hearing itself — treat it as silence: no submit, and clear
-        // the interruption latch so a later real turn isn't annotated.
-        if (isTtsEcho(transcript, echoSource)) {
-          takeVoicePlaybackInterrupted()
-          resumeListening()
-
           return
         }
 
@@ -1068,12 +1083,15 @@ export function useVoiceConversation({
     [
       ackGate,
       answerAskedPrompt,
+      askedPromptKey,
       consumePendingResponse,
       consumeStopPhrase,
       externalSpeech,
       focusInput,
+      handsFree,
       holdForAside,
       onTranscribeAudio,
+      onUserSpeech,
       parkText,
       pendingResponse,
       timing,
@@ -1114,11 +1132,13 @@ export function useVoiceConversation({
       thresholdMultiplier: $bargeInThresholdMultiplier.get(),
       // Tap the conversation's mic instead of opening a second capture stream.
       mic: listener.currentMic(),
-      silenceMs: () => bargeTakeRef.current?.holdMs() ?? $voiceSilenceMs.get(),
+      silenceMs: () => bargeTakeRef.current?.holdMs() ?? handsFree?.silencePauseMs() ?? $voiceSilenceMs.get(),
       // The mic heard the user over the reply: mute it now, ahead of the barge-in confirming.
       silencePlayback: silenced => silenceVoicePlayback(silenced),
       onSpeech: duringPlayback => {
-        onUserSpeech?.()
+        if (!handsFree) {
+          onUserSpeech?.()
+        }
         // Snapshot what the capture can hold before playback is cut: the text
         // audible within the recorder's pre-roll, which spans a gap between
         // sentences. Queued or failed text never played, so it is not echo.
@@ -1134,15 +1154,17 @@ export function useVoiceConversation({
         bargeCapturePendingRef.current = true
         bargedRef.current = true
         ackGate.stopWatching()
-        markVoicePlaybackInterrupted()
-        stopVoicePlayback()
+        if (!handsFree) {
+          markVoicePlaybackInterrupted()
+          stopVoicePlayback()
+        }
 
         // Stream the interruption from its onset (the shared mic's pre-roll
         // holds the words that tripped the monitor).
         const mic = listener.currentMic()
 
         if (conversation && mic && !bargeTakeRef.current) {
-          const take = listener.beginTake(conversation.owner)
+          const take = listener.beginTake(conversation.owner, handsFree?.silencePauseMs)
           bargeTakeRef.current = take
           take.speechStarted()
           stopBargePcmRef.current = mic.onPcm(take.pushPcm)
@@ -1162,7 +1184,7 @@ export function useVoiceConversation({
         void submitCapturedUtterance(audio, take)
       }
     })
-  }, [ackGate, listener, onUserSpeech, pendingResponse, submitCapturedUtterance])
+  }, [ackGate, handsFree, listener, onUserSpeech, pendingResponse, submitCapturedUtterance])
 
   // `voice.barge_in` flipping off MID-TURN disarms the live monitor too: the
   // gate above only covers creation, so a config refresh that says barge-in is
@@ -1650,7 +1672,7 @@ export function useVoiceConversation({
       const prompts = voicePromptsRef.current
       const prompt = prompts?.pending() ?? null
 
-      if (!prompts || !prompt || prompt.key === askedPromptRef.current || $voicePlayback.get().status === 'speaking') {
+      if (!prompts || !prompt || prompt.key === askedPromptRef.current || handsFree?.speaks() === false || $voicePlayback.get().status === 'speaking') {
         return
       }
 
@@ -1660,7 +1682,7 @@ export function useVoiceConversation({
     }, VOICE_PROMPT_POLL_MS)
 
     return () => window.clearInterval(timer)
-  }, [ackGate, enabled, muted, ownerRef])
+  }, [ackGate, askedPromptRef, enabled, handsFree, muted, ownerRef, voicePromptsRef])
 
   // An aside's follow-up turn (OwedVoiceSpeech.aside) started after the loop settled: await it.
   // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)

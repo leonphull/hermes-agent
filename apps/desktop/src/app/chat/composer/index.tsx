@@ -503,7 +503,14 @@ export function ChatBar({
   const activeQueueSessionKey = useComposerQueueScopeKey(queueSessionKey, sessionId, freshDraftKey)
   const hudInput = useHudInput({
     enabled: hudMode, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
-    onBargeIn: () => hudBargeInRef.current()
+    onBargeIn: () => hudBargeInRef.current(),
+    onStop: async (): Promise<boolean> => {
+      if (awaitingInput || sessionLoading) {
+        return false
+      }
+      await haltRun()
+      return true
+    }
   })
   const { submit: onSubmit, steer: onSteer } = hudInput
   const guidedChat = useSetupChatView()
@@ -1830,12 +1837,14 @@ export function ChatBar({
                 >
                   <HudComposerChrome
                     hudMode={hudMode}
+                    onDismissVoiceCard={hudPipeline.dismissDisplayCard}
                     onStopVoice={() => {
                       hudPipeline.bargeIn('escape')
                       resolveHudVoiceStop(voiceConversationActive, voiceStatus, endConversation, cancelDictation)?.()
                     }}
                     pointed={pointed}
                     voice={hudVoiceControls(voice, autoSpeak, composerControlsDisabled)}
+                    voiceCard={voice.hudVoiceCard}
                     voicePhase={hudVoicePhase}
                   />
                   {/* Contribution seams: banners above, a row below, inline

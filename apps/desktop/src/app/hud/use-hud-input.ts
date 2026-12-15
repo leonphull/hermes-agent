@@ -2,9 +2,12 @@ import { useCallback } from 'react'
 
 import type { BusyInputMode } from '@/store/busy-input-mode'
 import { clearQueuedPrompts } from '@/store/composer-queue'
+import { notify } from '@/store/notifications'
 
 import type { ChatBarProps } from '../chat/composer/types'
 
+import { executeOrbitCommand } from './orbit-command-actions'
+import { parseOrbitCommand } from './orbit-commands'
 import { createHudVoiceSteerController, type TranscriptEvent } from './voice-steer'
 
 export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): BusyInputMode | null {
@@ -12,7 +15,7 @@ export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): 
 }
 
 /** Each gesture captures its submit options; concurrent voice/text cannot exchange payloads. */
-export function useHudInput({ enabled, busy, sessionId, queueKey = sessionId, onSubmit, onSteer, onBargeIn }: {
+export function useHudInput({ enabled, busy, sessionId, queueKey = sessionId, onSubmit, onSteer, onBargeIn, onStop }: {
   enabled: boolean
   busy: boolean
   sessionId: ChatBarProps['sessionId']
@@ -20,8 +23,27 @@ export function useHudInput({ enabled, busy, sessionId, queueKey = sessionId, on
   onSubmit: ChatBarProps['onSubmit']
   onSteer: ChatBarProps['onSteer']
   onBargeIn?: () => void
+  onStop?: () => boolean | Promise<boolean>
 }) {
   const dispatch = useCallback(async (input: string | TranscriptEvent, options?: Parameters<ChatBarProps['onSubmit']>[1]) => {
+    const typed = typeof input === 'string'
+    const text = typed ? input : input.text
+    const command = enabled && (typed || input.isFinal === true) ? parseOrbitCommand(text) : null
+    if (command) {
+      if (typed && command.type === 'control' && command.action === 'stop') {
+        onBargeIn?.()
+      }
+      const receipt = await executeOrbitCommand(command, { busy, sessionId, onSubmit, onStop })
+      notify(receipt)
+      return {
+        accepted: !options?.attachments?.length,
+        decision: {
+          route: 'local-command' as const, text, status: receipt.message,
+          modality: typed ? 'text' as const : 'voice' as const, discardedQueuedActions: false
+        }
+      }
+    }
+
     let accepted: boolean | undefined
     const controller = createHudVoiceSteerController({
       isBusy: () => busy,
@@ -37,11 +59,11 @@ export function useHudInput({ enabled, busy, sessionId, queueKey = sessionId, on
       ? await controller.handleTypedInput(input)
       : await controller.handleTranscript(input)
     return { accepted: accepted ?? (decision.route === 'session.redirect'), decision }
-  }, [busy, onBargeIn, onSteer, onSubmit, queueKey, sessionId])
+  }, [busy, enabled, onBargeIn, onSteer, onStop, onSubmit, queueKey, sessionId])
 
   const submit = useCallback<ChatBarProps['onSubmit']>(async (text, options) => {
-    // The correction RPC carries text only; attachments need normal admission.
-    if (!enabled || options?.fromQueue || options?.attachments?.length) {
+    // Send attachments normally, but never send a local command (or clear its draft attachments).
+    if (!enabled || options?.fromQueue || (options?.attachments?.length && !parseOrbitCommand(text))) {
       return onSubmit(text, options)
     }
     return (await dispatch(text, options)).accepted

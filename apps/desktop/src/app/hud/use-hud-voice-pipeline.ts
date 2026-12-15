@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { translateNow } from '@/i18n'
 import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
@@ -7,10 +7,14 @@ import { sessionOwnerRouteFromScope } from '@/store/session-request-router'
 import { knownOwnerForSession } from '@/store/session-states'
 import { $autoSpeakReplies } from '@/store/voice-prefs'
 
+import type { HandsFreeVoiceIngress } from '../chat/composer/hooks/voice-conversation-listener'
 import { useComposerScope } from '../chat/composer/scope'
 import type { ChatBarProps } from '../chat/composer/types'
 
-import { createFastVoicePipeline, type FastVoicePipeline, type HudVoicePhase } from './fast-voice-pipeline'
+import { createFastVoicePipeline, type FastVoicePipeline, type HudDisplayCard, type HudVoicePhase } from './fast-voice-pipeline'
+import { evaluateOrbitAddressing, type OrbitAddressingOptions } from './orbit-addressing-gate'
+import { parseOrbitCommand } from './orbit-commands'
+import { $orbitClearCards, $orbitReplyMode, $orbitSpeechPaused, $orbitSpeedMode, orbitSpeaksReplies } from './orbit-prefs'
 import { deriveHudVoicePhase } from './voice-indicator'
 import type { HudVoiceSteerDecision, TranscriptEvent } from './voice-steer'
 
@@ -54,19 +58,48 @@ function adoptedStoredText(message: ChatMessage, previous?: ChatMessage): boolea
   })
 }
 
-export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, failureLabel, onTranscribeAudio }: {
+function updateSpeechCursor(pipeline: FastVoicePipeline, message: ChatMessage, text: string, cursor?: SpeechCursor): number | undefined {
+  const previous = cursor?.text ?? ''
+  let token = cursor?.token
+  if (adoptedStoredText(message, cursor?.message) || !text.startsWith(previous)) {
+    if (token !== undefined) {
+      pipeline.rebaseAssistantStream(text, token)
+    }
+  } else if (text.length > previous.length) {
+    token ??= pipeline.beginAssistantStream(previous)
+    pipeline.pushAssistantDelta(text.slice(previous.length), token)
+  }
+  return token
+}
+
+export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, failureLabel, onTranscribeAudio, addressingOptions }: {
   enabled: boolean
   sessionId: string | null | undefined
   callActive: boolean
   dispatch?: (event: TranscriptEvent) => Promise<HudVoiceSteerDecision>
   onTranscribeAudio: ChatBarProps['onTranscribeAudio']
   failureLabel: string
+  addressingOptions?: OrbitAddressingOptions
 }) {
   const { $messages } = useComposerScope()
   const [phase, setPhase] = useState<HudVoicePhase>('idle')
-  const latest = useRef({ dispatch, failureLabel })
-  latest.current = { dispatch, failureLabel }
+  const [card, setCard] = useState<HudDisplayCard | null>(null)
+  const addressing = useMemo(() => ({ sessionId, listening: callActive && enabled, lastTurn: -Infinity }), [sessionId, callActive, enabled])
+  const latest = useRef({ dispatch, failureLabel, addressingOptions, addressing })
+  latest.current = { dispatch, failureLabel, addressingOptions, addressing }
+  const admitFinal = useCallback((text: string, awaitingConfirmation = false): string | Promise<string> => {
+    const context = latest.current.addressing
+    const result = evaluateOrbitAddressing(text, {
+      alwaysOn: enabled,
+      awaitingConfirmation,
+      lastAgentTurnMs: performance.now() - context.lastTurn
+    }, latest.current.addressingOptions)
+    return 'cleanedText' in result
+      ? result.cleanedText
+      : result.then(decision => latest.current.addressing === context ? decision.cleanedText : '')
+  }, [enabled])
   const pipeline = useMemo(() => createFastVoicePipeline({
+    admitFinal: event => event.alwaysOn ? admitFinal(event.text) : event.text,
     dispatchUtterance: event => {
       if (!latest.current.dispatch) {
         throw new Error('HUD transcript dispatcher unavailable')
@@ -74,8 +107,9 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
       return latest.current.dispatch(event)
     },
     onPhaseChange: setPhase,
+    onDisplayCard: setCard,
     onError: error => notifyError(error, latest.current.failureLabel)
-  }, { owner: sessionOwnerRouteFromScope(knownOwnerForSession(sessionId)) }), [sessionId])
+  }, { owner: sessionOwnerRouteFromScope(knownOwnerForSession(sessionId)), speedMode: $orbitSpeedMode.get }), [admitFinal, sessionId])
 
   useEffect(() => {
     if (!enabled) {
@@ -104,9 +138,20 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
       }
     }
 
+    const speaks = () => orbitSpeaksReplies(callActive)
+    const onSpeechMode = () => {
+      if (!speaks()) {
+        pipeline.bargeIn('escape')
+      }
+      baseline()
+    }
+
     baseline()
+    const offClearCards = $orbitClearCards.listen(() => pipeline.dismissDisplayCard())
+    const offReplyMode = $orbitReplyMode.listen(onSpeechMode)
+    const offSpeechPaused = $orbitSpeechPaused.listen(onSpeechMode)
     const offAutoSpeak = $autoSpeakReplies.listen(autoSpeak => {
-      if (!callActive) {
+      if (!callActive && $orbitReplyMode.get() === null && !$orbitSpeechPaused.get()) {
         if (autoSpeak) {
           baseline()
         } else {
@@ -115,10 +160,6 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
       }
     })
     const offMessages = $messages.listen(messages => {
-      if (!callActive && !$autoSpeakReplies.get()) {
-        return
-      }
-
       for (const message of messages) {
         if (message.role !== 'assistant' || message.hidden || seen.has(message.id)) {
           continue
@@ -134,15 +175,9 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
         }
 
         const text = chatMessageText(message)
-        const previousText = cursor?.text ?? ''
-        let token = cursor?.token
-        if (adoptedStoredText(message, cursor?.message) || !text.startsWith(previousText)) {
-          if (token !== undefined) {
-            pipeline.rebaseAssistantStream(text, token)
-          }
-        } else if (text.length > previousText.length) {
-          token ??= pipeline.beginAssistantStream(previousText)
-          pipeline.pushAssistantDelta(text.slice(previousText.length), token)
+        const token = speaks() ? updateSpeechCursor(pipeline, message, text, cursor) : undefined
+        if (addressing.listening && !message.pending && text.trim() && !adoptedStoredText(message, cursor?.message)) {
+          addressing.lastTurn = performance.now()
         }
 
         if (message.pending) {
@@ -158,16 +193,28 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
     })
     return () => {
       offAutoSpeak()
+      offClearCards()
+      offReplyMode()
+      offSpeechPaused()
       offMessages()
       window.removeEventListener('input', onInput)
       window.removeEventListener('keydown', onKey)
       pipeline.bargeIn('escape')
+      pipeline.dismissDisplayCard()
     }
-  }, [$messages, callActive, enabled, pipeline])
+  }, [$messages, addressing, callActive, enabled, pipeline])
 
   const transcribe = enabled && onTranscribeAudio
     ? (audio: Blob, owner?: Parameters<NonNullable<ChatBarProps['onTranscribeAudio']>>[1]) =>
         pipeline.transcribe(audio, () => onTranscribeAudio(audio, owner), owner)
     : onTranscribeAudio
-  return { pipeline, phase, transcribe }
+  const handsFree = useMemo<HandsFreeVoiceIngress | undefined>(() => enabled ? {
+    admitFinal,
+    runLocalCommand: text => parseOrbitCommand(text)
+      ? pipeline.pushTranscript({ text, isFinal: true }).then(() => true)
+      : false,
+    silencePauseMs: pipeline.silencePauseMs,
+    speaks: () => orbitSpeaksReplies(true)
+  } : undefined, [admitFinal, enabled, pipeline])
+  return { admitFinal, card, handsFree, pipeline, phase, transcribe }
 }

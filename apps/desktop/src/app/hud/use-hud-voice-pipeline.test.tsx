@@ -16,6 +16,7 @@ vi.mock('@/store/notifications', () => ({ notifyError: mocks.error }))
 
 import { $autoSpeakReplies } from '@/store/voice-prefs'
 
+import { $orbitClearCards, $orbitReplyMode, $orbitSpeechPaused } from './orbit-prefs'
 import { useHudCapturePhase, useHudVoicePipeline } from './use-hud-voice-pipeline'
 
 const reply = (id: string, text: string, pending = true): ChatMessage => ({
@@ -37,6 +38,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   messages.set([])
   $autoSpeakReplies.set(false)
+  $orbitReplyMode.set(null)
+  $orbitSpeechPaused.set(false)
   mocks.speak.mockResolvedValue(undefined)
 })
 afterEach(cleanup)
@@ -166,5 +169,54 @@ describe('HUD production voice lifecycle seam', () => {
     expect(dispatch).not.toHaveBeenCalled()
     await act(async () => { await result.current.pipeline.pushTranscript({ isFinal: true, text: 'final' }) })
     expect(dispatch).toHaveBeenCalledWith({ isFinal: true, text: 'final' })
+  })
+})
+
+describe('HUD addressing and output', () => {
+  it('admits only a direct address, an active follow-up, or an expected confirmation', async () => {
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(10)
+    try {
+      const { result, rerender } = mount()
+      const push = (text: string) => result.current.pipeline.pushTranscript({ text, isFinal: true, alwaysOn: true })
+      await act(async () => { expect((await push('The meeting is about to start.')).route).toBe('ignore-ambient') })
+      expect(mocks.stop).not.toHaveBeenCalled()
+      expect(dispatch).not.toHaveBeenCalled()
+      await act(async () => { await push('Hey Orbit, tell me the options.') })
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith({ text: 'tell me the options.', isFinal: true, alwaysOn: true })
+      expect(result.current.admitFinal('ja', true)).toBe('ja')
+      expect(result.current.admitFinal('ja')).toBe('')
+      act(() => messages.set([reply('live', 'Here are the options.', true)]))
+      await act(async () => messages.set([reply('live', 'Here are the options.', false)]))
+      clock.mockReturnValue(12_010)
+      expect(result.current.admitFinal('Which one costs less?')).toBe('Which one costs less?')
+      clock.mockReturnValue(12_011)
+      expect(result.current.admitFinal('Which one costs less?')).toBe('')
+      rerender({ sessionId: 'new-runtime' })
+      expect(result.current.admitFinal('Which one costs less?')).toBe('')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('honors text-only, pause, and resume without replaying suppressed replies', async () => {
+    const { result } = mount()
+    act(() => $orbitReplyMode.set('text-only'))
+    await act(async () => messages.set([reply('a', 'This text must remain silent while text-only is selected. ')]))
+    expect(mocks.speak).not.toHaveBeenCalled()
+    act(() => $orbitReplyMode.set('speech-and-text'))
+    act(() => $orbitSpeechPaused.set(true))
+    await act(async () => messages.set([reply('a', 'This text must remain silent while text-only is selected. '), reply('b', 'This text must remain silent while paused. ')]))
+    expect(mocks.speak).not.toHaveBeenCalled()
+    act(() => $orbitSpeechPaused.set(false))
+    await act(async () => messages.set([reply('b', 'This text must remain silent while paused. The next sentence is new and spoken. ')]))
+    expect(mocks.speak.mock.calls.map(([text]) => text)).toEqual(['The next sentence is new and spoken.'])
+    const card = { kind: 'summary' as const, title: 'Result', body: 'A visible HUD card.' }
+    await act(async () => {
+      const generation = result.current.pipeline.beginAssistantStream()
+      await result.current.pipeline.endAssistantStream(card, generation)
+    })
+    expect(result.current.card).toEqual(card)
+    act(() => $orbitClearCards.set($orbitClearCards.get() + 1))
+    expect(result.current.card).toBeNull()
   })
 })

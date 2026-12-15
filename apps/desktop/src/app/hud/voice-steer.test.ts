@@ -34,7 +34,7 @@ describe('HUD voice-steer safety & unified routing', () => {
     })
 
     const partial1 = await controller.handleTranscript({ isFinal: false, text: 'Click the red' })
-    const partial2 = await controller.handleTranscript({ isFinal: false, text: 'Click the red send button' })
+    const partial2 = await controller.handleTranscript({ isFinal: false, text: 'Hey Orbit, stop', alwaysOn: true })
 
     expect(partial1.route).toBe('ignore-partial')
     expect(partial2.route).toBe('ignore-partial')
@@ -42,7 +42,7 @@ describe('HUD voice-steer safety & unified routing', () => {
     expect(submit).not.toHaveBeenCalled()
     expect(discardQueuedActions).not.toHaveBeenCalled()
     expect(onBargeIn).not.toHaveBeenCalled()
-    expect(controller.getState().lastPartial).toBe('Click the red send button')
+    expect(controller.getState().lastPartial).toBe('Hey Orbit, stop')
 
     // Pure decision helper enforces the exact same invariant when idle or busy.
     expect(decideHudVoiceSteer({ isFinal: false, text: 'Open mail' }, false, true).route).toBe('ignore-partial')

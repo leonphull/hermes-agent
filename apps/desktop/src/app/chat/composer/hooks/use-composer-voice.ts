@@ -407,6 +407,7 @@ export function useComposerVoice({
   }, [activateConversation])
 
   const chainedConversation = useVoiceConversation({
+    handsFree: hud.handsFree,
     activeToolLabel,
     asideRows: () => $messages.get().filter(message => message.voiceAside === true).length,
     busy,
@@ -719,7 +720,7 @@ export function useComposerVoice({
   // Phrase comes from voice.stop_phrases (first entry) so a custom phrase
   // renders correctly; a null phrase (stop_phrases: []) shows no notice.
   useEffect(() => {
-    if (!voiceConversationActive) {
+    if (hudMode || !voiceConversationActive) {
       return
     }
 
@@ -733,7 +734,7 @@ export function useComposerVoice({
         message: t.notifications.voice.sayStopToEnd(phrase)
       })
     }
-  }, [t, voiceConversationActive])
+  }, [hudMode, t, voiceConversationActive])
 
   useEffect(() => resumeWakeIfPaused, [resumeWakeIfPaused])
 
@@ -818,6 +819,7 @@ export function useComposerVoice({
   return {
     activeLiveMode,
     hudPipeline: hud.pipeline,
+    hudVoiceCard: hud.card,
     hudVoicePhase,
     cancelDictation,
     conversation,
