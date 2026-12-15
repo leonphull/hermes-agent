@@ -503,7 +503,7 @@ describe('HUD Halt action', () => {
     const fallbackHalt = vi.fn()
     const stopAction = resolveHudStopAction(true, result.current.stop, fallbackHalt)
     await act(async () => {
-      stopAction()
+      await stopAction()
       await Promise.resolve()
     })
     expect(onStop).toHaveBeenCalledTimes(1)
