@@ -577,3 +577,28 @@ it('detects a quiet voice below Standard threshold after switching the live take
     $orbitMicSensitivity.set('standard')
   }
 })
+
+
+it.each([[0.075, 0.065, 0.089], [0.0375, 0.032, 0.043]])(
+  'ends speech over steady ambient noise at threshold %s without ending renewed speech', async (silenceLevel, baseline, ambient) => {
+    const onSilence = vi.fn()
+    const onSpeechStart = vi.fn()
+    const { result } = renderHook(() => useMicRecorder(copy))
+    await act(async () => {
+      await result.current.handle.start({ adaptiveSilence: true, onSilence, onSpeechStart, silenceLevel, silenceMs: 260 })
+    })
+    act(() => {
+      meter.onLevel?.(baseline, 40_000)
+      meter.onLevel?.(baseline, 40_030)
+      meter.onLevel?.(0.2, 40_060)
+      meter.onLevel?.(ambient, 40_080)
+      meter.onLevel?.(0.19, 40_300)
+      meter.onLevel?.(ambient, 40_320)
+      meter.onLevel?.(ambient, 40_579)
+    })
+    expect(onSpeechStart).toHaveBeenCalledOnce()
+    expect(onSilence).not.toHaveBeenCalled()
+    act(() => meter.onLevel?.(ambient, 40_580))
+    expect(onSilence).toHaveBeenCalledOnce()
+  }
+)

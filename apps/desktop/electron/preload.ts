@@ -146,6 +146,12 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   // window; `onChanged` keeps every window's toggle truthful.
   hud: {
     nativeDrag: hudNativeDrag,
+    initialTucked: ipcRenderer.sendSync('hermes:hud:initial-tucked') === true,
+    onTuckRequested: (callback: () => void) => {
+      const listener = () => callback()
+      ipcRenderer.on('hermes:hud:request-tuck', listener)
+      return () => ipcRenderer.removeListener('hermes:hud:request-tuck', listener)
+    },
     windowing: {
       clientPlacement: hudWindowing?.clientPlacement !== false,
       controlDrag: hudWindowing?.controlDrag === true,
@@ -156,9 +162,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     open: request => ipcRenderer.invoke('hermes:hud:open', request),
     close: () => ipcRenderer.invoke('hermes:hud:close'),
     openInChat: sessionId => ipcRenderer.invoke('hermes:hud:openInChat', sessionId),
-    setTucked: hudWindowing?.clientPlacement === true
-      ? (value, orbit) => ipcRenderer.invoke('hermes:hud:tuck', value, orbit)
-      : undefined,
+    setTucked: (value, orbit) => ipcRenderer.invoke('hermes:hud:tuck', value, orbit),
     onExpand: (callback: () => void) => {
       const listener = () => callback()
       ipcRenderer.on('hermes:hud:expand', listener)
@@ -180,7 +184,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       ipcRenderer.on('hermes:hud:cua-safety-changed', listener)
       return () => ipcRenderer.removeListener('hermes:hud:cua-safety-changed', listener)
     },
-    beginMove: () => ipcRenderer.send('hermes:hud:begin-move'),
+    beginMove: (mode?: 'orbit') => ipcRenderer.send('hermes:hud:begin-move', mode),
     endMove: () => ipcRenderer.send('hermes:hud:end-move'),
     moveBy: delta => ipcRenderer.send('hermes:hud:move-by', delta),
     setWorkspaceTransfer: transferring => ipcRenderer.send('hermes:hud:workspace-transfer', transferring),
@@ -327,10 +331,13 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
   },
   pointAndChat: {
     getPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:get'),
+    verifyPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:verify'),
     requestPermission: (permission: 'accessibility' | 'microphone' | 'screen') =>
       ipcRenderer.invoke('hermes:point-and-chat:permissions:request', permission),
     getAppIdentity: () => ipcRenderer.invoke('hermes:point-and-chat:app-identity'),
     revealApp: () => ipcRenderer.invoke('hermes:point-and-chat:reveal-app'),
+    startAppDrag: () => ipcRenderer.invoke('hermes:point-and-chat:start-app-drag'),
+    relaunch: () => ipcRenderer.invoke('hermes:point-and-chat:relaunch'),
     getSettings: () => ipcRenderer.invoke('hermes:point-and-chat:settings:get'),
     setSettings: patch => ipcRenderer.invoke('hermes:point-and-chat:settings:set', patch),
     openAccessibilitySettings: () => ipcRenderer.invoke('hermes:point-and-chat:open-accessibility-settings')

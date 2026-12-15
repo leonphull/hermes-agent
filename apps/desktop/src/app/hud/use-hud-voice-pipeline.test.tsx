@@ -69,10 +69,20 @@ describe('HUD production voice lifecycle seam', () => {
   it('handles typing/Escape and disables output outside HUD or without voice output', async () => {
     const { result } = mount()
     act(() => messages.set([reply('a', 'A sentence long enough for playback to begin. ')]))
-    await act(async () => { fireEvent.input(window.document.body) })
+    fireEvent.input(window.document.body)
+    expect($orbitSpeechPaused.get()).toBe(false)
+    const composer = window.document.createElement('div')
+    composer.dataset.slot = 'composer-root'
+    const field = composer.appendChild(window.document.createElement('textarea'))
+    window.document.body.append(composer)
+    await act(async () => { fireEvent.input(field) })
+    composer.remove()
+    expect($orbitSpeechPaused.get()).toBe(true)
+    expect(result.current.handsFree).toBeDefined()
     expect(result.current.phase).toBe('idle')
     await act(async () => messages.set([reply('a', 'A sentence long enough for playback to begin. Late tail.', false)]))
     expect(mocks.speak).toHaveBeenCalledOnce()
+    act(() => $orbitSpeechPaused.set(false))
     act(() => messages.set([reply('b', 'A different sentence begins a new assistant stream. ')]))
     await act(async () => { fireEvent.keyDown(window, { key: 'Escape' }) })
     expect(result.current.phase).toBe('idle')
@@ -173,29 +183,18 @@ describe('HUD production voice lifecycle seam', () => {
 })
 
 describe('HUD addressing and output', () => {
-  it('admits only a direct address, an active follow-up, or an expected confirmation', async () => {
-    const clock = vi.spyOn(performance, 'now').mockReturnValue(10)
-    try {
-      const { result, rerender } = mount()
-      const push = (text: string) => result.current.pipeline.pushTranscript({ text, isFinal: true, alwaysOn: true })
-      await act(async () => { expect((await push('The meeting is about to start.')).route).toBe('ignore-ambient') })
-      expect(mocks.stop).not.toHaveBeenCalled()
-      expect(dispatch).not.toHaveBeenCalled()
-      await act(async () => { await push('Hey Orbit, tell me the options.') })
-      expect(dispatch).toHaveBeenCalledExactlyOnceWith({ text: 'tell me the options.', originalText: 'Hey Orbit, tell me the options.', isFinal: true, alwaysOn: true })
-      expect(result.current.admitFinal('ja', true)).toBe('ja')
-      expect(result.current.admitFinal('ja')).toBe('')
-      act(() => messages.set([reply('live', 'Here are the options.', true)]))
-      await act(async () => messages.set([reply('live', 'Here are the options.', false)]))
-      clock.mockReturnValue(12_010)
-      expect(result.current.admitFinal('Which one costs less?')).toBe('Which one costs less?')
-      clock.mockReturnValue(12_011)
-      expect(result.current.admitFinal('Which one costs less?')).toBe('')
-      rerender({ sessionId: 'new-runtime' })
-      expect(result.current.admitFinal('Which one costs less?')).toBe('')
-    } finally {
-      clock.mockRestore()
-    }
+  it('submits direct and optionally addressed speech without a timing gate, but never submits room talk', async () => {
+    const { result, rerender } = mount()
+    const push = (text: string) => result.current.pipeline.pushTranscript({ text, isFinal: true, alwaysOn: true })
+    await act(async () => { expect((await push('I’ll call you back.')).route).toBe('ignore-ambient') })
+    expect(mocks.stop).not.toHaveBeenCalled()
+    expect(dispatch).not.toHaveBeenCalled()
+    await act(async () => { await push('Hey Orbit, tell me the options.') })
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({ text: 'tell me the options.', originalText: 'Hey Orbit, tell me the options.', isFinal: true, alwaysOn: true })
+    expect(result.current.admitFinal('ja', true)).toBe('ja')
+    expect(result.current.admitFinal('ja')).toBe('')
+    rerender({ sessionId: 'new-runtime' })
+    expect(result.current.admitFinal('Which one costs less?')).toBe('Which one costs less?')
   })
 
   it('honors text-only, pause, and resume without replaying suppressed replies', async () => {

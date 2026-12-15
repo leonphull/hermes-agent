@@ -116,11 +116,11 @@ export const reportHudSession = (sessionId: null | string): void => window.herme
  * Electron.
  */
 export function watchHudState(onClosed?: (sessionId: null | string) => void): () => void {
-  const off = window.hermesDesktop?.hud?.onChanged?.(({ open, sessionId }) => {
+  const off = window.hermesDesktop?.hud?.onChanged?.(({ handoff, open, sessionId }) => {
     $hudActive.set(open)
     $hudSession.set(open ? sessionId : null)
 
-    if (!open) {
+    if (!open || handoff) {
       onClosed?.(sessionId)
     }
   })

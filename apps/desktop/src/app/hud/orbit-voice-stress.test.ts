@@ -22,7 +22,7 @@ vi.mock('@/store/session-states', async original => ({
 vi.mock('@/lib/guarded-model-switch', () => ({ surfaceModelSwitchConfirm: confirm }))
 vi.mock('@/lib/voice-playback', async original => ({ ...await original<object>(), stopVoicePlayback: stopSpeech }))
 
-const handsFree = { alwaysOn: true, lastAgentTurnMs: 2000, agentNames: ['Alfred'] }
+const handsFree = { alwaysOn: true, agentNames: ['Alfred'] }
 const ignored = { decision: 'ignore_ambient', cleanedText: '' }
 const accepted = (cleanedText: string) => ({ decision: 'accept', cleanedText })
 
@@ -53,7 +53,7 @@ describe('Orbit office voice: wake names', () => {
     ['Alfred is our agent', ['Alfred']], ['I told Alfred about the pricing', ['Alfred']]
   ] as const)('does not wake on %s', (text, names) => {
     expect(orbitWakeAddress(text, names)).toBeNull()
-    expect(evaluateOrbitAddressing(text, { alwaysOn: true, agentNames: names })).toEqual(ignored)
+    expect(evaluateOrbitAddressing(text, { alwaysOn: true, agentNames: names })).toEqual(/^hey /i.test(text) ? ignored : accepted(text))
   })
 
   it('uses the longest literal name, and keeps quoted/prompt words', () => {
@@ -72,11 +72,9 @@ const ROOM = [
   'Ich ruf dich gleich zurück', 'Entschuldigung!', 'Hello, this is Robin', 'I’ll call you back', 'Come here.'
 ]
 
-describe.each([2000, 12_001])('Orbit room guard at %d ms', lastAgentTurnMs => {
-  it.each(ROOM)('drops %s synchronously without triggering the classifier', text => {
-    const decisionModelCheck = vi.fn(async () => true)
-    expect(evaluateOrbitAddressing(text, { ...handsFree, lastAgentTurnMs }, { decisionModelCheck })).toEqual(ignored)
-    expect(decisionModelCheck).not.toHaveBeenCalled()
+describe.each([true, false])('Orbit room guard (openPanel=%s)', openPanel => {
+  it.each(ROOM)('drops %s synchronously', text => {
+    expect(evaluateOrbitAddressing(text, { ...handsFree, openPanel })).toEqual(ignored)
   })
 })
 
@@ -92,12 +90,8 @@ const FOLLOW_UPS = [
 ]
 
 describe('Orbit office voice: allowed follow-ups and confirmations', () => {
-  it.each(FOLLOW_UPS)('keeps %s at the 12 s boundary', text => {
-    expect(evaluateOrbitAddressing(text, { ...handsFree, lastAgentTurnMs: 12_000 })).toEqual(accepted(text))
-  })
-
-  it.each([-1, 12_001])('does not keep a bare follow-up at %d ms', lastAgentTurnMs => {
-    expect(evaluateOrbitAddressing('What about the second option?', { ...handsFree, lastAgentTurnMs })).toEqual(ignored)
+  it.each(FOLLOW_UPS)('admits %s without prior speech', text => {
+    expect(evaluateOrbitAddressing(text, { ...handsFree, openPanel: false })).toEqual(accepted(text))
   })
 
   it.each(['Warte mal kurz', 'hold on a second', 'Entschuldigung', 'Hallo, hier ist Leon'])('allows %s when explicitly addressed', text => {
@@ -181,7 +175,7 @@ describe('Orbit office voice: bounded local commands', () => {
   })
 })
 
-function mountOrbit(addressingOptions?: Parameters<typeof useHudVoicePipeline>[0]['addressingOptions']) {
+function mountOrbit() {
   $profiles.set([{ name: 'research', display_name: 'Alfred' }] as ReturnType<typeof $profiles.get>)
   const onSubmit = vi.fn(async (_text: string) => true)
   const { result } = renderHook(() => {
@@ -189,7 +183,7 @@ function mountOrbit(addressingOptions?: Parameters<typeof useHudVoicePipeline>[0
     const input = useHudInput({ enabled: true, busy: false, sessionId: 'owner-runtime', agentNames, onSubmit, onSteer: undefined })
     const voice = useHudVoicePipeline({
       enabled: true, callActive: true, sessionId: 'owner-runtime', agentNames, failureLabel: 'Speech failed', onTranscribeAudio: undefined,
-      addressingOptions, dispatch: event => input.dispatch(event, { voiceTurn: true }).then(value => value.decision)
+      dispatch: event => input.dispatch(event, { voiceTurn: true }).then(value => value.decision)
     })
     return { input, voice }
   })
@@ -309,16 +303,20 @@ describe('Orbit office voice: renderer ingress and rapid input', () => {
     expect(confirm).not.toHaveBeenCalled()
   })
 
-  it('does not let a delayed voice admission supersede text barge-in', async () => {
-    let classify!: (admit: boolean) => void
-    const { result, push, onSubmit } = mountOrbit({ decisionModelCheck: () => new Promise(resolve => { classify = resolve }) })
-    await act(async () => {
-      const pendingVoice = push('Show the last quote')
-      result.current.voice.pipeline.bargeIn('typing')
-      await result.current.input.submit('Open the most recent invoice')
-      classify(true)
-      expect((await pendingVoice).route).toBe('ignore-ambient')
-    })
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Open the most recent invoice', undefined)
-  })
+})
+
+
+it('routes direct speech through real hands-free ingress both open and tucked', async () => {
+  const { result, rerender } = renderHook(({ openPanel }) => useHudVoicePipeline({
+    enabled: true, sessionId: 'owner-runtime', callActive: true, openPanel,
+    failureLabel: 'Speech failed', onTranscribeAudio: undefined
+  }), { initialProps: { openPanel: true } })
+  const hear = (text: string) => prepareVoiceFinal(text, () => true, () => false, result.current.handsFree)
+  await expect(hear('Hörst du mich?')).resolves.toBe('Hörst du mich?')
+  await expect(hear('Hey Gloria, komm her')).resolves.toBe('')
+  rerender({ openPanel: false })
+  await expect(hear('Hörst du mich?')).resolves.toBe('Hörst du mich?')
+  await expect(hear('Hey Gloria, komm her')).resolves.toBe('')
+  await expect(hear('Ich ruf dich zurück')).resolves.toBe('')
+  await expect(hear('Hey Hermes, hörst du mich?')).resolves.toBe('hörst du mich?')
 })

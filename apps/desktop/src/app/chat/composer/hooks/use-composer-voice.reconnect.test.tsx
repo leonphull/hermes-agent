@@ -203,15 +203,13 @@ describe('useComposerVoice "Call again"', () => {
     mocks.status = null
   })
 
-  it('leaves HUD voice idle through readiness changes until an explicit call and stops on End', () => {
+  it('starts chained in the HUD before a live engine is ready and stops on End', () => {
     const hook = renderVoice(true)
     expect(hook.result.current.voiceConversationActive).toBe(false)
     act(() => hook.result.current.startConversation())
-    expect(hook.result.current.voiceConversationActive).toBe(false)
+    expect(hook.result.current.voiceConversationActive).toBe(true)
     mocks.status = statusFor('elevenlabs-live')
     hook.rerender({ disabled: false })
-    expect(mocks.liveRenders.some(render => render.enabled)).toBe(false)
-    act(() => hook.result.current.startConversation())
     expect(hook.result.current.voiceConversationActive).toBe(true)
     expect(hook.result.current.activeLiveMode).toBeNull()
     expect(mocks.liveRenders.some(render => render.enabled)).toBe(false)

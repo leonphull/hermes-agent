@@ -7,7 +7,7 @@ import { type BrowserWindow, ipcMain, screen } from 'electron'
 import { type CuaSafetyAction } from './cua-killswitch'
 import { createHudDragSession } from './hud-drag'
 import { normalizeHudResizeBounds, ORBIT_NOTCH_WIDTH, type OrbitNotchMode } from './hud-geometry'
-import { isNotchTucked, setNotchTucked } from './hud-placement'
+import { isNotchTucked, moveOrbitWindow, setNotchTucked } from './hud-placement'
 import { hudWindowingView, resolveHudWindowing } from './hud-windowing'
 import type { PointedPick } from './point-and-chat'
 import { hudFrostFor, type TranslucencyState } from './translucency'
@@ -20,6 +20,7 @@ export interface HudIpcDeps {
   getHudWindow: () => BrowserWindow | null
   openHudWindow: (sessionId: null | string, profile: null | string) => void
   closeHudWindow: () => void
+  handoffHudToMain?: (sessionId: string | null) => void
   resetHudLayout: () => boolean
   setHudSessionId: (sessionId: null | string) => void
   onCuaSafetyAction?: (action: CuaSafetyAction) => void
@@ -32,12 +33,14 @@ export function registerHudIpc({
   getHudWindow,
   openHudWindow,
   closeHudWindow,
+  handoffHudToMain,
   resetHudLayout,
   setHudSessionId,
   onCuaSafetyAction
 }: HudIpcDeps) {
   const hudWindowing = () => resolveHudWindowing(platform, process.env, process.argv)
   const hudDrag = createHudDragSession()
+  let orbitGrabWindow: BrowserWindow | null = null
   const pendingPicks = new WeakMap<BrowserWindow, { id: number; pick: PointedPick }>()
   let pickId = 0
   const isHudFrame = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, win: BrowserWindow | null): win is BrowserWindow =>
@@ -45,16 +48,21 @@ export function registerHudIpc({
       win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
     )
 
+  ipcMain.on('hermes:hud:initial-tucked', event => {
+    const win = getHudWindow()
+    event.returnValue = isHudFrame(event, win) && isNotchTucked(win)
+  })
+
   ipcMain.handle('hermes:hud:tuck', (event, value: unknown, orbit: unknown) => {
     const win = getHudWindow()
     const windowing = hudWindowing()
-    if (!windowing.clientPlacement || !isHudFrame(event, win) || typeof value !== 'boolean') {
+    if (!isHudFrame(event, win) || typeof value !== 'boolean') {
       return false
     }
     if (orbit !== undefined && (typeof orbit !== 'string' || !Object.hasOwn(ORBIT_NOTCH_WIDTH, orbit))) {
       return false
     }
-    return setNotchTucked(win, value, orbit as OrbitNotchMode | undefined, { isMac, ignoreMouse: windowing.ignoreMouse })
+    return setNotchTucked(win, value, orbit as OrbitNotchMode | undefined, { isMac, ignoreMouse: windowing.ignoreMouse, clientPlacement: windowing.clientPlacement })
   })
 
   ipcMain.handle('hermes:hud:read-pointed-pick', event => {
@@ -78,8 +86,12 @@ export function registerHudIpc({
     if (!isHudFrame(event, win) || (sessionId !== null && (typeof sessionId !== 'string' || !sessionId))) {
       return { ok: false }
     }
-    setHudSessionId(sessionId)
-    closeHudWindow()
+    if (handoffHudToMain) {
+      handoffHudToMain(sessionId)
+    } else {
+      setHudSessionId(sessionId)
+      closeHudWindow()
+    }
 
     return { ok: true }
   })
@@ -222,22 +234,16 @@ export function registerHudIpc({
     hudWindow.setIgnoreMouseEvents(Boolean(ignore), { forward: true })
   })
 
-  ipcMain.on('hermes:hud:begin-move', event => {
+  ipcMain.on('hermes:hud:begin-move', (event, mode: unknown) => {
     const hudWindow = getHudWindow()
-
-    if (
-      !hudWindow ||
-      hudWindow.isDestroyed() ||
-      event.sender !== hudWindow.webContents ||
-      isMac ||
-      isNotchTucked(hudWindow) ||
-      !hudWindowing().clientPlacement
-    ) {
+    const orbit = mode === 'orbit'
+    if (!isHudFrame(event, hudWindow) || !hudWindowing().clientPlacement || (!orbit && (isMac || isNotchTucked(hudWindow)))) {
       return
     }
 
-    const [x, y] = hudWindow.getPosition()
-    hudDrag.begin(screen.getCursorScreenPoint(), { x, y })
+    const { x, y, width } = hudWindow.getBounds()
+    orbitGrabWindow = orbit ? hudWindow : null
+    hudDrag.begin(screen.getCursorScreenPoint(), { x: orbit ? x + width / 2 : x, y })
   })
 
   ipcMain.on('hermes:hud:end-move', event => {
@@ -247,6 +253,7 @@ export function registerHudIpc({
       return
     }
 
+    orbitGrabWindow = null
     hudDrag.end()
   })
 
@@ -254,6 +261,15 @@ export function registerHudIpc({
     const hudWindow = getHudWindow()
 
     if (!hudWindow || hudWindow.isDestroyed() || event.sender !== hudWindow.webContents) {
+      return
+    }
+
+    if (orbitGrabWindow === hudWindow && isHudFrame(event, hudWindow)) {
+      const cursor = screen.getCursorScreenPoint()
+      const origin = hudDrag.origin(cursor)
+      if (origin && hudWindowing().clientPlacement) {
+        moveOrbitWindow(hudWindow, origin, cursor)
+      }
       return
     }
 

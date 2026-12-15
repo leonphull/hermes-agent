@@ -1,4 +1,3 @@
-import { useStore } from '@nanostores/react'
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -7,10 +6,7 @@ import { useI18n } from '@/i18n'
 import { isSlashCommandText } from '@/lib/chat-runtime'
 import { dataUrlToBlob } from '@/lib/embedded-images'
 import { ExternalLink as IconExternalLink, Pin as IconPin, X as IconX } from '@/lib/icons'
-import type { LiveEngineMode } from '@/lib/voice-live'
-import { engineShortName } from '@/lib/voice-live-copy'
 import { $selectedStoredSessionId } from '@/store/session'
-import { $voiceLiveStatus, hudCallReady, selectedVoiceChatMode } from '@/store/voice-live'
 
 import {
   flattenPointedPicks,
@@ -37,9 +33,11 @@ const HudControls = createContext<{
   pinned: boolean
   togglePin: () => void
   openInChat: () => void
+  openPanel?: boolean
 } | null>(null)
 
 export const HudControlsProvider = HudControls.Provider
+export const useOrbitOpenPanel = () => useContext(HudControls)?.openPanel
 
 function pickSummary(pick: PointedPick): string {
   const context = pick.context
@@ -240,7 +238,7 @@ export function usePointedComposer({
 
 interface HudVoiceControls {
   active: boolean
-  activeLiveMode: LiveEngineMode | null
+  listening: boolean
   autoSpeak: boolean
   disabled: boolean
   end: () => void
@@ -255,7 +253,7 @@ export function hudVoiceControls(
 ): HudVoiceControls {
   return {
     active: voice.voiceConversationActive,
-    activeLiveMode: voice.activeLiveMode,
+    listening: voice.voiceConversationActive && voice.conversation.status === 'listening',
     autoSpeak,
     disabled: disabled || voice.voiceStatus !== 'idle',
     end: voice.endConversation,
@@ -266,11 +264,7 @@ export function hudVoiceControls(
 
 function HudVoiceActions({ voice }: { voice: HudVoiceControls }) {
   const { t } = useI18n()
-  const status = useStore($voiceLiveStatus)
-  const copy = t.settings.pointAndChat
-  const mode = voice.active ? voice.activeLiveMode ?? 'chained' : selectedVoiceChatMode(status)
-  const engine = mode === 'chained' ? copy.chained : engineShortName(t.composer, mode)
-  const ready = hudCallReady(status)
+  const copy = t.settings.orbit
 
   return (
     <>
@@ -285,16 +279,17 @@ function HudVoiceActions({ voice }: { voice: HudVoiceControls }) {
         {t.composer.speakReplies}
       </Button>
       <Button
+        aria-label={voice.listening ? `${copy.listening} · ${t.composer.endConversation}` : voice.active ? t.composer.endConversation : copy.listen}
         aria-pressed={voice.active}
         data-hud-call={voice.active ? 'active' : 'idle'}
-        disabled={!voice.active && (voice.disabled || !ready)}
+        disabled={!voice.active && voice.disabled}
         onClick={voice.active ? voice.end : voice.start}
         size="xs"
         type="button"
         variant={voice.active ? 'secondary' : 'ghost'}
       >
-        {voice.active ? t.composer.endConversation : copy.alwaysOn}
-        <span className="truncate">{voice.active || ready ? engine : copy.voiceUnavailable}</span>
+        {voice.listening && <span aria-hidden className="size-2 rounded-full bg-emerald-500 motion-safe:animate-pulse" />}
+        {voice.active ? (voice.listening ? copy.listening : t.composer.endConversation) : copy.listen}
       </Button>
     </>
   )

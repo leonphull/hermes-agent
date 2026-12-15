@@ -2,6 +2,8 @@ import { useStore } from '@nanostores/react'
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import {
+  $orbitAlwaysOn,
+  $orbitAutoListen,
   $orbitMicSensitivity,
   $orbitReplyMode,
   $orbitSpeedMode,
@@ -23,6 +25,7 @@ import type {
   PointAndChatStatus
 } from '../../../electron/point-and-chat'
 
+import { type OrbitBridge, OrbitPermissionCheck, ORBIT_PERMISSION_KEYS as permissions } from './orbit-permission-check'
 import { OrbitPermissionDialog, type OrbitPermissionKey } from './orbit-permission-dialog'
 import { ListRow, Pill, SettingsContent, SettingsSection, ToggleRow } from './primitives'
 import { SettingsCard, SettingsGroup, SettingsOverview } from './settings-card'
@@ -32,10 +35,8 @@ import { useSettingDeepLink } from './use-setting-deep-link'
 
 const ids = SETTING_IDS.orbit
 const cursorSpeeds = ['deliberate', 'balanced', 'fast'] as const satisfies readonly CursorSpeed[]
-const permissions = ['screen', 'accessibility', 'microphone'] as const
 const replyModes = ['auto', ...ORBIT_REPLY_MODES] as const
 
-type OrbitBridge = NonNullable<Window['hermesDesktop']['pointAndChat']>
 
 function OrbitGroup({ children, icon, title }: { children: ReactNode; icon: IconComponent; title: string }) {
   const portal = usePortalShell()
@@ -104,6 +105,8 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
   const [values, setValues] = useState<OrbitPermissions | null>(null)
   const [requesting, setRequesting] = useState<OrbitPermissionKey | null>(null)
   const [guideKey, setGuideKey] = useState<OrbitPermissionKey | null>(null)
+  const [screenSetup, setScreenSetup] = useState(false)
+  const restartSuggested = platform === 'darwin' && screenSetup && values?.screen === 'granted'
 
   const refresh = useCallback(async () => {
     try {
@@ -132,6 +135,9 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
 
   const request = async (key: OrbitPermissionKey) => {
     setGuideKey(key)
+    if (key === 'screen' && platform === 'darwin') {
+      setScreenSetup(true)
+    }
     setRequesting(key)
     try {
       if (api.requestPermission) {
@@ -155,11 +161,11 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
     if (!guideKey || !values) {
       return
     }
-    if (values[guideKey] === 'granted') {
+    if (values[guideKey] === 'granted' && !(guideKey === 'screen' && restartSuggested && api.relaunch)) {
       const nextMissing = permissions.find(key => values[key] !== 'granted')
       setGuideKey(nextMissing ?? null)
     }
-  }, [guideKey, values])
+  }, [api.relaunch, guideKey, restartSuggested, values])
 
   return (
     <>
@@ -206,6 +212,7 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
             />
           )
         })}
+        <OrbitPermissionCheck api={api} restartSuggested={restartSuggested} />
       </OrbitGroup>
       <OrbitPermissionDialog
         api={api}
@@ -213,6 +220,7 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
         onPermissionsChange={setValues}
         permission={guideKey}
         platform={platform}
+        restartSuggested={restartSuggested}
         status={guideKey ? (values?.[guideKey] ?? 'unknown') : 'unknown'}
       />
     </>
@@ -225,6 +233,8 @@ function NativeOrbitSettings({ api, platform }: { api: OrbitBridge; platform?: N
   useSettingDeepLink('orbit')
   const copy = t.settings.orbit
   const pointAndChat = t.settings.pointAndChat
+  const alwaysOn = useStore($orbitAlwaysOn)
+  const autoListen = useStore($orbitAutoListen)
   const speed = useStore($orbitSpeedMode)
   const reply = useStore($orbitReplyMode)
   const sensitivity = useStore($orbitMicSensitivity)
@@ -246,6 +256,7 @@ function NativeOrbitSettings({ api, platform }: { api: OrbitBridge; platform?: N
         const next = await api.getSettings()
         if (mounted && attempt === readGeneration.current) {
           setState(next)
+          $orbitAlwaysOn.set(next.alwaysOn ?? true)
           setFailed(false)
         }
       } catch {
@@ -272,7 +283,9 @@ function NativeOrbitSettings({ api, platform }: { api: OrbitBridge; platform?: N
     setFailed(false)
     setState({ ...state, ...patch })
     try {
-      setState(await api.setSettings(patch))
+      const next = await api.setSettings(patch)
+      setState(next)
+      $orbitAlwaysOn.set(next.alwaysOn ?? true)
     } catch {
       setState(state)
       setFailed(true)
@@ -306,6 +319,13 @@ function NativeOrbitSettings({ api, platform }: { api: OrbitBridge; platform?: N
           label={pointAndChat.title}
           onChange={enabled => void save({ enabled })}
         />
+        <ToggleRow
+          checked={state?.alwaysOn ?? alwaysOn}
+          disabled={!state?.enabled || pending}
+          id={settingElementId(ids.alwaysOn)}
+          label={copy.alwaysOn}
+          onChange={value => void save({ alwaysOn: value })}
+        />
         <ShortcutRow
           disabled={!state?.enabled || pending}
           id={settingElementId(ids.openShortcut)}
@@ -324,6 +344,12 @@ function NativeOrbitSettings({ api, platform }: { api: OrbitBridge; platform?: N
         <ListRow action={<Kbd>Esc × 2</Kbd>} id={settingElementId(ids.stopShortcut)} title={copy.stopShortcut} />
       </OrbitGroup>
       <OrbitGroup icon={Mic} title={copy.speedVoice}>
+        <ToggleRow
+          checked={autoListen}
+          id={settingElementId(ids.autoListen)}
+          label={copy.autoListen}
+          onChange={$orbitAutoListen.set}
+        />
         <OrbitSelect
           choices={ORBIT_SPEED_MODES}
           id={ids.voiceSpeed}

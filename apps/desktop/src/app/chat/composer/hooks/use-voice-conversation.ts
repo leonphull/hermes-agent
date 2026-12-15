@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { OwnerScope } from '@/api/client'
+import { isOrbitComposerInput } from '@/app/hud/hud-composer-input'
 import { isOrbitConfirmation } from '@/app/hud/orbit-addressing-gate'
 import { isOrbitQuestion } from '@/app/hud/orbit-commands'
 import { type ResolvedOwner, resolveOwnerNow } from '@/hermes'
@@ -791,6 +792,7 @@ export function useVoiceConversation({
       // `voice.silence_duration` (seeded by useHermesConfig) when the user set it, else the
       // desktop's tuned 1.25 s.
       await handle.start({
+        adaptiveSilence: true,
         mic,
         silenceLevel: () => 0.075 * (handsFree?.speechThresholdMultiplier?.() ?? 1),
         silenceMs: take.holdMs,
@@ -1623,7 +1625,7 @@ export function useVoiceConversation({
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+      if (event.code !== 'Space' || event.repeat || event.metaKey || event.ctrlKey || event.altKey || (handsFree && isOrbitComposerInput(event.target))) {
         return
       }
 
@@ -1638,7 +1640,7 @@ export function useVoiceConversation({
     window.addEventListener('keydown', onKeyDown, { capture: true })
 
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true })
-  }, [enabled, stopTurn])
+  }, [enabled, handsFree, stopTurn])
 
   // Ambient "thinking" sound: while the agent works (status 'thinking') no
   // audio flows, which reads as dead air mid-conversation. Calm bubble blips

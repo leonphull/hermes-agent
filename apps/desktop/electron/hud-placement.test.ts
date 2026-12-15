@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events'
 import { type BrowserWindow, screen } from 'electron'
 import { expect, it, vi } from 'vitest'
 
-import { bindNotchDisplay, hudLaunchBounds, isNotchTucked, placeOpenHud, setNotchTucked } from './hud-placement'
+import { bindNotchDisplay, hudLaunchBounds, isNotchTucked, moveOrbitWindow, placeOpenHud, setNotchTucked } from './hud-placement'
 
 const displays = vi.hoisted(() => ({
   cursor: { x: 0, y: 30, width: 1440, height: 870 },
@@ -70,4 +70,25 @@ it('expands on the target display, releases the handle and retires display liste
   screen.emit('display-metrics-changed')
   screen.emit('display-removed')
   expect(setBounds).not.toHaveBeenCalled()
+})
+
+
+it('keeps the dragged anchor after a 36 → 158 → 204 → 36 morph, including an edge clamp', () => {
+  let bounds = displays.cursor
+  const win = {
+    getBounds: () => bounds, isFocused: () => false, isResizable: () => true,
+    setBounds: (next: Electron.Rectangle) => { bounds = next }, setIgnoreMouseEvents: vi.fn()
+  } as unknown as BrowserWindow
+  expect(setNotchTucked(win, true)).toBe(true)
+  moveOrbitWindow(win, { x: 1395, y: 200 }, { x: 1380, y: 200 })
+  expect(bounds).toEqual({ x: 1377, y: 200, width: 36, height: 36 })
+  expect(setNotchTucked(win, true, 'listening')).toBe(true)
+  expect(bounds.x).toBe(1282)
+  expect(setNotchTucked(win, true, 'working')).toBe(true)
+  expect(bounds.x).toBe(1236)
+  expect(setNotchTucked(win, true, 'rest')).toBe(true)
+  expect(bounds).toEqual({ x: 1377, y: 200, width: 36, height: 36 })
+  moveOrbitWindow(win, { x: 700, y: 420 }, { x: 700, y: 420 })
+  expect(setNotchTucked(win, true, 'working')).toBe(true)
+  expect(bounds).toEqual({ x: 598, y: 420, width: 204, height: 36 })
 })

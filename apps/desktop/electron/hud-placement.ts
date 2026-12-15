@@ -11,6 +11,30 @@ interface TuckedHud {
 }
 
 const tucked = new WeakMap<BrowserWindow, TuckedHud>()
+const draggedAnchor = new WeakMap<BrowserWindow, Electron.Point>()
+
+function anchorBounds(area: Electron.Rectangle, bounds: Electron.Rectangle, anchor: Electron.Point): Electron.Rectangle {
+  const width = Math.min(bounds.width, area.width)
+  const height = Math.min(bounds.height, area.height)
+  return {
+    width, height,
+    x: Math.round(Math.max(area.x, Math.min(anchor.x - width / 2, area.x + area.width - width))),
+    y: Math.round(Math.max(area.y, Math.min(anchor.y, area.y + area.height - height)))
+  }
+}
+
+function keepDraggedAnchor(win: BrowserWindow, area: Electron.Rectangle, bounds: Electron.Rectangle): Electron.Rectangle {
+  const anchor = draggedAnchor.get(win)
+  return anchor ? anchorBounds(area, bounds, anchor) : bounds
+}
+
+export function moveOrbitWindow(win: BrowserWindow, anchor: Electron.Point, cursor: Electron.Point): void {
+  const bounds = win.getBounds()
+  const area = screen.getDisplayNearestPoint(cursor).workArea
+  win.setBounds(anchorBounds(area, bounds, anchor))
+  // Keep the intended centre (not the width-dependent clamp) across morphs.
+  draggedAnchor.set(win, anchor)
+}
 
 export function isNotchTucked(win: BrowserWindow): boolean {
   return tucked.has(win)
@@ -91,16 +115,19 @@ function placeExpanded(win: BrowserWindow, bounds: Electron.Rectangle, ignoreMou
 
 export function setNotchTucked(
   win: BrowserWindow, compact: boolean, orbit: OrbitNotchMode = 'rest',
-  { isMac = true, ignoreMouse = true } = {}
+  { isMac = true, ignoreMouse = true, clientPlacement = true } = {}
 ): boolean {
   const previous = tucked.get(win)
   const bounds = win.getBounds()
   const area = workArea(bounds)
+  const place = (next: Electron.Rectangle) => clientPlacement
+    ? keepDraggedAnchor(win, area, next)
+    : { ...next, x: bounds.x, y: bounds.y }
   if (!compact) {
     const expanded = isMac ? notchBounds(area, false) : previous?.expanded
-    return !expanded || placeExpanded(win, expanded, ignoreMouse)
+    return !expanded || placeExpanded(win, place(expanded), ignoreMouse)
   }
-  if (!applyHudResetBounds(win, notchBounds(area, true, orbit))) {
+  if (!applyHudResetBounds(win, place(notchBounds(area, true, orbit)))) {
     return false
   }
   if (!previous) {
@@ -121,16 +148,22 @@ export function placeOpenHud(
   isMac: boolean,
   target?: Electron.Rectangle,
   focus?: (win: BrowserWindow) => void,
-  ignoreMouse = true
+  ignoreMouse = true,
+  clientPlacement = true
 ): boolean {
   const wasTucked = isNotchTucked(win)
-  const bounds = isMac ? notchBounds(workArea(target), false) : target && belowPickBounds(target)
-  const placed = bounds
-    ? placeExpanded(win, bounds, ignoreMouse)
-    : setNotchTucked(win, false, undefined, { isMac, ignoreMouse })
+  const area = workArea(target ?? (draggedAnchor.has(win) ? win.getBounds() : undefined))
+  const bounds = isMac ? notchBounds(area, false) : clientPlacement && target && belowPickBounds(target)
+  const placement = bounds && (target ? bounds : keepDraggedAnchor(win, area, bounds))
+  const placed = placement
+    ? placeExpanded(win, placement, ignoreMouse)
+    : setNotchTucked(win, false, undefined, { isMac, ignoreMouse, clientPlacement })
 
   // The expand listener requests the caret only in a focused document.
   focus?.(win)
+  if (placed && target) {
+    draggedAnchor.delete(win)
+  }
   if (placed && (isMac || wasTucked)) {
     win.webContents.send('hermes:hud:expand')
   }
@@ -141,7 +174,8 @@ export function bindNotchDisplay(win: BrowserWindow, anchorExpanded = true): voi
   const reposition = () => {
     const state = tucked.get(win)
     if (!win.isDestroyed() && (state || anchorExpanded)) {
-      applyHudResetBounds(win, notchBounds(workArea(win.getBounds()), Boolean(state), state?.orbit))
+      const area = workArea(win.getBounds())
+      applyHudResetBounds(win, keepDraggedAnchor(win, area, notchBounds(area, Boolean(state), state?.orbit)))
     }
   }
   screen.on('display-metrics-changed', reposition)
@@ -153,6 +187,7 @@ export function bindNotchDisplay(win: BrowserWindow, anchorExpanded = true): voi
 }
 
 export function snapHudToPointer(win: BrowserWindow, isMac: boolean): void {
+  draggedAnchor.delete(win)
   if (isMac) {
     placeOpenHud(win, isMac)
     return

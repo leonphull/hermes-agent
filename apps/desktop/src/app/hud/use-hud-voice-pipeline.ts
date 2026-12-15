@@ -12,7 +12,8 @@ import { useComposerScope } from '../chat/composer/scope'
 import type { ChatBarProps } from '../chat/composer/types'
 
 import { createFastVoicePipeline, type FastVoicePipeline, type HudDisplayCard, type HudVoicePhase } from './fast-voice-pipeline'
-import { evaluateOrbitAddressing, type OrbitAddressingOptions } from './orbit-addressing-gate'
+import { isOrbitComposerInput } from './hud-composer-input'
+import { evaluateOrbitAddressing } from './orbit-addressing-gate'
 import { parseOrbitCommand } from './orbit-commands'
 import {
   $orbitClearCards,
@@ -23,6 +24,7 @@ import {
   orbitMicThresholdMultiplier,
   orbitSpeaksReplies
 } from './orbit-prefs'
+import { showIgnoredOrbitSpeech } from './orbit-voice-notice'
 import { deriveHudVoicePhase } from './voice-indicator'
 import type { HudVoiceSteerDecision, TranscriptEvent } from './voice-steer'
 
@@ -80,7 +82,7 @@ function updateSpeechCursor(pipeline: FastVoicePipeline, message: ChatMessage, t
   return token
 }
 
-export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive, dispatch, failureLabel, onTranscribeAudio, addressingOptions }: {
+export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive, dispatch, failureLabel, onTranscribeAudio, openPanel }: {
   enabled: boolean
   agentNames?: readonly string[]
   sessionId: string | null | undefined
@@ -88,25 +90,16 @@ export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive
   dispatch?: (event: TranscriptEvent) => Promise<HudVoiceSteerDecision>
   onTranscribeAudio: ChatBarProps['onTranscribeAudio']
   failureLabel: string
-  addressingOptions?: OrbitAddressingOptions
+  openPanel?: boolean
 }) {
   const { $messages } = useComposerScope()
   const [phase, setPhase] = useState<HudVoicePhase>('idle')
   const [card, setCard] = useState<HudDisplayCard | null>(null)
-  const addressing = useMemo(() => ({ agentNames, sessionId, listening: callActive && enabled, lastTurn: -Infinity }), [agentNames, sessionId, callActive, enabled])
-  const latest = useRef({ dispatch, failureLabel, addressingOptions, addressing })
-  latest.current = { dispatch, failureLabel, addressingOptions, addressing }
-  const admitFinal = useCallback((text: string, awaitingConfirmation = false): string | Promise<string> => {
-    const context = latest.current.addressing
-    const result = evaluateOrbitAddressing(text, {
-      alwaysOn: enabled,
-      agentNames: context.agentNames,
-      awaitingConfirmation,
-      lastAgentTurnMs: performance.now() - context.lastTurn
-    }, latest.current.addressingOptions)
-    return 'cleanedText' in result
-      ? result.cleanedText
-      : result.then(decision => latest.current.addressing === context ? decision.cleanedText : '')
+  const latest = useRef({ dispatch, failureLabel, agentNames, openPanel })
+  latest.current = { dispatch, failureLabel, agentNames, openPanel }
+  const admitFinal = useCallback((text: string, awaitingConfirmation = false): string => {
+    const { agentNames, openPanel } = latest.current
+    return evaluateOrbitAddressing(text, { alwaysOn: enabled, agentNames, awaitingConfirmation, openPanel }).cleanedText
   }, [enabled])
   const pipeline = useMemo(() => createFastVoicePipeline({
     admitFinal: event => event.alwaysOn ? admitFinal(event.text) : event.text,
@@ -126,7 +119,11 @@ export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive
       return
     }
 
-    const onInput = () => pipeline.bargeIn('typing')
+    const onInput = (event: Event) => {
+      if (isOrbitComposerInput(event.target) && orbitSpeaksReplies(callActive)) {
+        $orbitSpeechPaused.set(true)
+      }
+    }
     const onKey = (event: KeyboardEvent) => { pipeline.handleKeyDown(event) }
     window.addEventListener('input', onInput)
     window.addEventListener('keydown', onKey)
@@ -186,10 +183,6 @@ export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive
 
         const text = chatMessageText(message)
         const token = speaks() ? updateSpeechCursor(pipeline, message, text, cursor) : undefined
-        if (addressing.listening && !message.pending && text.trim() && !adoptedStoredText(message, cursor?.message)) {
-          addressing.lastTurn = performance.now()
-        }
-
         if (message.pending) {
           cursors.set(message.id, { message, text, token })
         } else {
@@ -212,7 +205,7 @@ export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive
       pipeline.bargeIn('escape')
       pipeline.dismissDisplayCard()
     }
-  }, [$messages, addressing, callActive, enabled, pipeline])
+  }, [$messages, callActive, enabled, pipeline])
 
   const transcribe = enabled && onTranscribeAudio
     ? (audio: Blob, owner?: Parameters<NonNullable<ChatBarProps['onTranscribeAudio']>>[1]) =>
@@ -220,7 +213,12 @@ export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive
     : onTranscribeAudio
   const handsFree = useMemo<HandsFreeVoiceIngress | undefined>(() => enabled ? {
     admitFinal,
-    runLocalCommand: originalText => parseOrbitCommand(originalText, latest.current.addressing.agentNames)
+    onIgnoredAmbient: () => {
+      if (latest.current.openPanel === false) {
+        showIgnoredOrbitSpeech()
+      }
+    },
+    runLocalCommand: originalText => parseOrbitCommand(originalText, latest.current.agentNames)
       ? pipeline.pushTranscript({ text: originalText, isFinal: true }).then(decision => decision.route === 'local-command')
       : false,
     silencePauseMs: pipeline.silencePauseMs,

@@ -327,8 +327,9 @@ import { startHudGameOverlayWatch } from './hud-game-overlay'
 import { applyHudResetBounds, defaultHudBounds } from './hud-geometry'
 import { registerHudIpc } from './hud-ipc'
 import { installHudModifierTap } from './hud-modifier'
-import { applyHudElectronOverlay, promoteHudOverlay } from './hud-overlay'
-import { bindNotchDisplay, hudLaunchBounds, isNotchTucked, placeOpenHud, readHudState, snapHudToPointer } from './hud-placement'
+import { createHudNativeWindow, showHudNativeWindow } from './hud-native-window'
+import { promoteHudOverlay } from './hud-overlay'
+import { bindNotchDisplay, hudLaunchBounds, isNotchTucked, placeOpenHud, readHudState, setNotchTucked, snapHudToPointer } from './hud-placement'
 import { createHudSnapShortcut } from './hud-snap-shortcut'
 import { buildHudWindowUrl } from './hud-url'
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
@@ -12046,6 +12047,7 @@ const hudWindows = new WeakSet<BrowserWindow>()
 // the HUD opened still needs a surface back — arming only on `isVisible()`
 // left the user with NO Hermes window after the second toggle (#88513).
 let hudRestoreMainWindow = false
+let orbitAlwaysOnActive = false
 
 // The session the HUD is currently on, reported by its renderer whenever the
 // selection changes. Leaving HUD mode is a HANDOFF, not just a window close:
@@ -12209,8 +12211,8 @@ function hudUrl(sessionId, profile) {
 // the truth even when the HUD is closed from its own side (⌘W / its exit row).
 // Carries the HUD's session so the app window can re-home onto it on the way
 // out (see hudSessionId).
-function broadcastHudState(open) {
-  const payload = { open, sessionId: hudSessionId }
+function broadcastHudState(open: boolean, handoff = false) {
+  const payload = { open, sessionId: hudSessionId, ...(handoff && { handoff }) }
 
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) {
@@ -12219,59 +12221,10 @@ function broadcastHudState(open) {
   }
 }
 
-function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = false) {
-  const { clientPlacement } = hudWindowing()
-  const win = new BrowserWindow({
-    ...hudLaunchBounds(IS_MAC, () => readHudState(HUD_STATE_PATH), target),
-    minWidth: clientPlacement ? 1 : 380,
-    minHeight: clientPlacement ? 1 : 160,
-    acceptFirstMouse: IS_MAC,
-    title: HUD_WINDOW_TITLE,
-    frame: false,
-    transparent: true,
-    // NOT resizable. A transparent frameless window on Windows keeps a
-    // system-level edge resize hot-zone while `resizable` is on — the OS
-    // interprets pointer capture near the edge as a resize gesture, so the
-    // window grows a few px every drag (worse at >100% DPI scaling). The
-    // composer drag calls setPosition, which must move the window, not resize
-    // it. Resizing is done by the renderer's edge/corner handles through
-    // `hermes:hud:set-bounds`, which flips resizable on for the call — the
-    // same pattern the pet overlay uses for its wheel-scale.
-    resizable: false,
-    // Allow AppKit to move the notch to a pick on another display.
-    enableLargerThanScreen: true,
-    movable: true,
-    minimizable: false,
-    maximizable: false,
-    fullscreenable: false,
-    // Keep the interactive macOS HUD as an ordinary NSWindow. NSPanel defaults
-    // hidesOnDeactivate to true, which removes the HUD while the user works in
-    // another app; the floating/all-spaces setup below supplies overlay behavior.
-    skipTaskbar: !IS_MAC,
-    hasShadow: false,
-    alwaysOnTop: true,
-    // Clips the vibrancy layer to the HUD's silhouette rather than a hard
-    // rectangle — the frost stops where the window's corners do.
-    roundedCorners: true,
-    // Vibrancy must keep rendering while the window is BLURRED: streaming under
-    // another app is the whole feature, and the default 'followWindow' kills
-    // the frost the moment something else takes focus.
-    visualEffectState: 'active',
-    hiddenInMissionControl: IS_MAC,
-    show: false,
-    backgroundColor: '#00000000',
-    // The full chat webPreferences — this window streams a real transcript, so
-    // it needs everything a chat window needs (preload bridge, autoplay for
-    // voice, the shared throttling contract).
-    webPreferences: chatWindowWebPreferences(PRELOAD_PATH)
-  })
-
-  applyHudElectronOverlay(win, process.platform)
-  win.setHiddenInMissionControl?.(true)
-
-  // Linux intentionally starts on ONE virtual desktop. During a renderer
-  // grab, hermes:hud:workspace-transfer temporarily makes the X11 window
-  // sticky; releasing it assigns the HUD to KDE's then-current desktop.
+function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = false, startTucked = false) {
+  const { clientPlacement, ignoreMouse } = hudWindowing()
+  const bounds = hudLaunchBounds(IS_MAC, () => readHudState(HUD_STATE_PATH), target)
+  const win = createHudNativeWindow(bounds, IS_MAC, HUD_WINDOW_TITLE, chatWindowWebPreferences(PRELOAD_PATH))
 
   // Streaming into a window that is ALWAYS blurred (the user is in another
   // app) is the entire feature, so it gets the same stream-aware unthrottling
@@ -12287,21 +12240,12 @@ function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = fals
     bindGeometryPersistence(win, schedulePersistHudState)
   }
 
+  const tuckedAtLaunch = startTucked && setNotchTucked(win, true, 'rest', { isMac: IS_MAC, ignoreMouse, clientPlacement })
   startHudCursorFeed(win)
   startHudGameOverlayFeed(win)
 
   wireWindowReveal(win, {
-    show: () => {
-      if (IS_MAC) {
-        win.showInactive()
-        if (sessionId || target || summon) {
-          win.focus()
-        }
-        return
-      }
-      win.show()
-      win.focus()
-    },
+    show: () => showHudNativeWindow(win, IS_MAC, tuckedAtLaunch, Boolean(sessionId || target || summon)),
     onRevealed: () => {
       // Step the app aside: the HUD IS the surface now.
       if (hudRestoreMainWindow && mainWindow && !mainWindow.isDestroyed()) {
@@ -12421,14 +12365,15 @@ function openHudWindow(sessionId, profile, target?: ScreenBounds, summon = false
       broadcastHudState(true)
     }
 
-    if (!placeOpenHud(hudWindow, IS_MAC, target, focusWindow, hudWindowing().ignoreMouse)) {
+    const { clientPlacement, ignoreMouse } = hudWindowing()
+    if (!placeOpenHud(hudWindow, IS_MAC, target, focusWindow, ignoreMouse, clientPlacement)) {
       rememberLog('[hud] native placement failed')
     }
 
     return hudWindow
   }
 
-  hudRestoreMainWindow = Boolean(mainWindow && !mainWindow.isDestroyed())
+  hudRestoreMainWindow = !orbitAlwaysOnActive && Boolean(mainWindow && !mainWindow.isDestroyed())
   hudSessionId = sessionId || null
   hudProfile = profileKey
   hudWindow = spawnHudWindow(sessionId, profileKey, target, summon)
@@ -12436,6 +12381,46 @@ function openHudWindow(sessionId, profile, target?: ScreenBounds, summon = false
   registerHudSnapShortcut()
 
   return hudWindow
+}
+
+function tuckOrbitOnMainFocus() {
+  if (orbitAlwaysOnActive && hudWindow && !hudWindow.isDestroyed() && !isNotchTucked(hudWindow)) {
+    hudWindow.webContents.send('hermes:hud:request-tuck')
+  }
+}
+
+function syncAlwaysOnOrbit(active: boolean) {
+  orbitAlwaysOnActive = active
+  if (!active) {
+    if (hudWindow && !hudWindow.isDestroyed() && isNotchTucked(hudWindow)) {
+      closeHudWindow()
+    }
+    return
+  }
+  restoreMainWindowFromHud()
+  if (!hudWindow && !backendShutdown.hasStarted() && !isQuittingForHandoff) {
+    hudSessionId = null
+    hudProfile = null
+    hudWindow = spawnHudWindow(null, null, undefined, false, true)
+    broadcastHudState(true)
+    registerHudSnapShortcut()
+  }
+  tuckOrbitOnMainFocus()
+}
+
+function handoffHudToMain(sessionId: string | null) {
+  hudSessionId = sessionId
+  if (!orbitAlwaysOnActive) {
+    closeHudWindow()
+    return
+  }
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+  } else {
+    activateWindow(mainWindow)
+  }
+  tuckOrbitOnMainFocus()
+  broadcastHudState(true, true)
 }
 
 function closeHudWindow() {
@@ -12482,6 +12467,7 @@ const pointAndChatHost = createPointAndChatHost({
   getHudWindow: () => hudWindow,
   getQuickEntryWindow: () => quickEntryWindow,
   getQuickEntryPresentation: () => quickEntryPresentation,
+  onAlwaysOnChanged: syncAlwaysOnOrbit,
   openPointedHud: (pick, bounds) => {
     const win = openHudWindow(null, null, bounds)
     hudIpc.offerPointedPick(win, pick)
@@ -12861,6 +12847,7 @@ function createWindow(bootRenderer?: { index: string; missing: string[] } | null
   // Reopen where the user left off. close is the backstop, flushed
   // synchronously before the window is gone.
   bindGeometryPersistence(mainWindow, schedulePersistWindowState)
+  mainWindow.on('focus', tuckOrbitOnMainFocus)
   mainWindow.on('maximize', schedulePersistWindowState)
   mainWindow.on('unmaximize', schedulePersistWindowState)
   mainWindow.on('close', (event: Electron.Event) => {
@@ -13447,6 +13434,7 @@ const hudIpc = registerHudIpc({
   getHudWindow: () => hudWindow,
   openHudWindow,
   closeHudWindow,
+  handoffHudToMain,
   resetHudLayout: resetHudWindowLayout,
   setHudSessionId: value => {
     hudSessionId = value
@@ -16940,7 +16928,6 @@ void app.whenReady().then(async () => {
   // it without the renderer visiting Settings. A failed registration is logged
   // here and surfaced in Settings via the IPC state (never silent).
   quickEntrySettings.restore()
-  pointAndChatHost.restoreSettings()
   const bootRenderer = DEV_SERVER ? null : resolveRendererIndexWithMissing()
   const bootRendererUrl = DEV_SERVER || pathToFileURL(bootRenderer!.index).toString()
   installCommandScreenshot({ rendererUrl: bootRendererUrl })
@@ -16986,6 +16973,7 @@ void app.whenReady().then(async () => {
     setApplicationMenu: menu => Menu.setApplicationMenu(menu),
     createWindow: () => createWindow(bootRenderer)
   })
+  pointAndChatHost.restoreSettings()
 
   // Win/Linux cold start: the launching hermes:// URL is in our own argv.
   const _coldStartLink = extractDeepLink(process.argv, DEEPLINK_SCHEMES)

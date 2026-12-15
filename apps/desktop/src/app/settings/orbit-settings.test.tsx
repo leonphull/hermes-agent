@@ -16,7 +16,7 @@ const initial: { cursorSpeed: string; enabled: boolean; error: null; registered:
   shortcut: 'Alt+Space'
 } as const
 
-function installBridge(platform: NodeJS.Platform = 'darwin') {
+function installBridge(platform: NodeJS.Platform = 'darwin', extra: Partial<NonNullable<Window['hermesDesktop']['pointAndChat']>> = {}) {
   let state = initial
   const getSettings = vi.fn(async () => state)
   const setSettings = vi.fn(async (patch: Partial<typeof initial>) => {
@@ -31,7 +31,7 @@ function installBridge(platform: NodeJS.Platform = 'darwin') {
   const openAccessibilitySettings = vi.fn(async () => undefined)
   vi.stubGlobal('hermesDesktop', {
     platform,
-    pointAndChat: { getSettings, setSettings, getPermissions, openAccessibilitySettings }
+    pointAndChat: { getSettings, setSettings, getPermissions, openAccessibilitySettings, ...extra }
   })
   return { getPermissions, getSettings, setSettings }
 }
@@ -203,4 +203,33 @@ it('shows exact app name and reveal button in guided permission dialog', async (
   expect(await screen.findByText('Electron')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Reveal in Finder' }))
   await waitFor(() => expect(revealApp).toHaveBeenCalledOnce())
+})
+
+
+it('shows live proof, distinguishes input absence and offers the native restart', async () => {
+  const enumerateDevices = vi.fn(async () => [])
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices')
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { enumerateDevices } })
+  const verifyPermissions = vi.fn(async () => ({
+    accessibility: { ok: true }, microphone: { ok: true }, screen: { ok: false, needsRestart: true }
+  }))
+  const relaunch = vi.fn(async () => undefined)
+  installBridge('darwin', { relaunch, verifyPermissions })
+  try {
+    render(<OrbitSettings />)
+    expect(verifyPermissions).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Live check' }))
+    expect(await screen.findByText('Screen Recording: Not verified')).toBeTruthy()
+    expect(screen.getByText('Accessibility: Verified')).toBeTruthy()
+    expect(screen.getByText('Microphone: Not verified')).toBeTruthy()
+    expect(enumerateDevices).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Restart app' }))
+    expect(relaunch).toHaveBeenCalledOnce()
+  } finally {
+    if (previous) {
+      Object.defineProperty(navigator, 'mediaDevices', previous)
+    } else {
+      Reflect.deleteProperty(navigator, 'mediaDevices')
+    }
+  }
 })

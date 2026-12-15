@@ -213,14 +213,14 @@ export function HudShell() {
   const gameUnder = useHudGameOverlay()
   const activityHeld = useHudHeld(gameUnder)
   const [pinned, setPinned] = useState(false)
-  const [compactOrb, setCompactOrb] = useState(false)
+  const [compactOrb, setCompactOrb] = useState(() => window.hermesDesktop?.hud?.initialTucked === true)
   const cuaControl = useStore($cuaControl)
   const cuaSafetyVisible = cuaControl.status !== 'idle'
   const orbTucked = compactOrb && !cuaSafetyVisible
   const visualState = useOrbitVisualState(orbTucked)
   const notchMode = visualState === 'chat' ? 'rest' : visualState
   const tuckRequest = useRef(0)
-  const nativeTuckedRef = useRef(false)
+  const nativeTuckedRef = useRef(compactOrb)
   const nativeNotchMode = useRef<OrbitNotchMode | null>(null)
   const notchResizeRequest = useRef(0)
   const setTucked = useCallback((value: boolean, mode: OrbitNotchMode = 'rest') => {
@@ -295,15 +295,17 @@ export function HudShell() {
   }, [holdBand])
 
   useEffect(() => window.hermesDesktop?.hud?.onExpand?.(revealPlacedHud), [revealPlacedHud])
+  useEffect(() => window.hermesDesktop?.hud?.onTuckRequested?.(tuck), [tuck])
   const held = pinned || activityHeld
   const controls = useMemo(
     () => ({
       expand: revealPlacedHud,
       pinned,
       togglePin: () => setPinned(value => !value),
-      openInChat: openHudSessionInChat
+      openInChat: openHudSessionInChat,
+      openPanel: !orbTucked
     }),
-    [pinned, revealPlacedHud]
+    [orbTucked, pinned, revealPlacedHud]
   )
 
   // Clicking away to another APP is the most common way the HUD is let go of,

@@ -3,7 +3,9 @@ import { computed } from 'nanostores'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
+import { useOrbitTranscribing } from '@/app/hud/orbit-voice-notice'
 import { useHudCapturePhase, useHudVoicePipeline } from '@/app/hud/use-hud-voice-pipeline'
+import { useOrbitAutoListen } from '@/app/hud/use-orbit-auto-listen'
 import type { HudVoiceSteerDecision, TranscriptEvent } from '@/app/hud/voice-steer'
 import { useI18n } from '@/i18n'
 import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
@@ -38,7 +40,6 @@ import {
   autoFallbackMode,
   configuredVoiceChatMode,
   engineStatusFor,
-  hudCallReady,
   hudVoiceStatusCurrent,
   liveEngineToStart,
   refreshVoiceLiveStatus,
@@ -84,8 +85,31 @@ function usePendingVoiceReply() {
   useStore($pendingVoiceReplyId)
 }
 
+function useVoiceTtsLeases(active: boolean) {
+  // Speech-output toggles are TTS warm-up / release signals. Entering a voice
+  // conversation acquires this window's lease (pre-loads the engine so the
+  // first spoken reply doesn't start with dead air); ending it releases the
+  // lease, and the backend unloads resident local models once no surface holds
+  // one. Fire-and-forget — the toggle never waits on or fails from this.
+  useEffect(() => {
+    void syncTtsLease(CONVERSATION_LEASE, active)
+  }, [active])
+
+  useEffect(() => () => void syncTtsLease(CONVERSATION_LEASE, false), [])
+
+  // "Read replies aloud" is the same signal, held for as long as the toggle is
+  // on (it mirrors voice.auto_tts, so this also warms at startup when the
+  // preference is already set).
+  const autoSpeakReplies = useStore($autoSpeakReplies)
+
+  useEffect(() => {
+    void syncTtsLease(READ_ALOUD_LEASE, autoSpeakReplies)
+  }, [autoSpeakReplies])
+}
+
 interface UseComposerVoiceArgs {
   hudMode?: boolean
+  openPanel?: boolean
   agentNames?: readonly string[]
   dispatchHudTranscript?: (event: TranscriptEvent) => Promise<HudVoiceSteerDecision>
   busy: boolean
@@ -125,6 +149,7 @@ interface UseComposerVoiceArgs {
  */
 export function useComposerVoice({
   hudMode = false,
+  openPanel,
   agentNames,
   dispatchHudTranscript,
   busy,
@@ -159,7 +184,7 @@ export function useComposerVoice({
   const hud = useHudVoicePipeline({
     enabled: hudMode, agentNames, sessionId, callActive: voiceConversationActive,
     dispatch: dispatchHudTranscript, onTranscribeAudio,
-    failureLabel: t.assistant.thread.readAloudFailed
+    failureLabel: t.assistant.thread.readAloudFailed, openPanel
   })
   useEffect(() => (voiceConversationActive ? retainVoiceStreamPaint() : undefined), [voiceConversationActive])
   // Engine selection is latched at conversation START (a Settings change
@@ -369,12 +394,8 @@ export function useComposerVoice({
    *  that connects (and bills), never the call that just ended. */
   const activateConversation = useCallback(() => {
     const status = $voiceLiveStatus.get()
-    if (hudMode && !hudCallReady(status)) {
-      void refreshVoiceLiveStatus().catch(() => undefined)
-      notify({ id: 'hud-voice-unavailable', kind: 'warning', message: t.settings.pointAndChat.voiceUnavailable })
-      return
-    }
     const mode = selectedVoiceChatMode(status)
+    // Vendor live audio bypasses Orbit’s addressing gate; use chained instead.
     const liveMode = hudMode ? null : liveEngineToStart(status)
 
     if (!hudMode && isLiveEngineMode(mode)) {
@@ -576,6 +597,7 @@ export function useComposerVoice({
     wordsStore: chainedConversation.liveTranscript
   }
   const conversation = liveEngineActive ? liveConversation : chainedView
+  useOrbitTranscribing(hudMode && voiceConversationActive, conversation.status === 'transcribing')
 
   useEffect(() => {
     if (!voiceConversationActive) {
@@ -740,25 +762,7 @@ export function useComposerVoice({
 
   useEffect(() => resumeWakeIfPaused, [resumeWakeIfPaused])
 
-  // Speech-output toggles are TTS warm-up / release signals. Entering a voice
-  // conversation acquires this window's lease (pre-loads the engine so the
-  // first spoken reply doesn't start with dead air); ending it releases the
-  // lease, and the backend unloads resident local models once no surface holds
-  // one. Fire-and-forget — the toggle never waits on or fails from this.
-  useEffect(() => {
-    void syncTtsLease(CONVERSATION_LEASE, voiceConversationActive && !liveEngineActive)
-  }, [liveEngineActive, voiceConversationActive])
-
-  useEffect(() => () => void syncTtsLease(CONVERSATION_LEASE, false), [])
-
-  // "Read replies aloud" is the same signal, held for as long as the toggle is
-  // on (it mirrors voice.auto_tts, so this also warms at startup when the
-  // preference is already set).
-  const autoSpeakReplies = useStore($autoSpeakReplies)
-
-  useEffect(() => {
-    void syncTtsLease(READ_ALOUD_LEASE, autoSpeakReplies)
-  }, [autoSpeakReplies])
+  useVoiceTtsLeases(voiceConversationActive && !liveEngineActive)
 
   // Explicit start/end for the on-screen conversation controls (the hotkey uses
   // the gated toggle above).
@@ -768,6 +772,8 @@ export function useComposerVoice({
     setVoiceConversationActive(false)
     void conversation.end()
   }, [conversation])
+
+  useOrbitAutoListen(hudMode && !disabled && Boolean(onTranscribeAudio) && voiceStatus === 'idle', voiceConversationActive, openPanel, startCall, endConversation)
 
   // ChatBar stays mounted across chat switches (HADESK-620), so the microphone
   // and hands-free conversation no longer unmount with the chat they started

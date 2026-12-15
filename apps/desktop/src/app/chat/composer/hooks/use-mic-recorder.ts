@@ -13,6 +13,7 @@ export interface MicRecorderOptions {
   onLevel?: (level: number) => void
   onError?: (error: Error) => void
   onSilence?: () => void
+  adaptiveSilence?: boolean
   /** The level meter died (AudioContext device/renderer error). Recording
    *  goes on, but silence detection and `heardSpeech` are blind from here. */
   onMeterFailure?: () => void
@@ -64,6 +65,22 @@ interface MicRecorderHandle {
   start: (options?: MicRecorderOptions) => Promise<void>
   stop: () => Promise<MicRecording | null>
   cancel: () => void
+}
+
+function adaptiveSpeechGate() {
+  // Per take, so a device switch or a loud take cannot poison the next one.
+  let noiseFloor = 0
+  return (level: number, threshold: number, heardSpeech: boolean) => {
+    if (!heardSpeech && level < threshold) {
+      const blend = level > noiseFloor ? 0.02 : 0.2
+      noiseFloor = noiseFloor === 0 ? level : noiseFloor + blend * (level - noiseFloor)
+    }
+    // Never learn from voiced frames. Require the original onset threshold,
+    // but permit a modest ambient band at the end of an actual utterance.
+    return heardSpeech && noiseFloor > 0
+      ? Math.max(threshold * 0.85, Math.min(0.25, threshold * 1.35, noiseFloor * 1.5))
+      : threshold
+  }
 }
 
 /** "Microphone unsupported" copy. The Webapp opened over plain HTTP from another machine is an
@@ -288,9 +305,9 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
 
   /** Speech/silence tracking for one take's level frames. `isLive` fences a
    *  replaced meter; `meterStartedAt` anchors the idle (no speech) timer. */
-  const levelHandler =
-    (options: MicRecorderOptions, isLive: () => boolean, meterStartedAt: () => number) =>
-    (normalized: number, now: number, isCurrent: boolean) => {
+  const levelHandler = (options: MicRecorderOptions, isLive: () => boolean, meterStartedAt: () => number) => {
+    const gate = options.adaptiveSilence ? adaptiveSpeechGate() : null
+    return (normalized: number, now: number, isCurrent: boolean) => {
       if (!isLive()) {
         return
       }
@@ -309,7 +326,8 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
         typeof options.silenceLevel === 'function' ? options.silenceLevel() : (options.silenceLevel ?? 0)
 
       if (speechThreshold > 0 && options.onSilence && !silenceTriggeredRef.current) {
-        if (normalized >= speechThreshold) {
+        const threshold = gate?.(normalized, speechThreshold, heardSpeechRef.current) ?? speechThreshold
+        if (normalized >= threshold) {
           if (!heardSpeechRef.current) {
             heardSpeechRef.current = true
             options.onSpeechStart?.()
@@ -334,6 +352,8 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
         }
       }
     }
+
+  }
 
   const meterFailure = (options: MicRecorderOptions) => {
     const recorder = recorderRef.current

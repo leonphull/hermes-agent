@@ -12,7 +12,9 @@ import type { MachineProfile } from '../electron/machine-profile'
 import type { HermesNotification } from '../electron/notification-types'
 import type {
   CursorSpeed,
+  OrbitAppIdentity,
   OrbitPermissions,
+  OrbitPermissionVerification,
   PointAndChatStatus,
   PointedPick,
   QuickEntryPresentation
@@ -201,23 +203,25 @@ declare global {
         close: () => Promise<{ ok: boolean }>
         openInChat: (sessionId: null | string) => Promise<{ ok: boolean }>
         setTucked?: (value: boolean, orbit?: OrbitNotchMode) => Promise<boolean>
+        initialTucked?: boolean
         onExpand?: (callback: () => void) => () => void
+        onTuckRequested?: (callback: () => void) => () => void
         readPointedPick: () => Promise<{ id: number; pick: PointedPick } | null>
         ackPointedPick: (id: number) => Promise<void>
         onPointedPick: (callback: () => void) => () => void
         setIgnoreMouse: (ignore: boolean) => void
         cuaSafety?: (action: 'pause' | 'reset' | 'resume' | 'stop' | 'start' | 'finish') => void
         onCuaSafety?: (callback: (action: 'pause' | 'stop') => void) => () => void
-        beginMove: () => void
+        beginMove: (mode?: 'orbit') => void
         endMove: () => void
-        moveBy: (delta: { width: number; height: number }) => void
+        moveBy: (delta?: { width: number; height: number }) => void
         setWorkspaceTransfer?: (transferring: boolean) => void
         setBounds: (bounds: { x: number; y: number; width: number; height: number }) => void
         resetLayout: () => Promise<{ ok: boolean }>
         setFrost: (showing: boolean) => Promise<{ ok: boolean }>
         setSession: (sessionId: null | string) => void
         onGoto: (callback: (sessionId: string) => void) => () => void
-        onChanged: (callback: (state: { open: boolean; sessionId: null | string }) => void) => () => void
+        onChanged: (callback: (state: { handoff?: boolean; open: boolean; sessionId: null | string }) => void) => () => void
         onCursor: (callback: (point: { x: number; y: number } | null) => void) => () => void
         onGameOverlay: (callback: (state: { active: boolean; app: string }) => void) => () => void
       }
@@ -265,9 +269,12 @@ declare global {
       }
       pointAndChat?: {
         getPermissions: () => Promise<OrbitPermissions>
+        verifyPermissions?: () => Promise<OrbitPermissionVerification>
         requestPermission?: (permission: keyof OrbitPermissions) => Promise<OrbitPermissions>
-        getAppIdentity?: () => Promise<{ appName: string; appPath: string; platform: NodeJS.Platform }>
+        getAppIdentity?: () => Promise<OrbitAppIdentity>
         revealApp?: () => Promise<boolean>
+        startAppDrag?: () => Promise<boolean>
+        relaunch?: () => Promise<void>
         getSettings: () => Promise<PointAndChatStatus>
         setSettings: (patch: { cursorSpeed?: CursorSpeed; enabled?: boolean; shortcut?: string }) => Promise<PointAndChatStatus>
         openAccessibilitySettings: () => Promise<void>

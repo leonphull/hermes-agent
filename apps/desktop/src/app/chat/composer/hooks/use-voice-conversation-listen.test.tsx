@@ -295,26 +295,28 @@ describe('useVoiceConversation listening', () => {
 describe.each([true, false])('HUD hands-free recorder (streaming: %s)', streaming => {
   afterEach(cleanup)
 
-  it('uses the HUD hold, ignores ambient finals, consumes a command, and submits the next addressed request', async () => {
+  it('uses the HUD hold, ignores ambient finals, consumes a command, and submits the next direct request', async () => {
     live.sessions.length = 0
     live.config = { stt: { mode: 'relay', streaming_conversation: streaming }, tts: { mode: 'relay' } }
-    let final = 'They were talking in the hallway.'
+    let final = 'Hallo, hier ist Leon.'
     live.final = async () => final
     const onTranscribeAudio = vi.fn(async () => final)
     const onUserSpeech = vi.fn()
+    const onIgnoredAmbient = vi.fn()
     const admitted = vi.fn((text: string, awaitingConfirmation: boolean) =>
       Promise.resolve(evaluateOrbitAddressing(text, { alwaysOn: true, awaitingConfirmation })).then(value => value.cleanedText))
     const runLocalCommand = vi.fn((text: string) => Boolean(parseOrbitCommand(text)))
     const { hook, onSubmit } = renderConversation(onTranscribeAudio, {
       onUserSpeech,
-      handsFree: { admitFinal: admitted, runLocalCommand, silencePauseMs: () => 260, speaks: () => true }
+      handsFree: { admitFinal: admitted, onIgnoredAmbient, runLocalCommand, silencePauseMs: () => 260, speaks: () => true }
     })
     await act(async () => { await hook.result.current.start() })
     await waitFor(() => expect(hook.result.current.status).toBe('listening'))
     expect((lastStartOptions().silenceMs as () => number)()).toBe(260)
     await speakTurn('Hey Orbit, stop')
-    expect(admitted).toHaveBeenCalledExactlyOnceWith('They were talking in the hallway.', false)
+    expect(admitted).toHaveBeenCalledExactlyOnceWith('Hallo, hier ist Leon.', false)
     expect(onUserSpeech).not.toHaveBeenCalled()
+    expect(onIgnoredAmbient).toHaveBeenCalledOnce()
     expect(runLocalCommand).not.toHaveBeenCalled()
     expect(onSubmit).not.toHaveBeenCalled()
     await waitFor(() => expect(hook.result.current.status).toBe('listening'))
@@ -323,9 +325,9 @@ describe.each([true, false])('HUD hands-free recorder (streaming: %s)', streamin
     expect(runLocalCommand).toHaveBeenCalledExactlyOnceWith('Hey Hermes, pause')
     expect(onSubmit).not.toHaveBeenCalled()
     await waitFor(() => expect(hook.result.current.status).toBe('listening'))
-    final = 'Hey Orbit, what time is it?'
+    final = 'Hörst du mich?'
     await speakTurn()
-    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('what time is it?')
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('Hörst du mich?')
     expect(onTranscribeAudio).toHaveBeenCalledTimes(streaming ? 0 : 3)
   })
 

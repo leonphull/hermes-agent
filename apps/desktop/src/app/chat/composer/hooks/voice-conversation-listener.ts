@@ -211,6 +211,7 @@ export function createConversationListener(voiceAudible: () => boolean): Convers
 
 export interface HandsFreeVoiceIngress {
   admitFinal: (text: string, awaitingConfirmation: boolean) => string | Promise<string>
+  onIgnoredAmbient?: () => void
   runLocalCommand: (originalText: string) => boolean | Promise<boolean>
   silencePauseMs: () => number
   speechThresholdMultiplier?: () => number
@@ -237,7 +238,11 @@ export async function prepareVoiceFinal(
   if (!live()) {
     return null
   }
-  if (!text || prompt !== askedPromptKey?.()) {
+  if (!text) {
+    handsFree.onIgnoredAmbient?.()
+    return ''
+  }
+  if (prompt !== askedPromptKey?.()) {
     return ''
   }
   // The pending question owns its answer, even when it also names a local control (e.g. "abbrechen").

@@ -30,9 +30,10 @@ const context: PointedContext = {
 
 describe('Point and Chat settings', () => {
   it('uses platform defaults, canonicalizes valid chords, and rejects reserved ones', () => {
-    expect(sanitizePointAndChatSettings(null, 'darwin')).toEqual({ cursorSpeed: 'balanced', enabled: true, shortcut: 'Option+Space' })
-    expect(sanitizePointAndChatSettings(null, 'linux')).toEqual({ cursorSpeed: 'balanced', enabled: true, shortcut: 'Alt+Space' })
-    expect(sanitizePointAndChatSettings({ enabled: false, shortcut: ' shift + ctrl + k ' }, 'darwin')).toEqual({
+    expect(sanitizePointAndChatSettings(null, 'darwin')).toEqual({ alwaysOn: true, cursorSpeed: 'balanced', enabled: true, shortcut: 'Option+Space' })
+    expect(sanitizePointAndChatSettings(null, 'linux')).toEqual({ alwaysOn: true, cursorSpeed: 'balanced', enabled: true, shortcut: 'Alt+Space' })
+    expect(sanitizePointAndChatSettings({ alwaysOn: false, enabled: false, shortcut: ' shift + ctrl + k ' }, 'darwin')).toEqual({
+      alwaysOn: false,
       cursorSpeed: 'balanced',
       enabled: false,
       shortcut: 'Control+Shift+K'

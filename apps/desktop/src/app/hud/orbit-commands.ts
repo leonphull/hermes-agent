@@ -27,7 +27,7 @@ const VOICE_AND_TEXT = /^(?:text und sprache|sprache und text|mit sprache|sprich
 const CONTROLS: ReadonlyArray<readonly [RegExp, OrbitControl]> = [
   [/^(?:stop|stopp|stoppe|halt|halt an|abbrechen)$/, 'stop'],
   [/^(?:pause|pausier(?:e)?)$/, 'pause'],
-  [/^(?:weiter|mach weiter|resume|continue)$/, 'resume'],
+  [/^(?:weiter|mach weiter|hör zu|hoer zu|listen|resume|continue)$/, 'resume'],
   [/^(?:mach das (?:ganze )?noch ?mal|nochmal|retry|try again)$/, 'retry'],
   [/^(?:hol(?:e)? (?:dir )?(?:einen|['’]?nen) (?:unabhängigen )?reviewer|independent review|get an independent reviewer)$/, 'independent-review'],
   [/^(?:blende (?:die )?karten aus|karten ausblenden|clear (?:the )?overlay)$/, 'clear-overlay']

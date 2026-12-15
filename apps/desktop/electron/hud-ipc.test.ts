@@ -45,7 +45,7 @@ it.each([
   ['darwin', '', true],
   ['win32', '', true],
   ['linux', 'x11', true],
-  ['linux', 'wayland', false]
+  ['linux', 'wayland', true]
 ] as const)('applies Orbit tuck capabilities on %s %s', (platform, session, placed) => {
   vi.stubEnv('XDG_SESSION_TYPE', session)
   const { win, invoke, ignore, event } = makeHud(platform)
@@ -54,7 +54,10 @@ it.each([
   for (const [mode, width] of [['rest', 36], ['listening', 158], ['working', 204], ['awaiting', 204]] as const) {
     expect(invoke(event, true, mode)).toBe(placed)
     if (placed) {
-      expect(win.getBounds()).toEqual({ x: -1200 + (1200 - width) / 2, y: 20, width, height: 36 })
+      expect(win.getBounds()).toEqual({
+        x: session === 'wayland' ? original.x : -1200 + (1200 - width) / 2,
+        y: session === 'wayland' ? original.y : 20, width, height: 36
+      })
     }
   }
   expect(invoke(event, false)).toBe(placed)

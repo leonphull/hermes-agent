@@ -13,17 +13,10 @@ import { useI18n } from '@/i18n'
 
 import type { OrbitPermissions } from '../../../electron/point-and-chat'
 
+import { type OrbitBridge, OrbitPermissionCheck } from './orbit-permission-check'
 import { Pill } from './primitives'
 
 export type OrbitPermissionKey = keyof OrbitPermissions
-
-interface OrbitPermissionBridge {
-  getAppIdentity?: () => Promise<{ appName: string; appPath: string; platform: NodeJS.Platform }>
-  getPermissions: () => Promise<OrbitPermissions>
-  openAccessibilitySettings: () => Promise<void>
-  requestPermission?: (permission: OrbitPermissionKey) => Promise<OrbitPermissions>
-  revealApp?: () => Promise<boolean>
-}
 
 function osSteps(
   platform: NodeJS.Platform | undefined,
@@ -60,19 +53,22 @@ export function OrbitPermissionDialog({
   onOpenChange,
   permission,
   platform,
+  restartSuggested,
   status
 }: {
-  api: OrbitPermissionBridge
+  api: OrbitBridge
   onPermissionsChange: (next: OrbitPermissions) => void
   onOpenChange: (open: boolean) => void
   permission: OrbitPermissionKey | null
   platform?: NodeJS.Platform
+  restartSuggested: boolean
   status: OrbitPermissions[OrbitPermissionKey]
 }) {
   const { t } = useI18n()
   const copy = t.settings.orbit
   const [appName, setAppName] = useState('Hermes')
   const [appPath, setAppPath] = useState('')
+  const [icon, setIcon] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
@@ -84,6 +80,7 @@ export function OrbitPermissionDialog({
       if (alive && info?.appName) {
         setAppName(info.appName)
         setAppPath(info.appPath || '')
+        setIcon(info.iconDataUrl ?? null)
       }
     }).catch(() => undefined)
     const timer = window.setInterval(() => {
@@ -110,6 +107,8 @@ export function OrbitPermissionDialog({
       } else if (permission === 'accessibility') {
         await api.openAccessibilitySettings()
       }
+    } catch {
+      // Leave setup open so the user can try again or reveal the app manually.
     } finally {
       setBusy(false)
     }
@@ -117,6 +116,7 @@ export function OrbitPermissionDialog({
 
   const canOpenSystem = platform === 'darwin' || platform === 'win32'
   const canReveal = Boolean(api.revealApp) && (platform === 'darwin' || platform === 'win32')
+  const canDrag = Boolean(api.startAppDrag && appPath) && canOpenSystem
   const steps = permission ? osSteps(platform, permission, appName, copy.permissionGuide) : []
   const tone = status === 'granted' ? 'success' : status === 'denied' || status === 'restricted' ? 'warn' : 'muted'
 
@@ -133,8 +133,27 @@ export function OrbitPermissionDialog({
           <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-muted-foreground">{copy.permissionGuide.appEntryLabel}</span>
-              <span className="font-mono font-semibold text-foreground">{appName}</span>
+              <span
+                className={canDrag
+                  ? 'flex cursor-grab select-none items-center gap-2 rounded-md border border-border bg-background px-2 py-1 font-semibold shadow-sm active:cursor-grabbing'
+                  : 'flex items-center gap-2 font-semibold'}
+                draggable={canDrag}
+                onDragStart={event => {
+                  event.preventDefault()
+                  if (canDrag) {
+                    void api.startAppDrag?.().catch(() => undefined)
+                  }
+                }}
+              >
+                {icon && <img alt="" className="size-6" draggable={false} src={icon} />}
+                {appName}
+              </span>
             </div>
+            {canReveal && (
+              <Button className="mt-2" onClick={() => void api.revealApp?.().catch(() => undefined)} size="sm" variant="outline">
+                {platform === 'darwin' ? copy.permissionGuide.revealInFinder : copy.permissionGuide.revealApp}
+              </Button>
+            )}
             {appPath && <div className="mt-1 truncate font-mono text-xs text-muted-foreground">{appPath}</div>}
           </div>
           <ol className="list-decimal space-y-2 pl-5 text-foreground">
@@ -142,6 +161,7 @@ export function OrbitPermissionDialog({
               <li key={step}>{step}</li>
             ))}
           </ol>
+          <OrbitPermissionCheck api={api} restartSuggested={restartSuggested} />
         </div>
         <DialogFooter className="flex flex-wrap items-center justify-between gap-2 sm:justify-between">
           <div className="flex flex-wrap gap-2">
@@ -150,11 +170,7 @@ export function OrbitPermissionDialog({
                 {copy.permissionGuide.openSystemSettings}
               </Button>
             )}
-            {canReveal && (
-              <Button onClick={() => void api.revealApp?.()} size="sm" variant="outline">
-                {platform === 'darwin' ? copy.permissionGuide.revealInFinder : copy.permissionGuide.revealApp}
-              </Button>
-            )}
+
           </div>
           <DialogClose asChild>
             <Button size="sm" variant="ghost">{copy.permissionGuide.done}</Button>

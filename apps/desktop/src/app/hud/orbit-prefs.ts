@@ -29,6 +29,16 @@ function orbitPreference<T extends string | null>(name: string, values: readonly
   )
 }
 
+function orbitToggle(name: string) {
+  return persistentAtom(`hermes.desktop.orbit.${name}`, true, {
+    decode: raw => raw !== 'false', encode: value => String(value)
+  }, { syncWindows: true })
+}
+
+// Electron is authoritative for Always-on; settings mirror the acknowledged value.
+export const $orbitAlwaysOn = orbitToggle('alwaysOn')
+export const $orbitAutoListen = orbitToggle('autoListen')
+
 // Machine-local Orbit choices; these never rewrite the profile's model or TTS defaults.
 export const $orbitSpeedMode = orbitPreference<OrbitSpeedMode>('speedMode', ORBIT_SPEED_MODES, 'balanced')
 export const $orbitReplyMode = orbitPreference<OrbitReplyMode | null>('replyMode', ORBIT_REPLY_MODES, null)

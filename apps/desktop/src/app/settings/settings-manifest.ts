@@ -387,6 +387,16 @@ export const SETTINGS_MANIFEST = {
     }
   },
   orbit: {
+    alwaysOn: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'always on', 'background', 'pill'],
+      copy: t => ({ label: t.settings.orbit.alwaysOn })
+    },
+    autoListen: {
+      available: hasOrbitSettings,
+      keywords: ['orbit', 'auto listen', 'voice', 'microphone'],
+      copy: t => ({ label: t.settings.orbit.autoListen })
+    },
     pointAndChat: {
       available: hasOrbitSettings,
       keywords: ['orbit', 'point and chat', 'screen context', 'cursor', 'highlight'],

@@ -18,6 +18,9 @@ import { $voiceStreamPaintOwners } from '@/store/voice-stream-paint'
 import { ORBIT_NOTCH_WIDTH } from '../../../electron/hud-geometry'
 import { type CursorSpeed, isCursorSpeed } from '../../../electron/point-and-chat'
 
+import { $orbitVoiceNotice } from './orbit-voice-notice'
+import { useOrbitDrag } from './use-orbit-drag'
+
 function HudCursorSpeed() {
   const { t } = useI18n()
   const copy = t.settings.pointAndChat
@@ -127,13 +130,18 @@ export function SkydiveVoiceOrb({ compactOrb, visualState, tuckDisabled, onToggl
   const step = useStore($activeStep)
   const profile = profiles.find(entry => entry.name === activeProfile)
   const profileName = profile ? profileLabel(profile) : defaultAgentDisplayName(activeProfile)
+  const { dragging, onClickCapture, onPointerDown, onPointerMove, onPointerUp } = useOrbitDrag()
+  const wayland = window.hermesDesktop?.hud?.windowing?.clientPlacement === false
   const identity = [profileName, model || profile?.model].filter(Boolean).join(' · ')
-  const listening = t.settings.hudVoice.listening
+  const notice = useStore($orbitVoiceNotice)
+  const listening = notice === 'transcribing' ? t.composer.transcribing : notice === 'ignored' ? t.settings.orbit.ambientIgnored : t.settings.hudVoice.listening
   const awaiting = t.sidebar.row.waitingForAnswer
   const status = { listening, working: step || copy.agentWorking, awaiting, rest: '', chat: '' }[visualState]
 
   return (
     <div
+      className={wayland ? 'hud-native-drag orbit-native-drag' : undefined}
+      data-hud-grabbing={dragging ? '' : undefined}
       data-orbit-state={visualState}
       data-skydive-dock
       style={compactOrb && visualState !== 'chat' && !window.hermesDesktop?.hud?.setTucked
@@ -147,6 +155,12 @@ export function SkydiveVoiceOrb({ compactOrb, visualState, tuckDisabled, onToggl
         data-skydive-orb={visualState}
         disabled={tuckDisabled}
         onClick={onToggleCompactOrb}
+        onClickCapture={onClickCapture}
+        onLostPointerCapture={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
         size="sm"
         type="button"
         variant="ghost"

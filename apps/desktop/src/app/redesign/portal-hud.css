@@ -226,3 +226,16 @@
 [data-hud-shell] [data-slot='aui_voice-spoken-lines'] {
   display: none;
 }
+
+
+/* The Wayland compositor owns the drag. A grip above the buttons leaves their click targets intact. */
+[data-hud-shell] [data-skydive-dock].orbit-native-drag {
+  position: relative;
+  padding-top: 10px;
+  -webkit-app-region: drag;
+}
+
+[data-hud-shell] [data-skydive-dock].orbit-native-drag::before {
+  top: 3px;
+  width: min(24px, 60%);
+}

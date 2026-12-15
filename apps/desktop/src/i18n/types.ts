@@ -1138,6 +1138,15 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       shortcuts: string
       openShortcut: string
       stopShortcut: string
+      alwaysOn: string
+      autoListen: string
+      listen: string
+      listening: string
+      ambientIgnored: string
+      liveCheck: string
+      restartApp: string
+      liveVerified: string
+      liveNotVerified: string
       speedVoice: string
       voiceSpeed: string
       ultrafast: string

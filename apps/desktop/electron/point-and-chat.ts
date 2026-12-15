@@ -55,13 +55,26 @@ export interface QuickEntryPresentation {
 
 export const CURSOR_SPEED_MS = { deliberate: 480, balanced: 260, fast: 90 } as const
 export type CursorSpeed = keyof typeof CURSOR_SPEED_MS
-export type PointAndChatSettings = QuickEntrySettings & { cursorSpeed: CursorSpeed }
+export type PointAndChatSettings = QuickEntrySettings & { alwaysOn?: boolean; cursorSpeed: CursorSpeed }
 export type PointAndChatStatus = PointAndChatSettings & QuickEntryRegistration
 export type OrbitPermissionStatus = 'granted' | 'denied' | 'restricted' | 'not-determined' | 'unknown'
 export interface OrbitPermissions {
   accessibility: OrbitPermissionStatus
   microphone: OrbitPermissionStatus
   screen: OrbitPermissionStatus
+}
+
+export interface OrbitAppIdentity {
+  appName: string
+  appPath: string
+  iconDataUrl: string | null
+  platform: NodeJS.Platform
+}
+
+export interface OrbitPermissionVerification {
+  accessibility: { ok: boolean }
+  microphone: { ok: boolean }
+  screen: { ok: boolean; needsRestart: boolean }
 }
 
 export function isCursorSpeed(value: unknown): value is CursorSpeed {
@@ -73,6 +86,7 @@ export function sanitizePointAndChatSettings(raw: unknown, platform = process.pl
   const parsed = parseQuickEntryShortcut(record.shortcut)
 
   return {
+    alwaysOn: record.alwaysOn !== false,
     cursorSpeed: isCursorSpeed(record.cursorSpeed) ? record.cursorSpeed : 'balanced',
     enabled: record.enabled === undefined ? true : record.enabled === true,
     shortcut: parsed.ok ? parsed.accelerator : platform === 'darwin' ? 'Option+Space' : 'Alt+Space'

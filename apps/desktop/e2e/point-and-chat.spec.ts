@@ -228,7 +228,7 @@ app.whenReady().then(() => {
   }
 })
 
-test('Hermes HUD pins across blur and opens the exact live chat', async ({}, testInfo) => {
+test('Always-on Orbit starts tucked, pins across blur and hands its live chat back without closing', async ({}, testInfo) => {
   test.setTimeout(240_000)
   // Use two disposable homes and a loopback gateway so the smoke does not
   // depend on the machine's Desktop install, gateway owner or provider.
@@ -245,13 +245,18 @@ test('Hermes HUD pins across blur and opens the exact live chat', async ({}, tes
   let live: Awaited<ReturnType<typeof launchCoreApp>> | undefined
   try {
     remote = await startRemoteBackend(server)
-    live = await launchCoreApp(coreAppEnv(client, remoteEnv(remote)))
+    live = await launchCoreApp(coreAppEnv(client, remoteEnv(remote)), ['--use-fake-device-for-media-stream'])
     const fixture = live
     await waitForInteractive(fixture.app, fixture.page, 90_000)
-    const next = fixture.app.waitForEvent('window')
-    await fixture.page.evaluate(() => (window as unknown as { hermesDesktop: { hud: { open: () => Promise<unknown> } } }).hermesDesktop.hud.open())
-    const hud = await next
+    const getHud = () => fixture.app.windows().find(page => page.url().includes('win=hud'))
+    await expect.poll(() => Boolean(getHud())).toBe(true)
+    const hud = getHud()!
     const shell = hud.locator('[data-hud-shell]')
+    await expect(shell).toHaveAttribute('data-hud-mode', 'orb')
+    expect(await fixture.app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows().some(win => win.isVisible() && !win.webContents.getURL().includes('win=hud'))
+    )).toBe(true)
+    await fixture.page.evaluate(() => (window as unknown as { hermesDesktop: { hud: { open: () => Promise<unknown> } } }).hermesDesktop.hud.open())
     const input = hud.locator('[data-slot="composer-rich-input"]').first()
     await expect(input).toBeEditable({ timeout: 45_000 })
     await expect(shell).toHaveAttribute('data-hud-mode', 'chat')
@@ -308,9 +313,9 @@ test('Hermes HUD pins across blur and opens the exact live chat', async ({}, tes
     await hud.evaluate(() => window.dispatchEvent(new Event('blur')))
     await expect(shell).toHaveAttribute('data-hud-pinned', '')
     await expect(shell).toHaveAttribute('data-hud-held', '')
-    const closed = hud.waitForEvent('close')
     await hud.getByRole('button', { name: 'Open in Chat' }).click()
-    await closed
+    await expect(shell).toHaveAttribute('data-hud-mode', 'orb')
+    expect(hud.isClosed()).toBe(false)
     // Main omits the default-profile query; HUD includes it. The route path is the stored session ID.
     const storedSessionPath = sessionRoute.split('?')[0]
     await expect.poll(() => fixture.page.evaluate(() => location.hash.split('?')[0])).toBe(storedSessionPath)

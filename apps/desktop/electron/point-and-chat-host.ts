@@ -1,7 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { app, type BrowserWindow, desktopCapturer, globalShortcut, ipcMain, shell, systemPreferences } from 'electron'
+import { app, type BrowserWindow, desktopCapturer, globalShortcut, ipcMain, nativeImage, shell, systemPreferences } from 'electron'
 
 import { errorMessage } from './hardening'
 import { linuxOzoneBackend } from './hud-windowing'
@@ -9,7 +9,9 @@ import {
   CURSOR_SPEED_MS,
   highlightOverlayBounds,
   isCursorSpeed,
+  type OrbitAppIdentity,
   type OrbitPermissions,
+  type OrbitPermissionVerification,
   POINT_AND_CHAT_EXTRA_HEIGHT,
   type PointAndChatSettings,
   type PointedPick,
@@ -39,6 +41,7 @@ interface PointAndChatHostOptions {
   getQuickEntryPresentation: () => QuickEntryPresentation | null
   openPointedHud: (pick: PointedPick, bounds: Electron.Rectangle) => void
   log: (message: string) => void
+  onAlwaysOnChanged?: (active: boolean) => void
 }
 
 const UNKNOWN_PERMISSIONS: OrbitPermissions = { accessibility: 'unknown', microphone: 'unknown', screen: 'unknown' }
@@ -47,13 +50,7 @@ type OrbitPermissionKey = keyof OrbitPermissions
 
 const ORBIT_PERMISSION_KEYS = new Set<OrbitPermissionKey>(['accessibility', 'microphone', 'screen'])
 
-export interface OrbitAppIdentity {
-  appName: string
-  appPath: string
-  platform: NodeJS.Platform
-}
-
-export function resolveOrbitAppTarget(execPath: string, platform: NodeJS.Platform): OrbitAppIdentity {
+export function resolveOrbitAppTarget(execPath: string, platform: NodeJS.Platform): Omit<OrbitAppIdentity, 'iconDataUrl'> {
   if (platform === 'darwin') {
     const marker = '.app/Contents/MacOS/'
     const idx = execPath.indexOf(marker)
@@ -62,7 +59,7 @@ export function resolveOrbitAppTarget(execPath: string, platform: NodeJS.Platfor
       return { appName: path.basename(bundlePath, '.app'), appPath: bundlePath, platform }
     }
   }
-  const base = path.basename(execPath).replace(/\.exe$/i, '') || 'Hermes'
+  const base = (platform === 'win32' ? path.win32 : path).basename(execPath).replace(/\.exe$/i, '') || 'Hermes'
   return { appName: base, appPath: execPath, platform }
 }
 
@@ -145,6 +142,33 @@ async function getOrbitPermissions(platform: NodeJS.Platform, inspector: PointAn
   return x11 ? { ...UNKNOWN_PERMISSIONS, screen: 'granted' } : UNKNOWN_PERMISSIONS
 }
 
+const UNVERIFIED_PERMISSIONS: OrbitPermissionVerification = {
+  accessibility: { ok: false }, microphone: { ok: false }, screen: { ok: false, needsRestart: false }
+}
+
+async function verifyScreen(platform: NodeJS.Platform): Promise<OrbitPermissionVerification['screen']> {
+  const ok = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 64, height: 64 } })
+    .then(sources => sources.some(source => !source.thumbnail.isEmpty()), () => false)
+  const needsRestart = !ok && platform === 'darwin' && systemPreferences.getMediaAccessStatus('screen') === 'granted'
+  return { ok, needsRestart }
+}
+
+async function verifyAccessibility(inspector: PointAndChatInspector, platform: NodeJS.Platform): Promise<boolean> {
+  const helperTrusted = await inspector.check().catch(() => null)
+  const hostTrusted = platform === 'darwin' && systemPreferences.isTrustedAccessibilityClient?.(false)
+  return helperTrusted === true || hostTrusted === true
+}
+
+async function verifyOrbitPermissions(platform: NodeJS.Platform, inspector: PointAndChatInspector): Promise<OrbitPermissionVerification> {
+  const [screen, accessibility, microphone] = await Promise.all([
+    verifyScreen(platform).catch(() => UNVERIFIED_PERMISSIONS.screen),
+    verifyAccessibility(inspector, platform).catch(() => false),
+    Promise.resolve().then(() => platform === 'linux' || systemPreferences.getMediaAccessStatus('microphone') === 'granted').catch(() => false)
+  ])
+  // Linux has no Electron microphone permission status. The renderer still has to find an audio input.
+  return { accessibility: { ok: accessibility }, microphone: { ok: microphone }, screen }
+}
+
 export function createPointAndChatHost(options: PointAndChatHostOptions, hermesHome: string) {
   const platform = options.platform ?? (options.isMac ? 'darwin' : process.platform)
   const configPath = path.join(app.getPath('userData'), 'point-and-chat.json')
@@ -192,6 +216,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     onPick: options.openPointedHud
   })
   const shortcut = createQuickEntryShortcut(globalShortcut, () => {
+    // The picker owns its toggle state; an existing HUD must never consume this chord.
     options.dismissQuickEntry()
     picker.toggle()
   })
@@ -218,7 +243,19 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     outline = null
   }
 
-  function registerIpc() {
+  const appTarget = () => resolveOrbitAppTarget(process.execPath, platform)
+  let iconPromise: Promise<Electron.NativeImage | null> | undefined
+  async function loadAppIcon() {
+    try {
+      return await app.getFileIcon(appTarget().appPath, { size: 'normal' })
+    } catch {
+      return null
+    }
+  }
+  const getAppIcon = () => iconPromise ??= loadAppIcon()
+  const alwaysOnActive = (settings: PointAndChatSettings) => settings.enabled && settings.alwaysOn !== false
+
+  function registerPermissionIpc() {
     ipcMain.handle('hermes:point-and-chat:permissions:get', async event =>
       isPointAndChatSender(event) ? getOrbitPermissions(platform, inspector) : UNKNOWN_PERMISSIONS
     )
@@ -228,11 +265,38 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
       }
       return requestOrbitPermission(platform, inspector, permission as OrbitPermissionKey)
     })
-    ipcMain.handle('hermes:point-and-chat:app-identity', event => {
+    ipcMain.handle('hermes:point-and-chat:permissions:verify', event =>
+      isPointAndChatSender(event) ? verifyOrbitPermissions(platform, inspector) : UNVERIFIED_PERMISSIONS
+    )
+    ipcMain.handle('hermes:point-and-chat:app-identity', async (event): Promise<OrbitAppIdentity> => {
       if (!isPointAndChatSender(event)) {
-        return { appName: 'Hermes', appPath: '', platform }
+        return { appName: 'Hermes', appPath: '', iconDataUrl: null, platform }
       }
-      return resolveOrbitAppTarget(process.execPath, platform)
+      let iconDataUrl: string | null = null
+      try {
+        iconDataUrl = (await getAppIcon())?.toDataURL() ?? null
+      } catch {
+        // The app path and Finder fallback remain usable without an icon.
+      }
+      return { ...appTarget(), iconDataUrl }
+    })
+    ipcMain.handle('hermes:point-and-chat:start-app-drag', async event => {
+      if (!isPointAndChatSender(event) || (platform !== 'darwin' && platform !== 'win32')) {
+        return false
+      }
+      const image = await getAppIcon()
+      if (!isPointAndChatSender(event)) {
+        return false
+      }
+      event.sender.startDrag({ file: appTarget().appPath, icon: image ?? nativeImage.createEmpty() })
+      return true
+    })
+    ipcMain.handle('hermes:point-and-chat:relaunch', event => {
+      if (!isPointAndChatSender(event)) {
+        return
+      }
+      app.relaunch()
+      app.exit(0)
     })
     ipcMain.handle('hermes:point-and-chat:reveal-app', event => {
       if (!isPointAndChatSender(event)) {
@@ -245,6 +309,10 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
       shell.showItemInFolder(appPath)
       return true
     })
+  }
+
+  function registerIpc() {
+    registerPermissionIpc()
     ipcMain.handle('hermes:point-and-chat:settings:get', event => {
       if (!isPointAndChatSender(event)) {
         throw new Error('Untrusted Point and Chat sender')
@@ -263,6 +331,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
       }
 
       const next: PointAndChatSettings = {
+        alwaysOn: typeof patch?.alwaysOn === 'boolean' ? patch.alwaysOn : current.alwaysOn,
         cursorSpeed: speed ?? current.cursorSpeed,
         enabled: typeof patch?.enabled === 'boolean' ? patch.enabled : current.enabled,
         shortcut: parsed.accelerator
@@ -270,6 +339,9 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
       fs.mkdirSync(path.dirname(configPath), { recursive: true })
       fs.writeFileSync(configPath, JSON.stringify(next, null, 2), 'utf8')
       cursorSpeed = next.cursorSpeed
+      if (alwaysOnActive(next) !== alwaysOnActive(current)) {
+        options.onAlwaysOnChanged?.(alwaysOnActive(next))
+      }
       return next.enabled === current.enabled && next.shortcut === current.shortcut
         ? { ...shortcut.current(), ...next }
         : applySettings(next)
@@ -383,8 +455,10 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     },
     registerIpc,
     restoreSettings() {
-      applySettings(readSettings())
+      const settings = readSettings()
+      applySettings(settings)
       watchBrowserPointer()
+      options.onAlwaysOnChanged?.(alwaysOnActive(settings))
     },
     showHighlight(win: BrowserWindow) {
       if (!outline) {

@@ -1,9 +1,11 @@
+import { useStore } from '@nanostores/react'
 import { IconPlayerStop, IconX } from '@tabler/icons-react'
 
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 
 import type { HudDisplayCard, HudDisplayCardKind, HudVoicePhase } from './fast-voice-pipeline'
+import { $orbitVoiceNotice } from './orbit-voice-notice'
 
 export interface HudVoiceIndicatorProps {
   phase: HudVoicePhase
@@ -74,6 +76,8 @@ export function HudVoiceIndicator({
 }: HudVoiceIndicatorProps) {
   const { t } = useI18n()
   const copy = t.settings.hudVoice
+  const notice = useStore($orbitVoiceNotice)
+  const cue = notice === 'transcribing' ? t.composer.transcribing : notice === 'ignored' ? t.settings.orbit.ambientIgnored : null
 
   if (phase === 'idle' && !displayCard) {
     return null
@@ -101,7 +105,7 @@ export function HudVoiceIndicator({
           role="status"
         >
           <span aria-hidden className={`size-2 shrink-0 rounded-full ${PHASE_DOT_CLASS[phase]}`} />
-          <span>{phaseLabel[phase]}</span>
+          <span>{cue ?? phaseLabel[phase]}</span>
           {onStop && (
             <Button
               aria-label={phase === 'speaking' ? copy.stopSpeaking : t.common.cancel}

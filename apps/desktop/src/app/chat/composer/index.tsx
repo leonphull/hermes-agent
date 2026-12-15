@@ -13,7 +13,7 @@ import {
 import { clipboardMediaDrops } from '@/app/chat/hooks/use-composer-actions'
 import { useTourMarker } from '@/app/chat/tour-marker'
 import { useHudComposerDrag } from '@/app/hud/composer-drag'
-import { HudComposerChrome, hudVoiceControls, usePointedComposer } from '@/app/hud/pointed-context'
+import { HudComposerChrome, hudVoiceControls, useOrbitOpenPanel, usePointedComposer } from '@/app/hud/pointed-context'
 import { useHudAgentNames } from '@/app/hud/use-hud-agent-names'
 import { hudBusyInputMode, useHudInput } from '@/app/hud/use-hud-input'
 import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
@@ -1434,8 +1434,10 @@ export function ChatBar({
   } = useComposerDrop({ cwd, insertInlineRefs, onAttachDroppedItems, recordUndoPoint, requestMainFocus, sessionId })
 
   const voiceRef = useRef<ReturnType<typeof useComposerVoice> | null>(null)
+  const openPanel = useOrbitOpenPanel()
   const voice = useComposerVoice({
     hudMode,
+    openPanel,
     agentNames,
     dispatchHudTranscript: event => hudInput.dispatch(event, { voiceTurn: true }).then(result => result.decision),
     busy,

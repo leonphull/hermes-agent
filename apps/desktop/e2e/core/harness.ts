@@ -250,13 +250,13 @@ export async function withWebapp(
   }
 }
 
-export async function launchCoreApp(env: Record<string, string>): Promise<{ app: ElectronApplication; page: Page }> {
+export async function launchCoreApp(env: Record<string, string>, extraArgs: readonly string[] = []): Promise<{ app: ElectronApplication; page: Page }> {
   if (!fs.existsSync(path.join(DESKTOP_ROOT, 'dist', 'electron-main.mjs'))) {
     throw new Error("Desktop dist not built: run 'pnpm run build' in apps/desktop first")
   }
 
   // Select Ozone before launch; an entrypoint relaunch breaks Playwright's process attachment.
-  const args = [DESKTOP_ROOT, '--disable-gpu', '--no-sandbox']
+  const args = [DESKTOP_ROOT, '--disable-gpu', '--no-sandbox', ...extraArgs]
 
   if (process.platform === 'linux' && (env.WAYLAND_DISPLAY || env.XDG_SESSION_TYPE === 'wayland')) {
     args.push(`--ozone-platform=${env.ELECTRON_OZONE_PLATFORM_HINT === 'x11' ? 'x11' : 'wayland'}`)
