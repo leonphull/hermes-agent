@@ -397,6 +397,26 @@ class CuaDriverBackend(_CaptureMixin, _InputMixin, ComputerUseBackend):
         """Set cua-driver config keys (e.g. ``max_image_dimension``); unknown keys pass through — cua-driver validates."""
         return self._action("set_config", dict(config))
 
+    def pause(self, reason: str = "paused") -> None:
+        """Pause local CuaDriver input actions until explicit Resume + fresh capture."""
+        self._session.pause(reason=reason)
+
+    def resume(self) -> None:
+        """Resume after pause; coordinate/input actions remain gated until a fresh capture runs."""
+        self._session.resume()
+
+    def lock(self, reason: str = "kill_switch") -> None:
+        """Hard-lock local CuaDriver input actions (Double-Esc kill-switch)."""
+        self._session.lock(reason=reason)
+
+    def unlock(self) -> None:
+        """Lift a local hard lock while requiring a fresh capture before input."""
+        self._session.unlock()
+
+    @property
+    def capture_required(self) -> bool:
+        return self._session.capture_required
+
     def call_tool(self, name: str, args: Optional[dict[str, Any]] = None, *, timeout: float = 30.0) -> dict[str, Any]:
         """Generic escape hatch: call any cua-driver MCP tool by name. ``session`` is injected via setdefault, so
         this is the supported path for tools the wrapper does not type-wrap (preferred over ``self._session.call_tool``)."""

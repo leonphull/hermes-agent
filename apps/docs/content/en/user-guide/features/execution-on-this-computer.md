@@ -133,3 +133,27 @@ terminal backend (`terminal_backends/device.py`), which runs each command as one
 A connection to a backend with no session authority (a standalone `hermes dashboard`) runs its agent on
 the legacy sidecar; it uses the same routes and tools, with the requests sent through the sidecar's own
 server-request registry (`tui_gateway/user_device_sidecar.py`).
+
+### Computer Use safety controls
+
+While a Computer Use turn runs in the HUD, Electron monitors the screen cursor
+and registers a global **Escape** shortcut, so **two presses within 600 ms** stop
+input even when another application has focus or Computer Use is paused. If Electron
+cannot register Escape, **Cmd/Ctrl+Shift+Escape** is the fallback (single press).
+Moving the physical mouse more than 12 pixels pauses Computer Use. A driver pointer
+receipt can account for one cursor change within 250 ms, not subsequent movement.
+Ordinary HUD click-through cursor events do not count as physical takeover.
+
+Pause and Stop fence both execution-on-this-computer commands and the local Python
+CuaDriver backend. The local fence is stored atomically in the active Hermes home
+as `cua-killswitch.json`. An in-flight local input request is cancelled and its MCP
+connection is closed. Input already delivered to the OS cannot be undone. Resume
+requires a successful image or accessibility capture begun after the latest
+transition. A malformed fence fails closed. Closing Desktop does not clear an
+existing fence.
+
+The HUD retains the affected session's lock when you view another chat. Stop asks
+that session's gateway to interrupt; a failed request remains visibly locked and
+can be retried with **Stop**. Only an idle confirmation for the tracked session
+clears a confirmed Stop, not the idle state of a different chat. A finished turn
+never clears Pause: use **Resume** to hand control back.

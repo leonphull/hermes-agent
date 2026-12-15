@@ -1794,6 +1794,15 @@ export const esOverrides = {
       cardQuestion: 'Pregunta',
       cardSummary: 'Resumen'
     },
+    cuaControl: {
+      ariaLabel: 'Controles de Computer Use',
+      moving: 'Actuando',
+      thinking: 'Pensando',
+      paused: 'En pausa',
+      pause: 'Pausar',
+      resume: 'Reanudar',
+      stop: 'Detener'
+    },
     quickEntry: {
       enabledTitle: 'Entrada rápida',
       enabledDesc:

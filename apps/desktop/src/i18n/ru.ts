@@ -1182,6 +1182,15 @@ export const ruOverrides = {
       cardQuestion: 'Вопрос',
       cardSummary: 'Сводка'
     },
+    cuaControl: {
+      ariaLabel: 'Управление Computer Use',
+      moving: 'Действует',
+      thinking: 'Думает',
+      paused: 'Пауза',
+      pause: 'Пауза',
+      resume: 'Продолжить',
+      stop: 'Стоп'
+    },
     quickEntry: {
       enabledTitle: 'Быстрый ввод',
       enabledDesc:

@@ -1022,7 +1022,7 @@ class TestCuaDriverSessionReconnect:
         session._lifecycle_future = None
         session._setup_error = None
         session._declared_session_id = None
-        session._call_tool_async = lambda name, args: ("call", name, args)
+        session._call_tool_async = lambda name, args, started=None: ("call", name, args)
         # Record what reconnect does — stop then start, in that order.
         session._reconnect_log = []
         session._stop_lifecycle_locked = lambda: session._reconnect_log.append("stop")

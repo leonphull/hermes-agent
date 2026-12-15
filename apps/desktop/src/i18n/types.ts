@@ -1166,6 +1166,15 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       cardQuestion: string
       cardSummary: string
     }
+    cuaControl: {
+      ariaLabel: string
+      moving: string
+      thinking: string
+      paused: string
+      pause: string
+      resume: string
+      stop: string
+    }
     quickEntry: {
       enabledTitle: string
       enabledDesc: string

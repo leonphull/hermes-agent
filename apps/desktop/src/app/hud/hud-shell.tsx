@@ -5,6 +5,7 @@ import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState }
 import { useNavigate } from 'react-router'
 
 import { useViewedInterval } from '@/hooks/use-viewed-interval'
+import { $cuaControl } from '@/store/cua-control'
 import { $activeSessionAwaitingInput } from '@/store/prompts'
 import { $busy, $messages } from '@/store/session'
 
@@ -12,6 +13,7 @@ import { RICH_INPUT_SLOT } from '../chat/composer/rich-editor'
 import { WiredPane } from '../contrib/wiring'
 
 import { useHudClickThrough } from './click-through'
+import { CuaControlBar } from './cua-control-bar'
 import { useHudGameOverlay } from './game-overlay'
 import { useHudGlass } from './glass'
 import { openHudSessionInChat, useHudGoto, useReportHudSession } from './handoff'
@@ -159,6 +161,8 @@ function useRecentActivity(): [boolean, () => void] {
 function useHudHeld(gameUnder: boolean): boolean {
   const awaiting = useStore($activeSessionAwaitingInput)
   const busy = useStore($busy)
+  const cua = useStore($cuaControl)
+  const cuaVisible = cua.status === 'moving' || cua.status === 'thinking' || cua.status === 'paused'
 
   // The reply landing must stay readable. Held for the whole turn AND for a
   // grace window after it ends, tracked here rather than by re-arming
@@ -180,7 +184,7 @@ function useHudHeld(gameUnder: boolean): boolean {
     return () => clearTimeout(timer)
   }, [busy])
 
-  return gameUnder || awaiting || busy || grace
+  return gameUnder || awaiting || busy || grace || cuaVisible
 }
 
 /**
@@ -362,6 +366,8 @@ export function HudShell() {
           without the app's chat surface having to know about it. FIRST child so
           it paints behind the transcript. */}
       <div aria-hidden data-hud-glass />
+
+      <CuaControlBar />
 
       <HudControlsProvider value={controls}>
         <WiredPane part="chatRoutes" />

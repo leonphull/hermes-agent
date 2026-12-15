@@ -995,6 +995,15 @@ export const zhHantSettings = {
       cardQuestion: '問題',
       cardSummary: '摘要'
     },
+    cuaControl: {
+      ariaLabel: 'Computer Use 控制',
+      moving: '操作中',
+      thinking: '思考中',
+      paused: '已暫停',
+      pause: '暫停',
+      resume: '繼續',
+      stop: '停止'
+    },
     quickEntry: {
       enabledTitle: '快速輸入',
       enabledDesc: '用全域快速鍵在任何地方喚出一個小輸入框，無需開啟 Hermes 即可送出提示。',

@@ -786,6 +786,15 @@ export const arSettings = {
       cardQuestion: 'سؤال',
       cardSummary: 'ملخّص'
     },
+    cuaControl: {
+      ariaLabel: 'عناصر تحكّم Computer Use',
+      moving: 'يتحرّك',
+      thinking: 'يفكّر',
+      paused: 'متوقف مؤقتًا',
+      pause: 'إيقاف مؤقت',
+      resume: 'استئناف',
+      stop: 'إيقاف'
+    },
     quickEntry: {
       enabledTitle: 'الإدخال السريع',
       enabledDesc: 'استدعِ محرّرا صغيرا من أي مكان باختصار عام وأرسل طلبا دون فتح Hermes.',

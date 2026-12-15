@@ -195,6 +195,8 @@ declare global {
         ackPointedPick: (id: number) => Promise<void>
         onPointedPick: (callback: () => void) => () => void
         setIgnoreMouse: (ignore: boolean) => void
+        cuaSafety?: (action: 'pause' | 'reset' | 'resume' | 'stop' | 'start' | 'finish') => void
+        onCuaSafety?: (callback: (action: 'pause' | 'stop') => void) => () => void
         beginMove: () => void
         endMove: () => void
         moveBy: (delta: { width: number; height: number }) => void

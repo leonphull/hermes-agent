@@ -29,6 +29,15 @@ import {
   withAgentUserDeviceMode,
   withoutUserDeviceMachine
 } from '../../../shared/src/user-device'
+import {
+  type CuaPoint,
+  type CuaSafetyAction,
+  isCuaCaptureCommand,
+  isCuaDriverCommand,
+  isCuaInputCommand,
+  isCuaPointerCommand
+} from '../cua-killswitch'
+import { validCaptureOutput } from '../cua-killswitch/capture'
 
 import type { DeviceExecSpec, RunningDeviceExec } from './executor'
 
@@ -47,6 +56,7 @@ export const BASH_NEEDED = 'Bash is needed to run commands on this computer. Ins
 interface Running {
   agent: string
   exec: RunningDeviceExec
+  isCua: boolean
   sessionId: string
 }
 
@@ -67,6 +77,8 @@ export interface UserDeviceAuthorityDeps {
   execHost: () => Pick<DeviceExecSpec, 'env' | 'isWindows' | 'spawnCwd'>
   run: (spec: DeviceExecSpec) => RunningDeviceExec
   now?: () => number
+  onCuaActivity?: () => void
+  onCuaPointer?: (point: CuaPoint | null) => void
 }
 
 const refuse = (message: string) => ({ code: DEVICE_REFUSED, message, ok: false }) as const
@@ -82,10 +94,54 @@ export class UserDeviceAuthority {
   private running = new Map<string, Running>()
   private agentModes: Record<string, UserDeviceMode>
   private readonly now: () => number
+  private cuaState: 'active' | 'paused' | 'stopped' = 'active'
+  private cuaCaptureRequired = false
+  private cuaGeneration = 0
 
   constructor(private readonly deps: UserDeviceAuthorityDeps) {
     this.agentModes = { ...deps.agents }
     this.now = deps.now ?? Date.now
+  }
+
+  /**
+   * Local pre-CuaDriver safety control: pauses or locks CuaDriver in Electron
+   * immediately without waiting on the gateway, cancelling any in-flight
+   * `cua-driver` process and requiring a fresh capture after Resume.
+   */
+  setCuaSafetyAction(action: CuaSafetyAction): { captureRequired: boolean; state: 'active' | 'paused' | 'stopped' } {
+    this.cuaGeneration += 1
+
+    if (action === 'stop') {
+      this.cuaState = 'stopped'
+      this.cuaCaptureRequired = true
+      this.cancelRunningCua()
+    } else if (action === 'pause') {
+      this.cuaState = 'paused'
+      this.cuaCaptureRequired = true
+      this.cancelRunningCua()
+    } else if (action === 'resume') {
+      if (this.cuaState === 'paused') {
+        this.cuaState = 'active'
+        this.cuaCaptureRequired = true
+      }
+    } else if (action === 'reset') {
+      this.cuaState = 'active'
+      this.cuaCaptureRequired = false
+    }
+
+    return this.getCuaSafetyState()
+  }
+
+  getCuaSafetyState(): { captureRequired: boolean; state: 'active' | 'paused' | 'stopped' } {
+    return { captureRequired: this.cuaCaptureRequired, state: this.cuaState }
+  }
+
+  private cancelRunningCua() {
+    for (const entry of this.running.values()) {
+      if (entry.isCua) {
+        entry.exec.cancel()
+      }
+    }
   }
 
   get agents(): Record<string, UserDeviceMode> {
@@ -208,6 +264,24 @@ export class UserDeviceAuthority {
       : 'The grant belongs to another chat.'
   }
 
+  private cuaProblem(command: string): string | null {
+    if (this.cuaState === 'stopped') {
+      return 'Computer Use was stopped locally by kill-switch.'
+    }
+    if (this.cuaState === 'paused') {
+      return 'Computer Use is paused locally until explicit Resume.'
+    }
+    return this.cuaCaptureRequired && isCuaInputCommand(command)
+      ? 'Fresh capture is required after resume before sending coordinate input.' : null
+  }
+
+  private completeCapture(command: string, generation: number, result: DeviceExecResult): void {
+    if (isCuaCaptureCommand(command) && result.exit_code === 0 && validCaptureOutput(result.output) &&
+      generation === this.cuaGeneration && this.cuaState === 'active') {
+      this.cuaCaptureRequired = false
+    }
+  }
+
   async exec(params: DeviceExecRequestParams, agent: UserDeviceAgent): Promise<UserDeviceAnswer<DeviceExecResult>> {
     if (this.foreign(params.device_id)) {
       return notThis()
@@ -228,6 +302,13 @@ export class UserDeviceAuthority {
       return refuse('A command with this exec id is already running.')
     }
 
+    const isCua = isCuaDriverCommand(params.command)
+
+    const cuaProblem = isCua ? this.cuaProblem(params.command) : null
+    if (cuaProblem) {
+      return refuse(cuaProblem)
+    }
+
     const shell = this.deps.shell()
 
     const host = this.deps.execHost()
@@ -237,6 +318,15 @@ export class UserDeviceAuthority {
     }
 
     const timeoutS = Math.min(Math.max(Number(params.timeout_s) || DEFAULT_TIMEOUT_S, 1), MAX_TIMEOUT_S)
+
+    const captureGeneration = this.cuaGeneration
+    const pointerAction = isCua && isCuaPointerCommand(params.command)
+    if (isCua) {
+      this.deps.onCuaActivity?.()
+    }
+    if (pointerAction) {
+      this.deps.onCuaPointer?.(null)
+    }
 
     const running = this.deps.run({
       ...host,
@@ -248,10 +338,21 @@ export class UserDeviceAuthority {
       timeoutMs: timeoutS * 1000
     })
 
-    this.running.set(params.exec_id, { agent: userDeviceAgentKey(agent), exec: running, sessionId: params.session_id })
+    this.running.set(params.exec_id, {
+      agent: userDeviceAgentKey(agent),
+      exec: running,
+      isCua,
+      sessionId: params.session_id
+    })
 
     try {
-      return { ok: true, result: await running.done }
+      const result = await running.done
+
+      if (isCua) {
+        this.completeCapture(params.command, captureGeneration, result)
+      }
+
+      return { ok: true, result }
     } finally {
       this.running.delete(params.exec_id)
     }

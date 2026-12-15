@@ -1794,6 +1794,15 @@ export const deOverrides = {
       cardQuestion: 'Frage',
       cardSummary: 'Zusammenfassung'
     },
+    cuaControl: {
+      ariaLabel: 'Computer-Use-Steuerung',
+      moving: 'Bewegt',
+      thinking: 'Denkt',
+      paused: 'Pausiert',
+      pause: 'Pause',
+      resume: 'Weiter',
+      stop: 'Stopp'
+    },
     quickEntry: {
       enabledTitle: 'Schnelleingabe',
       enabledDesc:

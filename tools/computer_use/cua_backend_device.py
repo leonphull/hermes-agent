@@ -121,12 +121,23 @@ class _DeviceCuaSession(_CuaDriverSession):
                 self._run(f"{self._driver('stop')} >/dev/null 2>&1; rm -f {self._heartbeat} "
                           f"{shlex.quote(self._file_prefix + '.log')}", timeout=15)
 
+    _uses_local_fence = False
+
     def call_tool(self, name: str, args: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
+        if (refusal := self._check_input_guard(name)) is not None:
+            return refusal
         if not self._started:
             self.start()
-        result = self._call_tool_via_cli(name, args, timeout)
+        started = (self._capture_generation, self._local_fence())
+        try:
+            result = self._call_tool_via_cli(name, args, timeout)
+        except Exception:
+            if name not in self._TRANSPORT_REPLAY_SAFE_TOOLS:
+                self.mark_capture_required("transport_outcome_unknown")
+            raise
         if name == "start_session" and result.get("isError") is not True and isinstance(args.get("session"), str):
             self._declared_session_id = args["session"]
+        self._update_capture_guard_from_result(name, result, started)
         return result
 
     def _call_tool_via_cli(self, name: str, args: dict[str, Any], timeout: float) -> dict[str, Any]:

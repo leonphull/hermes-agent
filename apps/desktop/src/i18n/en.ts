@@ -1369,6 +1369,15 @@ export const en: Translations = {
       cardQuestion: 'Question',
       cardSummary: 'Summary'
     },
+    cuaControl: {
+      ariaLabel: 'Computer Use controls',
+      moving: 'Moving',
+      thinking: 'Thinking',
+      paused: 'Paused',
+      pause: 'Pause',
+      resume: 'Resume',
+      stop: 'Stop'
+    },
     quickEntry: {
       enabledTitle: 'Quick Entry',
       enabledDesc:
