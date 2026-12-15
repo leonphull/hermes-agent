@@ -3,6 +3,8 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { evaluateOrbitAddressing } from '@/app/hud/orbit-addressing-gate'
+import { stopVoicePlayback } from '@/lib/voice-playback'
 import { $autoSpeakReplies } from '@/store/voice-prefs'
 
 import type { MicRecording } from './use-mic-recorder'
@@ -10,6 +12,7 @@ import { useVoiceConversation } from './use-voice-conversation'
 
 interface BargeHandlers {
   onSpeech: (duringPlayback: boolean) => void
+  silenceMs: () => number
   onUtterance: (audio: Blob | null) => void
 }
 
@@ -182,6 +185,59 @@ describe('chained Voice Chat: speech while a turn runs', () => {
 
     expect(onInterrupt).not.toHaveBeenCalled()
     expect(hook.result.current.status).toBe('idle')
+  })
+
+  it('ignores a HUD barge-in before dispatch and only accepts a short answer after the card is asked', async () => {
+    const prompt = { choices: [], key: 'approval:a1', kind: 'approval' as const, question: 'use this folder', sessionId: 's1' }
+    let pending: typeof prompt | null = null
+    const answer = vi.fn(async () => true)
+    const onAside = vi.fn()
+    const onInterrupt = vi.fn()
+    const onUserSpeech = vi.fn()
+    const heard = ['Hey Orbit, check this folder.', 'ja', 'ja']
+    const hook = renderHook(({ busy }) => useVoiceConversation({
+      busy,
+      enabled: true,
+      externalSpeech: true,
+      handsFree: {
+        admitFinal: async (text, awaitingConfirmation) => (await evaluateOrbitAddressing(text, { alwaysOn: true, awaitingConfirmation })).cleanedText,
+        runLocalCommand: () => false,
+        silencePauseMs: () => 260,
+        speaks: () => true
+      },
+      consumePendingResponse: vi.fn(),
+      onAside,
+      onInterrupt,
+      onUserSpeech,
+      onSubmit: (): void => { hook.rerender({ busy: true }) },
+      onTranscribeAudio: async () => heard.shift() ?? '',
+      pendingResponse: () => null,
+      voicePrompts: { answer, pending: () => pending, speech: p => p.question }
+    }), { initialProps: { busy: false } })
+    await act(async () => { await hook.result.current.start() })
+    await waitFor(() => expect(hook.result.current.status).toBe('listening'))
+    micHandle.stop.mockResolvedValueOnce({ audio: new Blob(['q']), durationMs: 900, heardSpeech: true })
+    await act(async () => { hook.result.current.stopTurn() })
+    await waitFor(() => expect(mocks.barge).toHaveLength(1))
+    vi.mocked(stopVoicePlayback).mockClear()
+    expect(mocks.barge[0].silenceMs()).toBe(260)
+    act(() => mocks.barge[0].onSpeech(false))
+    expect(stopVoicePlayback).not.toHaveBeenCalled()
+    await act(async () => mocks.barge[0].onUtterance(new Blob(['ambient'])))
+    expect(answer).not.toHaveBeenCalled()
+    expect(stopVoicePlayback).not.toHaveBeenCalled()
+    expect(onUserSpeech).not.toHaveBeenCalled()
+    await waitFor(() => expect(mocks.barge).toHaveLength(2))
+    pending = prompt
+    await waitFor(() => expect(mocks.playSpeechText).toHaveBeenCalledWith(prompt.question, expect.anything()))
+    await act(async () => {
+      mocks.barge[1].onSpeech(false)
+      mocks.barge[1].onUtterance(new Blob(['answer']))
+    })
+    expect(answer).toHaveBeenCalledExactlyOnceWith(prompt, 'yes')
+    expect(onUserSpeech).toHaveBeenCalledOnce()
+    expect(onAside).not.toHaveBeenCalled()
+    expect(onInterrupt).not.toHaveBeenCalled()
   })
 
   it('a spoken "yes" answers the approval the turn is blocked on, once, and is not handed to the task', async () => {

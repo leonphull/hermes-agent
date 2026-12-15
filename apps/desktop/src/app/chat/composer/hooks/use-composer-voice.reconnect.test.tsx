@@ -84,8 +84,8 @@ vi.mock('@/store/voice-live', () => ({
   selectedVoiceChatMode: (status: null | VoiceLiveStatus) => status?.mode ?? 'chained'
 }))
 
-vi.mock('@/store/voice-prefs', () => ({
-  $autoSpeakReplies: { get: () => false },
+vi.mock('@/store/voice-prefs', async () => ({
+  $autoSpeakReplies: (await import('nanostores')).atom(false),
   $voiceStopPhrase: { get: () => null },
   setAutoSpeakReplies: vi.fn(async () => undefined)
 }))
@@ -100,10 +100,10 @@ vi.mock('../focus', () => ({
   onComposerVoiceToggleRequest: vi.fn(() => () => undefined)
 }))
 
-vi.mock('../scope', () => ({
-  useComposerScope: () => ({ $messages: { get: () => [] } }),
-  useComposerSurfaceId: () => null
-}))
+vi.mock('../scope', async () => {
+  const messages = (await import('nanostores')).atom([])
+  return { useComposerScope: () => ({ $messages: messages }), useComposerSurfaceId: () => null }
+})
 
 vi.mock('./use-auto-speak-replies', () => ({ useAutoSpeakReplies: vi.fn() }))
 
@@ -212,7 +212,9 @@ describe('useComposerVoice "Call again"', () => {
     hook.rerender({ disabled: false })
     expect(mocks.liveRenders.some(render => render.enabled)).toBe(false)
     act(() => hook.result.current.startConversation())
-    expect(mocks.liveRenders.at(-1)).toMatchObject({ enabled: true, mode: 'elevenlabs-live' })
+    expect(hook.result.current.voiceConversationActive).toBe(true)
+    expect(hook.result.current.activeLiveMode).toBeNull()
+    expect(mocks.liveRenders.some(render => render.enabled)).toBe(false)
     act(() => hook.result.current.endConversation())
     expect(hook.result.current.voiceConversationActive).toBe(false)
     expect(mocks.liveRenders.at(-1)?.enabled).toBe(false)
