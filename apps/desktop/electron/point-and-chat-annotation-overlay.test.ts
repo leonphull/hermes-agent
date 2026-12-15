@@ -125,6 +125,7 @@ vi.mock('electron', () => {
     app: { getPath: () => '/unused', getAppPath: () => '/unused' },
     globalShortcut: { register: () => true, unregister: () => {} },
     shell: {},
+    powerMonitor: { on: () => {}, removeListener: () => {} },
     systemPreferences: { getMediaAccessStatus: (kind: string) => (kind === 'screen' ? 'granted' : 'not-determined') },
     ipcMain: {
       on: () => {},
