@@ -11,6 +11,7 @@ export type OrbitAddressingDecision =
   | { decision: 'accept'; cleanedText: string }
   | { decision: 'ignore_ambient'; cleanedText: '' }
 
+const STRIP_NON_SPEECH_TAGS = /(?:^|\s)(?:\[[^\]]+\]|\([^)]+\)|\*[^*]+\*|♪[^♪]*♪?)(?=$|\s|[.,!?;:])/gu
 const FILLER = /^(?:(?:äh+m?|öh+m?|um+|uh+|h+m+|m+h+m+|genau|okay|ok|ja|yeah|yep|moment|just a moment)(?:\s+|$))+$/iu
 const CONFIRMATION = /^(?:ja|yes|jetzt|now|ok(?:ay)? mach|okay|ok|abbrechen|nein|no|cancel|confirm|bestätigen|go ahead)$/iu
 const POSSIBLY_ADDRESSED = /^(?:(?:bitte|please)\b|(?:kannst|könntest|würdest|sollst) du\b|(?:could|can|would|will) you\b|(?:zeig\p{L}*|prüf\p{L}*|schreib\p{L}*|erklär\p{L}*|öffne\p{L}*|such\p{L}*|lies|mach\p{L}*|beende\p{L}*|starte\p{L}*|klick\p{L}*|schließ\p{L}*|wechsel\p{L}*|sag\p{L}*|fasse?|zeige?|sende?|find|show|check|write|explain|open|search|read|do|start|click|close|switch|tell|send|run|summari[sz]e)(?!\p{L}))/iu
@@ -50,9 +51,13 @@ function confirmationDecision(body: string, awaiting: boolean | undefined): Orbi
 
 /** Optional explicit addressing overrides room chatter, never an explicit third-party address. */
 export function evaluateOrbitAddressing(transcript: string, context: OrbitAddressingContext): OrbitAddressingDecision {
-  const text = transcript.trim()
+  const raw = transcript.trim()
   if (!context.alwaysOn) {
-    return accept(text)
+    return accept(raw)
+  }
+  const text = raw.replace(STRIP_NON_SPEECH_TAGS, ' ').replace(/\s+/g, ' ').trim()
+  if (!text) {
+    return IGNORE
   }
 
   const addressed = orbitWakeAddress(text, context.agentNames)

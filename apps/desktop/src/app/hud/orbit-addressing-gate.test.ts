@@ -32,4 +32,15 @@ describe.each([true, false])('Orbit direct speech (openPanel=%s)', openPanel => 
 
 it('leaves explicit capture outside ambient-talk filtering', () => {
   expect(evaluateOrbitAddressing('  okay  ', { alwaysOn: false })).toEqual(accepted('okay'))
+
+})
+
+it('ignores STT bracketed background-noise tags and strips them from real speech', () => {
+  expect(evaluateOrbitAddressing('[background noise]', { alwaysOn: true })).toEqual({ decision: 'ignore_ambient', cleanedText: '' })
+  expect(evaluateOrbitAddressing('(keyboard clicking)', { alwaysOn: true })).toEqual({ decision: 'ignore_ambient', cleanedText: '' })
+  expect(evaluateOrbitAddressing('[silence] [music]', { alwaysOn: true })).toEqual({ decision: 'ignore_ambient', cleanedText: '' })
+  expect(evaluateOrbitAddressing('[background noise] Klick mal oben links', { alwaysOn: true })).toEqual({
+    decision: 'accept',
+    cleanedText: 'Klick mal oben links'
+  })
 })
