@@ -31,6 +31,7 @@ const localSkin = ipcRenderer.sendSync('hermes:skin:local')
 const uiPreferencesSnapshot = ipcRenderer.sendSync('hermes:ui-preferences:snapshot')
 
 contextBridge.exposeInMainWorld('hermesDesktop', {
+  platform: process.platform,
   glassSupported: translucencySupport?.glass === true,
   translucencySupported: translucencySupport?.translucency === true,
   // Launch-flag fact: the app was started with --local, so the renderer may
@@ -155,7 +156,7 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     open: request => ipcRenderer.invoke('hermes:hud:open', request),
     close: () => ipcRenderer.invoke('hermes:hud:close'),
     openInChat: sessionId => ipcRenderer.invoke('hermes:hud:openInChat', sessionId),
-    setTucked: process.platform === 'darwin'
+    setTucked: hudWindowing?.clientPlacement === true
       ? (value, orbit) => ipcRenderer.invoke('hermes:hud:tuck', value, orbit)
       : undefined,
     onExpand: (callback: () => void) => {
@@ -324,14 +325,12 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       return () => ipcRenderer.removeListener('hermes:quick-entry:late-result', listener)
     }
   },
-  pointAndChat: process.platform === 'darwin'
-    ? {
-        getPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:get'),
-        getSettings: () => ipcRenderer.invoke('hermes:point-and-chat:settings:get'),
-        setSettings: patch => ipcRenderer.invoke('hermes:point-and-chat:settings:set', patch),
-        openAccessibilitySettings: () => ipcRenderer.invoke('hermes:point-and-chat:open-accessibility-settings')
-      }
-    : undefined,
+  pointAndChat: {
+    getPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:get'),
+    getSettings: () => ipcRenderer.invoke('hermes:point-and-chat:settings:get'),
+    setSettings: patch => ipcRenderer.invoke('hermes:point-and-chat:settings:set', patch),
+    openAccessibilitySettings: () => ipcRenderer.invoke('hermes:point-and-chat:open-accessibility-settings')
+  },
   annotations: {
     show: (payload: unknown) => ipcRenderer.invoke('hermes:annotations:show', payload),
     clear: () => ipcRenderer.invoke('hermes:annotations:clear')

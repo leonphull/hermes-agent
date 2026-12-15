@@ -1780,6 +1780,7 @@ export const deOverrides = {
         standard: 'Standard',
         whisper: 'Flüstern'
       },
+      thisDevice: 'Dieses Gerät',
       thisMac: 'Dieser Mac',
       screen: 'Bildschirmaufnahme',
       accessibility: 'Bedienungshilfen',

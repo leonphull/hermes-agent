@@ -4,6 +4,7 @@ import * as path from 'node:path'
 import { app, type BrowserWindow, globalShortcut, ipcMain, shell, systemPreferences } from 'electron'
 
 import { errorMessage } from './hardening'
+import { linuxOzoneBackend } from './hud-windowing'
 import {
   CURSOR_SPEED_MS,
   highlightOverlayBounds,
@@ -30,6 +31,7 @@ import {
 interface PointAndChatHostOptions {
   appRoot: string
   isMac: boolean
+  platform?: NodeJS.Platform
   dismissQuickEntry: () => void
   getMainWindow: () => BrowserWindow | null
   getHudWindow?: () => BrowserWindow | null
@@ -39,9 +41,34 @@ interface PointAndChatHostOptions {
   log: (message: string) => void
 }
 
+const UNKNOWN_PERMISSIONS: OrbitPermissions = { accessibility: 'unknown', microphone: 'unknown', screen: 'unknown' }
+
+async function getOrbitPermissions(platform: NodeJS.Platform, inspector: PointAndChatInspector): Promise<OrbitPermissions> {
+  if (platform === 'darwin') {
+    const trusted = await inspector.check()
+    return {
+      accessibility: trusted === null ? 'unknown' : trusted ? 'granted' : 'denied',
+      microphone: systemPreferences.getMediaAccessStatus('microphone'),
+      screen: systemPreferences.getMediaAccessStatus('screen')
+    }
+  }
+  if (platform === 'win32') {
+    let microphone: OrbitPermissions['microphone'] = 'unknown'
+    try {
+      microphone = systemPreferences.getMediaAccessStatus('microphone')
+    } catch {
+      // Older Electron/Windows combinations may not expose microphone status.
+    }
+    return { accessibility: 'granted', microphone, screen: 'granted' }
+  }
+  const x11 = platform === 'linux' && process.env.DISPLAY && linuxOzoneBackend(process.env, process.argv) === 'x11'
+  return x11 ? { ...UNKNOWN_PERMISSIONS, screen: 'granted' } : UNKNOWN_PERMISSIONS
+}
+
 export function createPointAndChatHost(options: PointAndChatHostOptions, hermesHome: string) {
+  const platform = options.platform ?? (options.isMac ? 'darwin' : process.platform)
   const configPath = path.join(app.getPath('userData'), 'point-and-chat.json')
-  const inspector = new PointAndChatInspector({ appPath: app.getAppPath() })
+  const inspector = new PointAndChatInspector({ appPath: app.getAppPath(), platform })
   let overlay: BrowserWindow | null = null
   let outline: Electron.Rectangle | null = null
   let cursorSpeed = readSettings().cursorSpeed
@@ -55,12 +82,16 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     )
 
   const annotations = createAnnotationOverlay({
+    platform,
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-annotation-preload.js'),
     getCursorTransitionMs: () => CURSOR_SPEED_MS[cursorSpeed],
     isAllowedSender: isPointAndChatSender
   })
 
   const getExcludeWindowIds = (): number[] => {
+    if (platform !== 'darwin') {
+      return []
+    }
     const ids: number[] = [...annotations.getWindowIds()]
     for (const win of [overlay, options.getHudWindow?.() ?? null, options.getQuickEntryWindow()]) {
       if (win) {
@@ -75,6 +106,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
 
   const picker = createPointAndChatPicker({
     inspector,
+    platform,
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-pick-preload.js'),
     getExcludeWindowIds,
     onPick: options.openPointedHud
@@ -86,15 +118,15 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
 
   function readSettings() {
     try {
-      return sanitizePointAndChatSettings(JSON.parse(fs.readFileSync(configPath, 'utf8')))
+      return sanitizePointAndChatSettings(JSON.parse(fs.readFileSync(configPath, 'utf8')), platform)
     } catch {
-      return sanitizePointAndChatSettings(undefined)
+      return sanitizePointAndChatSettings(undefined, platform)
     }
   }
 
   function applySettings(settings: PointAndChatSettings) {
     picker.cancel()
-    const registration = shortcut.apply({ ...settings, enabled: options.isMac && settings.enabled })
+    const registration = shortcut.apply(settings)
     return { ...registration, ...settings }
   }
 
@@ -107,20 +139,19 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
   }
 
   function registerIpc() {
-    ipcMain.handle('hermes:point-and-chat:permissions:get', async (event): Promise<OrbitPermissions> => {
-      if (!options.isMac || !isPointAndChatSender(event)) {
-        return { accessibility: 'unknown', microphone: 'unknown', screen: 'unknown' }
+    ipcMain.handle('hermes:point-and-chat:permissions:get', async event =>
+      isPointAndChatSender(event) ? getOrbitPermissions(platform, inspector) : UNKNOWN_PERMISSIONS
+    )
+    ipcMain.handle('hermes:point-and-chat:settings:get', event => {
+      if (!isPointAndChatSender(event)) {
+        throw new Error('Untrusted Point and Chat sender')
       }
-
-      const trusted = await inspector.check()
-      return {
-        accessibility: trusted === null ? 'unknown' : trusted ? 'granted' : 'denied',
-        microphone: systemPreferences.getMediaAccessStatus('microphone'),
-        screen: systemPreferences.getMediaAccessStatus('screen')
-      }
+      return { ...shortcut.current(), ...readSettings() }
     })
-    ipcMain.handle('hermes:point-and-chat:settings:get', () => ({ ...shortcut.current(), ...readSettings() }))
     ipcMain.handle('hermes:point-and-chat:settings:set', (event, patch) => {
+      if (!isPointAndChatSender(event)) {
+        throw new Error('Untrusted Point and Chat sender')
+      }
       const current = readSettings()
       const parsed = parseQuickEntryShortcut(patch?.shortcut ?? current.shortcut)
       const speed = patch?.cursorSpeed
@@ -128,10 +159,6 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
         return { ...shortcut.current(), ...current, error: 'invalid' }
       }
 
-      // Cursor controls live in Settings and the HUD, never in guest or overlay frames.
-      if (speed !== undefined && !isPointAndChatSender(event)) {
-        return { ...shortcut.current(), ...current, error: 'invalid' }
-      }
       const next: PointAndChatSettings = {
         cursorSpeed: speed ?? current.cursorSpeed,
         enabled: typeof patch?.enabled === 'boolean' ? patch.enabled : current.enabled,
@@ -145,8 +172,8 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
         : applySettings(next)
     })
 
-    ipcMain.handle('hermes:point-and-chat:open-accessibility-settings', async () => {
-      if (options.isMac) {
+    ipcMain.handle('hermes:point-and-chat:open-accessibility-settings', async event => {
+      if (platform === 'darwin' && isPointAndChatSender(event)) {
         // Never prompt on boot or when taking a snapshot. This IPC is an explicit user action.
         await inspector.requestPermission()
         await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
@@ -191,7 +218,7 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
   }
 
   function watchBrowserPointer() {
-    if (!options.isMac || browserPointerWatch) {
+    if (browserPointerWatch) {
       return
     }
     let lastSeq: string | undefined
@@ -261,7 +288,9 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
         return
       }
       try {
-        const next = createPointAndChatOverlay(outline, () => overlay === next && !win.isDestroyed() && win.isVisible())
+        const next = createPointAndChatOverlay(
+          outline, () => overlay === next && !win.isDestroyed() && win.isVisible(), platform
+        )
         overlay = next
       } catch (error) {
         options.log(`[point-and-chat] highlight unavailable: ${errorMessage(error)}`)

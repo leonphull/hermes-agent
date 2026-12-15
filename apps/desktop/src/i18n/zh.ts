@@ -1486,6 +1486,7 @@ export const zhOverrides = {
         standard: '标准',
         whisper: '耳语'
       },
+      thisDevice: '此设备',
       thisMac: '这台 Mac',
       screen: '屏幕录制',
       accessibility: '辅助功能',

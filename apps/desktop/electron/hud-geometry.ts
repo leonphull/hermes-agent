@@ -11,7 +11,7 @@ export interface HudWorkArea {
   y: number
 }
 
-/** macOS uses global DIP coordinates, including negative display origins. */
+/** Client placement uses global DIP coordinates, including negative display origins. */
 export function notchBounds(area: HudWorkArea, tucked: boolean, orbit: OrbitNotchMode = 'rest'): HudWorkArea {
   const width = Math.min(tucked ? ORBIT_NOTCH_WIDTH[orbit] : HUD_WIDTH, area.width)
   const height = Math.min(tucked ? 36 : 480, area.height)

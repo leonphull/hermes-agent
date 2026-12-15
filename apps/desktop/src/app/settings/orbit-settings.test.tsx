@@ -16,7 +16,7 @@ const initial: { cursorSpeed: string; enabled: boolean; error: null; registered:
   shortcut: 'Alt+Space'
 } as const
 
-function installBridge() {
+function installBridge(platform: NodeJS.Platform = 'darwin') {
   let state = initial
   const getSettings = vi.fn(async () => state)
   const setSettings = vi.fn(async (patch: Partial<typeof initial>) => {
@@ -30,6 +30,7 @@ function installBridge() {
   }))
   const openAccessibilitySettings = vi.fn(async () => undefined)
   vi.stubGlobal('hermesDesktop', {
+    platform,
     pointAndChat: { getSettings, setSettings, getPermissions, openAccessibilitySettings }
   })
   return { getPermissions, getSettings, setSettings }
@@ -129,4 +130,20 @@ it('reads each macOS permission independently and refreshes on focus without cla
   await act(async () => fireEvent.focus(window))
   await waitFor(() => status('screen', 'Unknown'))
   expect(screen.queryByText('Granted')).toBeNull()
+})
+
+
+it.each([
+  ['darwin', 'This Mac', 'Option+Space'],
+  ['linux', 'This device', 'Alt+Space'],
+  ['win32', 'This device', 'Alt+Space']
+] as const)('uses the %s shortcut and permission controls', async (platform, heading, placeholder) => {
+  installBridge(platform)
+  const targets = settingSearchTargets(TRANSLATIONS.en).filter(target => target.view === 'orbit')
+  expect(targets.map(target => target.id)).toContain(SETTING_IDS.orbit.openShortcut)
+  render(<OrbitSettings />)
+  await screen.findByText('Not granted')
+  expect(screen.getByText(heading)).toBeTruthy()
+  expect(screen.getByPlaceholderText(placeholder)).toBeTruthy()
+  expect(Boolean(screen.queryByRole('button', { name: TRANSLATIONS.en.settings.pointAndChat.openAccessibilitySettings }))).toBe(platform === 'darwin')
 })

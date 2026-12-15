@@ -97,7 +97,7 @@ function OrbitSelect<Value extends string>({
   )
 }
 
-function ThisMac({ api }: { api: OrbitBridge }) {
+function DevicePermissions({ api, isMac }: { api: OrbitBridge; isMac: boolean }) {
   const { t } = useI18n()
   const copy = t.settings.orbit
   const pointAndChat = t.settings.pointAndChat
@@ -135,7 +135,7 @@ function ThisMac({ api }: { api: OrbitBridge }) {
   }
 
   return (
-    <OrbitGroup icon={Monitor} title={copy.thisMac}>
+    <OrbitGroup icon={Monitor} title={isMac ? copy.thisMac : copy.thisDevice}>
       {permissions.map(key => {
         const status = values?.[key] ?? 'unknown'
         const accessibility = key === 'accessibility'
@@ -144,7 +144,7 @@ function ThisMac({ api }: { api: OrbitBridge }) {
             action={
               <div className="flex flex-wrap items-center gap-2">
                 <Pill tone={status === 'granted' ? 'success' : status === 'denied' || status === 'restricted' ? 'warn' : 'muted'}>{copy.permissionStatus[status]}</Pill>
-                {accessibility && status !== 'granted' && (
+                {isMac && accessibility && status !== 'granted' && (
                   <Button
                     loading={opening}
                     onClick={() => void openAccessibilitySettings()}
@@ -167,7 +167,7 @@ function ThisMac({ api }: { api: OrbitBridge }) {
   )
 }
 
-function NativeOrbitSettings({ api }: { api: OrbitBridge }) {
+function NativeOrbitSettings({ api, isMac }: { api: OrbitBridge; isMac: boolean }) {
   const { t } = useI18n()
   useSettingDeepLink('orbit')
   const copy = t.settings.orbit
@@ -257,7 +257,7 @@ function NativeOrbitSettings({ api }: { api: OrbitBridge }) {
           disabled={!state?.enabled || pending}
           id={settingElementId(ids.openShortcut)}
           onSave={shortcut => void save({ shortcut })}
-          placeholder="Option+Space"
+          placeholder={isMac ? 'Option+Space' : 'Alt+Space'}
           shortcut={state?.shortcut ?? ''}
           status={error}
           title={copy.openShortcut}
@@ -305,13 +305,15 @@ function NativeOrbitSettings({ api }: { api: OrbitBridge }) {
           value={sensitivity}
         />
       </OrbitGroup>
-        <ThisMac api={api} />
+        <DevicePermissions api={api} isMac={isMac} />
       </SettingsOverview>
     </SettingsContent>
   )
 }
 
 export function OrbitSettings() {
-  const api = window.hermesDesktop?.pointAndChat
-  return api ? <NativeOrbitSettings api={api} /> : null
+  const desktop = window.hermesDesktop
+  return desktop?.pointAndChat
+    ? <NativeOrbitSettings api={desktop.pointAndChat} isMac={desktop.platform === 'darwin'} />
+    : null
 }

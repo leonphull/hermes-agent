@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { BrowserWindow, globalShortcut, ipcMain, type Point, screen } from 'electron'
 
+import { linuxOzoneBackend } from './hud-windowing'
 import {
   combinePointedPicks,
   intersectScreenBounds,
@@ -16,6 +17,7 @@ import type {
   PointAndChatInspector,
   PointAndChatWarmSession
 } from './point-and-chat-inspector'
+import { configureOverlayWindow, overlayWindowOptions } from './point-and-chat-overlay-window'
 
 const PICK_EVENT = 'hermes:point-and-chat:pick'
 const HOVER_EVENT = 'hermes:point-and-chat:hover'
@@ -65,6 +67,7 @@ export function extractMacWindowId(
 }
 
 interface PickOverlayOptions {
+  platform?: NodeJS.Platform
   inspector: Pick<PointAndChatInspector, 'inspect' | 'captureRect' | 'listenForKeys' | 'haptic'> &
     Partial<Pick<PointAndChatInspector, 'openSession'>>
   preloadPath: string
@@ -127,8 +130,17 @@ function formatHoverPayload(
   }
 }
 
+function cursorMatchesHover(point: Point, displayId: number): boolean {
+  const cursor = screen.getCursorScreenPoint()
+  return screen.getDisplayNearestPoint(cursor).id === displayId && Math.hypot(cursor.x - point.x, cursor.y - point.y) <= 2
+}
+
 /** Each pick owns its panels, warm native helper session, temporary keyboard hook, and in-flight work. */
-export function createPointAndChatPicker({ inspector, preloadPath, onPick, getExcludeWindowIds }: PickOverlayOptions) {
+export function createPointAndChatPicker({
+  inspector, preloadPath, onPick, getExcludeWindowIds, platform = process.platform
+}: PickOverlayOptions) {
+  const isMac = platform === 'darwin'
+  const wayland = platform === 'linux' && linuxOzoneBackend(process.env, process.argv) === 'wayland'
   let stop: (() => void) | null = null
 
   function start() {
@@ -170,6 +182,9 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
     }
 
     const collectPanelWindowIds = (): number[] => {
+      if (!isMac) {
+        return []
+      }
       const ids: number[] = []
       for (const { window } of panels.values()) {
         const id = extractMacWindowId(window)
@@ -314,7 +329,7 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
         if (life.signal.aborted) {
           return
         }
-        if (!retiredPanelIds.length) {
+        if (!isMac || !retiredPanelIds.length) {
           await delay(80, null, { signal: life.signal })
         }
         const captured = await captureSingle(point, area, selected, inspection)
@@ -382,6 +397,14 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
         return
       }
       const { bounds } = panel
+      if (wayland) {
+        const { width, height } = panel.window.getContentBounds()
+        if (width !== bounds.width || height !== bounds.height) {
+          cancel()
+          onPick({ context: null, issue: 'unavailable', jpeg: null }, bounds)
+          return
+        }
+      }
       const toScreen = ({ x, y }: Point): Point => ({
         x: bounds.x + Math.max(0, Math.min(bounds.width - 1, x)),
         y: bounds.y + Math.max(0, Math.min(bounds.height - 1, y))
@@ -392,7 +415,7 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
       const startPoint = toScreen(from)
       const endPoint = toScreen(to)
       const rect = selectionRect(startPoint, endPoint)
-      if (multi === true) {
+      if (isMac && multi === true) {
         void addMultiPick(rect ? startPoint : endPoint, bounds, rect)
       } else {
         void confirm(rect ? startPoint : endPoint, bounds, rect)
@@ -427,8 +450,7 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
           return
         }
         // A reply belongs to its cursor position, not merely its display.
-        const cursor = screen.getCursorScreenPoint()
-        if (screen.getDisplayNearestPoint(cursor).id !== id || Math.hypot(cursor.x - point.x, cursor.y - point.y) > 2) {
+        if (!cursorMatchesHover(point, id)) {
           return
         }
         panel.window.webContents.send(HOVER_EVENT, formatHoverPayload(result, panel.bounds, point, accumulated.length))
@@ -444,24 +466,21 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
       }
     }
 
+    const displays = screen.getAllDisplays()
+    if (wayland && displays.length !== 1) {
+      // A native Wayland client cannot put an overlay on an identified monitor.
+      cancel()
+      onPick({ context: null, issue: 'unavailable', jpeg: null }, screen.getPrimaryDisplay().workArea)
+      return
+    }
+    const focusDisplay = !isMac && !wayland ? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).id : null
     stop = cancel
     ipcMain.on(PICK_EVENT, onGesture)
     try {
-      for (const display of screen.getAllDisplays()) {
+      for (const display of displays) {
         const window = new BrowserWindow({
-          ...display.bounds,
-          enableLargerThanScreen: true,
-          focusable: false,
-          frame: false,
-          fullscreenable: false,
-          hasShadow: false,
-          hiddenInMissionControl: true,
-          movable: false,
-          resizable: false,
-          show: false,
-          skipTaskbar: true,
-          transparent: true,
-          type: 'panel',
+          ...overlayWindowOptions(display.bounds, platform, !isMac),
+          ...(wayland && { fullscreenable: true, fullscreen: true }),
           webPreferences: {
             preload: preloadPath,
             contextIsolation: true,
@@ -471,10 +490,10 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
           }
         })
         panels.set(display.id, { window, bounds: display.bounds })
-        window.setFocusable(false)
-        window.setAlwaysOnTop(true, 'screen-saver')
-        window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
-        window.setBounds(display.bounds)
+        configureOverlayWindow(window, platform, 'screen-saver', true)
+        if (!wayland) {
+          window.setBounds(display.bounds)
+        }
         window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
         window.webContents.on('will-navigate', event => event.preventDefault())
         window.webContents.once('render-process-gone', cancel)
@@ -484,31 +503,40 @@ export function createPointAndChatPicker({ inspector, preloadPath, onPick, getEx
           }
         })
         window.webContents.once('did-finish-load', () => {
-          if (!finishing) {
+          if (finishing) {
+            return
+          }
+          if (wayland || display.id === focusDisplay) {
+            window.show()
+          } else {
             window.showInactive()
           }
         })
         void window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(page)}`).catch(cancel)
       }
-      stopKeys = inspector.listenForKeys(onKey, () => {
-        // When Accessibility is denied, Carbon shortcuts may still be
-        // available. Right-click and the original chord always cancel.
-        if (finishing) {
-          return
-        }
-        for (const [accelerator, key] of [
-          ['Escape', 'cancel'],
-          ['Return', 'confirm']
-        ] as const) {
-          if (globalShortcut.register(accelerator, () => onKey(key))) {
-            shortcuts.push(accelerator)
-          }
-        }
-      })
+      if (isMac) {
+        stopKeys = inspector.listenForKeys(onKey, registerFallbackKeys)
+        poll = setInterval(() => void paintHover(), HOVER_INTERVAL_MS)
+      }
       deadline = setTimeout(cancel, PICK_TIMEOUT)
-      poll = setInterval(() => void paintHover(), HOVER_INTERVAL_MS)
     } catch {
       cancel()
+    }
+
+    function registerFallbackKeys() {
+      // When Accessibility is denied, Carbon shortcuts may still be
+      // available. Right-click and the original chord always cancel.
+      if (finishing) {
+        return
+      }
+      for (const [accelerator, key] of [
+        ['Escape', 'cancel'],
+        ['Return', 'confirm']
+      ] as const) {
+        if (globalShortcut.register(accelerator, () => onKey(key))) {
+          shortcuts.push(accelerator)
+        }
+      }
     }
   }
 

@@ -1168,6 +1168,7 @@ export const ruOverrides = {
         standard: 'Стандартная',
         whisper: 'Шёпот'
       },
+      thisDevice: 'Это устройство',
       thisMac: 'Этот Mac',
       screen: 'Запись экрана',
       accessibility: 'Универсальный доступ',

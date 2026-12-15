@@ -5,6 +5,7 @@ import { clearTimeout, setTimeout } from 'node:timers'
 import { fileURLToPath } from 'node:url'
 
 import type { PointedContext, ScreenBounds } from './point-and-chat'
+import { captureScreenRegion, inspectScreenRegion } from './point-and-chat-screen-capture'
 
 export type PointAndChatInspection = (
   | { ok: true; context: PointedContext }
@@ -145,8 +146,16 @@ function parseCaptureResult(result: Record<string, unknown> | null): PointAndCha
 export class PointAndChatInspector {
   constructor(private readonly options: InspectorOptions = {}) {}
 
+  private get platform() {
+    return this.options.platform ?? process.platform
+  }
+
+  private get usesScreenCapture() {
+    return this.platform === 'linux' || this.platform === 'win32'
+  }
+
   private async run(args: string[], signal?: AbortSignal, capture = false): Promise<Record<string, unknown> | null> {
-    if ((this.options.platform ?? process.platform) !== 'darwin') {
+    if (this.platform !== 'darwin') {
       return null
     }
 
@@ -199,6 +208,9 @@ export class PointAndChatInspector {
     excludeWindowIds?: readonly number[],
     target?: PointAndChatCaptureTarget
   ): Promise<PointAndChatCapture> {
+    if (this.usesScreenCapture && parseBounds(bounds)) {
+      return captureScreenRegion(bounds, signal)
+    }
     const { x, y, width, height } = bounds
     const exclude = sanitizeExcludeWindowIds(excludeWindowIds)
     const args = ['--capture-rect', ...[x, y, width, height].map(n => String(Math.round(n)))]
@@ -219,7 +231,18 @@ export class PointAndChatInspector {
 
   /** Keep ONE warm `--serve` helper process open for low-latency hover/capture. */
   openSession(): PointAndChatWarmSession {
-    if ((this.options.platform ?? process.platform) !== 'darwin') {
+    if (this.usesScreenCapture) {
+      const life = new AbortController()
+      const sessionSignal = (signal?: AbortSignal) => signal ? AbortSignal.any([life.signal, signal]) : life.signal
+      return {
+        ping: async signal => !sessionSignal(signal).aborted,
+        inspect: (point, signal) => this.inspect(point, sessionSignal(signal)),
+        captureRect: (bounds, signal) => this.captureRect(bounds, sessionSignal(signal)),
+        haptic: () => {},
+        close: () => life.abort()
+      }
+    }
+    if (this.platform !== 'darwin') {
       return {
         ping: async () => false,
         inspect: async () => ({ code: 'unavailable', ok: false }),
@@ -388,6 +411,10 @@ export class PointAndChatInspector {
   }
 
   listenForKeys(onKey: (key: 'cancel' | 'confirm') => void, onUnavailable: () => void): () => void {
+    if (this.platform !== 'darwin') {
+      onUnavailable()
+      return () => {}
+    }
     const child = spawn(resolvePointAndChatInspectorPath(this.options.appPath), ['--pick-keys'], {
       stdio: ['ignore', 'pipe', 'ignore']
     })
@@ -419,6 +446,9 @@ export class PointAndChatInspector {
     signal?: AbortSignal,
     hover = false
   ): Promise<PointAndChatInspection> {
+    if (this.usesScreenCapture) {
+      return inspectScreenRegion({ x, y }, signal)
+    }
     const result =
       finite(x) && finite(y) ? await this.run([hover ? '--hover' : '--inspect', String(x), String(y)], signal) : null
 

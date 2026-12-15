@@ -1785,6 +1785,7 @@ export const frOverrides = {
         standard: 'Standard',
         whisper: 'Chuchotement'
       },
+      thisDevice: 'Cet appareil',
       thisMac: 'Ce Mac',
       screen: 'Enregistrement de l’écran',
       accessibility: 'Accessibilité',

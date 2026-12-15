@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const state = vi.hoisted(() => ({
   windows: [] as Array<{
+    options: Electron.BrowserWindowConstructorOptions
     webContents: { mainFrame: object; send: ReturnType<typeof vi.fn> }
+    isDestroyed: () => boolean
+    show: ReturnType<typeof vi.fn>
   }>,
   cursor: { x: 100, y: 100 },
   gesture: undefined as
@@ -24,7 +27,7 @@ vi.mock('electron', () => ({
         }
       }
     }
-    constructor() {
+    constructor(readonly options: Electron.BrowserWindowConstructorOptions) {
       state.windows.push(this)
     }
     isDestroyed() {
@@ -44,6 +47,8 @@ vi.mock('electron', () => ({
     setVisibleOnAllWorkspaces() {}
     setBounds() {}
     showInactive() {}
+    show = vi.fn()
+    getContentBounds() { return { x: 0, y: 0, width: 1000, height: 800 } }
     once() {}
     loadURL() {
       return Promise.resolve()
@@ -77,12 +82,14 @@ import {
 function setupPicker(
   inspect: (point: { x: number; y: number }) => Promise<PointAndChatInspection>,
   getExcludeWindowIds?: () => number[],
-  captureRect: PointAndChatInspector['captureRect'] = async () => ({ ok: true, jpeg: 'data:image/jpeg;base64,AA==' })
+  captureRect: PointAndChatInspector['captureRect'] = async () => ({ ok: true, jpeg: 'data:image/jpeg;base64,AA==' }),
+  platform: NodeJS.Platform = 'darwin'
 ) {
   let key: (value: 'cancel' | 'confirm') => void = () => {}
   const onPick = vi.fn()
   const capture = vi.fn(captureRect)
   const picker = createPointAndChatPicker({
+    platform,
     preloadPath: '/picker.js',
     onPick,
     getExcludeWindowIds,
@@ -131,7 +138,10 @@ beforeEach(() => {
   state.windows = []
   state.cursor = { x: 100, y: 100 }
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllEnvs()
+})
 
 describe('picker asynchronous ordering', () => {
   it.each(['Return', 'plain click'])('drains three rapid Cmd picks before finalizing with %s', async finalizer => {
@@ -300,4 +310,43 @@ describe('point-and-chat-pick-overlay helpers', () => {
     expect(selectionRect({ x: 10, y: 10 }, { x: 12, y: 12 })).toBeNull()
     expect(selectionRect({ x: 50, y: 60 }, { x: 10, y: 20 })).toEqual({ x: 10, y: 20, width: 40, height: 40 })
   })
+})
+
+
+it.each([
+  ['win32', ''],
+  ['linux', 'x11'],
+  ['linux', 'wayland']
+] as const)('picks a screen region and cancels from the renderer on %s %s', async (platform, session) => {
+  vi.stubEnv('XDG_SESSION_TYPE', session)
+  const inspect = vi.fn(async (point: Electron.Point): Promise<PointAndChatInspection> => {
+    const result = hit(point.x)
+    if (!result.ok) {
+      throw new Error('test fixture must be a hit')
+    }
+    return { ...result, captureWindowId: null }
+  })
+  vi.useRealTimers()
+  const { picker, onPick, captureRect } = setupPicker(inspect, undefined, undefined, platform)
+  const [panel] = state.windows
+  const sender = panel.webContents
+  const event = { sender, senderFrame: sender.mainFrame }
+  expect(panel.options).toMatchObject({ focusable: true, frame: false, transparent: true })
+  expect(panel.options.type).toBeUndefined()
+  expect(panel.options.fullscreen).toBe(session === 'wayland' ? true : undefined)
+  expect(panel.show).toHaveBeenCalledOnce()
+  state.gesture?.(event, 'cancel', {}, {}, false)
+  expect(panel.isDestroyed()).toBe(true)
+  expect(captureRect).not.toHaveBeenCalled()
+  expect(onPick).not.toHaveBeenCalled()
+
+  picker.toggle()
+  const next = state.windows[1]
+  const secondEvent = { sender: next.webContents, senderFrame: next.webContents.mainFrame }
+  state.gesture?.(secondEvent, 'confirm', { x: 48, y: 64 }, { x: 98, y: 100 }, false)
+  expect(next.isDestroyed()).toBe(true)
+  await vi.waitFor(() => expect(onPick).toHaveBeenCalledOnce())
+  const bounds = { x: 48, y: 64, width: 50, height: 36 }
+  expect(captureRect).toHaveBeenCalledExactlyOnceWith(bounds, expect.any(AbortSignal), expect.any(Array), { x: 48, y: 64, windowId: null })
+  expect(onPick).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ context: expect.objectContaining({ bounds }), jpeg: 'data:image/jpeg;base64,AA==' }), bounds)
 })

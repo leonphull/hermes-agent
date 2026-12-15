@@ -394,7 +394,7 @@ export const SETTINGS_MANIFEST = {
     },
     openShortcut: {
       available: hasOrbitSettings,
-      keywords: ['orbit', 'point and chat', 'shortcut', 'hotkey', 'keybind', 'option space'],
+      keywords: ['orbit', 'point and chat', 'shortcut', 'hotkey', 'keybind', 'option space', 'alt space'],
       copy: t => ({ label: t.settings.orbit.openShortcut })
     },
     stopShortcut: {

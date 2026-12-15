@@ -1780,6 +1780,7 @@ export const esOverrides = {
         standard: 'Estándar',
         whisper: 'Susurro'
       },
+      thisDevice: 'Este dispositivo',
       thisMac: 'Este Mac',
       screen: 'Grabación de pantalla',
       accessibility: 'Accesibilidad',

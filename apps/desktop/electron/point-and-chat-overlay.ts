@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron'
 
 import type { ScreenBounds } from './point-and-chat'
+import { configureOverlayWindow, overlayWindowOptions, showPassiveOverlay } from './point-and-chat-overlay-window'
 
 // A bare, sandboxed page: no preload, script, network, or captured content.
 const outline = `<!doctype html><meta charset="utf-8">
@@ -11,30 +12,17 @@ body { margin: 0; position: fixed; inset: 0; border-radius: 6px;
   border: 2px solid Highlight; box-shadow: inset 0 0 0 1px Canvas; }
 </style>`
 
-export function createPointAndChatOverlay(bounds: ScreenBounds, isActive: () => boolean): BrowserWindow {
+export function createPointAndChatOverlay(bounds: ScreenBounds, isActive: () => boolean, platform = process.platform): BrowserWindow {
   const overlay = new BrowserWindow({
-    ...bounds,
-    focusable: false,
-    frame: false,
-    fullscreenable: false,
-    hasShadow: false,
-    hiddenInMissionControl: true,
-    movable: false,
-    resizable: false,
-    show: false,
-    skipTaskbar: true,
-    transparent: true,
-    type: 'panel',
+    ...overlayWindowOptions(bounds, platform),
     webPreferences: { contextIsolation: true, devTools: false, nodeIntegration: false, sandbox: true }
   })
-  overlay.setIgnoreMouseEvents(true)
-  overlay.setAlwaysOnTop(true, 'floating')
-  overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  configureOverlayWindow(overlay, platform, 'floating')
   // Eliminate native minimum-size adjustments for tiny AX targets.
   overlay.setBounds(bounds)
   overlay.once('ready-to-show', () => {
     if (isActive()) {
-      overlay.showInactive()
+      showPassiveOverlay(overlay, platform)
     }
   })
   void overlay.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(outline)}`).catch(() => {

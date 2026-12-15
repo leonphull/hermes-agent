@@ -391,7 +391,9 @@ export function HudShell() {
   const filled = useHudTranscriptBand(rootRef)
 
   useHudGlass(rootRef, filled && !compactOrb)
-  useHudClickThrough(rootRef, compactOrb && Boolean(window.hermesDesktop?.hud?.setTucked))
+  const hud = window.hermesDesktop?.hud
+  const nativeNotch = Boolean(hud?.setTucked)
+  useHudClickThrough(rootRef, compactOrb && nativeNotch)
   useHudThreadFocus(rootRef)
 
   // Edge/corner resize frame. The window is created non-resizable so dragging can
@@ -399,8 +401,8 @@ export function HudShell() {
   // growth bug); the handle is the one sanctioned way to change size, driving
   // the same flip-resizable-for-the-call pattern the pet overlay uses.
   const { resizing: hudResizing, onPointerDown: onHudResizePointerDown } = useHudResizeHandle()
-  const hudWindowing = window.hermesDesktop?.hud?.windowing
-  const resizeDirections = compactOrb || window.hermesDesktop?.hud?.setTucked
+  const hudWindowing = hud?.windowing
+  const resizeDirections = compactOrb || window.hermesDesktop?.platform === 'darwin'
     ? []
     : hudResizeDirections(hudWindowing?.clientPlacement !== false)
   // Linux X11 cannot ignore-mouse; a visible band that also ignores the
@@ -437,7 +439,7 @@ export function HudShell() {
       data-hud-pinned={pinned ? '' : undefined}
       data-hud-recent={recent || held ? '' : undefined}
       data-hud-shell
-      data-native-notch={window.hermesDesktop?.hud?.setTucked ? '' : undefined}
+      data-native-notch={nativeNotch ? '' : undefined}
       data-notch-tucked={orbTucked ? '' : undefined}
       // Letting go of the composer re-arms the hold, so the transcript steps
       // down to its glanceable opacity and lingers there instead of jumping

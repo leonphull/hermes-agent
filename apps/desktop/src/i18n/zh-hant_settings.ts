@@ -981,6 +981,7 @@ export const zhHantSettings = {
         standard: '標準',
         whisper: '耳語'
       },
+      thisDevice: '此裝置',
       thisMac: '這部 Mac',
       screen: '螢幕錄製',
       accessibility: '輔助使用',

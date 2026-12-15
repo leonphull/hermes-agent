@@ -1145,6 +1145,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       replyModes: Record<'auto' | 'text-only' | 'speech-and-text', string>
       micSensitivity: string
       sensitivities: Record<'standard' | 'whisper', string>
+      thisDevice: string
       thisMac: string
       screen: string
       accessibility: string

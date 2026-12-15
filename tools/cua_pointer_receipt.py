@@ -29,5 +29,20 @@ def record_pointer_motion(
     stem = "browser-pointer" if visual_only else "cua-pointer"
     target = home / f"{stem}.json"
     temp = home / f"{stem}.{uuid.uuid4().hex}.tmp"
-    temp.write_text(json.dumps(payload), encoding="utf-8")
-    temp.replace(target)
+    try:
+        temp.write_text(json.dumps(payload), encoding="utf-8")
+        _replace_pointer_receipt(temp, target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _replace_pointer_receipt(temp: Path, target: Path) -> None:
+    # Windows readers can briefly hold the destination without delete sharing.
+    for attempt in range(3):
+        try:
+            temp.replace(target)
+            return
+        except PermissionError:
+            if attempt == 2:
+                raise
+            time.sleep(0.005)

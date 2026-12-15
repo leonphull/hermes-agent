@@ -54,8 +54,8 @@ describe('PointAndChatInspector', () => {
     expect(resolvePointAndChatInspectorPath(app)).toBe(join(app, 'dist', 'native', 'point-and-chat-inspector'))
   })
 
-  it('does not spawn on non-macOS or when coordinates are invalid', async () => {
-    const inspector = new PointAndChatInspector({ platform: 'linux' })
+  it('does not spawn on unsupported platforms or when coordinates are invalid', async () => {
+    const inspector = new PointAndChatInspector({ platform: 'freebsd' })
     expect(await inspector.inspect(cursor)).toEqual(unavailable)
     expect(await inspector.check()).toBeNull()
     expect(await new PointAndChatInspector({ platform: 'darwin' }).inspect({ x: Infinity, y: 1 })).toEqual(unavailable)
@@ -215,8 +215,8 @@ rl.on("line", line => {
     }
   })
 
-  it('degrades warm session on non-macOS without spawning', async () => {
-    const session = new PointAndChatInspector({ platform: 'linux' }).openSession()
+  it('degrades warm session on unsupported platforms without spawning', async () => {
+    const session = new PointAndChatInspector({ platform: 'freebsd' }).openSession()
     expect(await session.ping()).toBe(false)
     expect(await session.inspect(cursor)).toEqual(unavailable)
     expect(await session.captureRect(context.bounds)).toEqual(unavailable)

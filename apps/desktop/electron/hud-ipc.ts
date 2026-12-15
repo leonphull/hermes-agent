@@ -12,12 +12,9 @@ import { hudWindowingView, resolveHudWindowing } from './hud-windowing'
 import type { PointedPick } from './point-and-chat'
 import { hudFrostFor, type TranslucencyState } from './translucency'
 
-function hudWindowing() {
-  return resolveHudWindowing(process.platform, process.env, process.argv)
-}
-
 export interface HudIpcDeps {
   isMac: boolean
+  platform?: NodeJS.Platform
   /** Main's authoritative translucency state (Settings → Appearance). */
   getTranslucencyState: () => TranslucencyState
   getHudWindow: () => BrowserWindow | null
@@ -30,6 +27,7 @@ export interface HudIpcDeps {
 
 export function registerHudIpc({
   isMac,
+  platform = process.platform,
   getTranslucencyState,
   getHudWindow,
   openHudWindow,
@@ -38,6 +36,7 @@ export function registerHudIpc({
   setHudSessionId,
   onCuaSafetyAction
 }: HudIpcDeps) {
+  const hudWindowing = () => resolveHudWindowing(platform, process.env, process.argv)
   const hudDrag = createHudDragSession()
   const pendingPicks = new WeakMap<BrowserWindow, { id: number; pick: PointedPick }>()
   let pickId = 0
@@ -48,13 +47,14 @@ export function registerHudIpc({
 
   ipcMain.handle('hermes:hud:tuck', (event, value: unknown, orbit: unknown) => {
     const win = getHudWindow()
-    if (!isMac || !isHudFrame(event, win) || typeof value !== 'boolean') {
+    const windowing = hudWindowing()
+    if (!windowing.clientPlacement || !isHudFrame(event, win) || typeof value !== 'boolean') {
       return false
     }
     if (orbit !== undefined && (typeof orbit !== 'string' || !Object.hasOwn(ORBIT_NOTCH_WIDTH, orbit))) {
       return false
     }
-    return setNotchTucked(win, value, orbit as OrbitNotchMode | undefined)
+    return setNotchTucked(win, value, orbit as OrbitNotchMode | undefined, { isMac, ignoreMouse: windowing.ignoreMouse })
   })
 
   ipcMain.handle('hermes:hud:read-pointed-pick', event => {
@@ -215,7 +215,7 @@ export function registerHudIpc({
     // cannot restore the input region afterwards. Veto the request there so
     // the HUD stays a normal solid window. Native Wayland and macOS/Windows
     // keep the per-element path.
-    if (Boolean(ignore) && !hudWindowing().ignoreMouse) {
+    if (!hudWindowing().ignoreMouse) {
       return
     }
 
@@ -230,6 +230,7 @@ export function registerHudIpc({
       hudWindow.isDestroyed() ||
       event.sender !== hudWindow.webContents ||
       isMac ||
+      isNotchTucked(hudWindow) ||
       !hudWindowing().clientPlacement
     ) {
       return
@@ -290,7 +291,7 @@ export function registerHudIpc({
   ipcMain.on('hermes:hud:set-bounds', (event, bounds) => {
     const hudWindow = getHudWindow()
 
-    if (isMac || !hudWindow || hudWindow.isDestroyed() || event.sender !== hudWindow.webContents || !bounds) {
+    if (isMac || !hudWindow || hudWindow.isDestroyed() || event.sender !== hudWindow.webContents || isNotchTucked(hudWindow) || !bounds) {
       return
     }
 

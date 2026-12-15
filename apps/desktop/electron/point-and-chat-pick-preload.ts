@@ -90,6 +90,14 @@ window.addEventListener('DOMContentLoaded', () => {
     start = null
     box.hidden = true
   })
+  if (process.platform !== 'darwin') {
+    document.addEventListener('keydown', event => {
+      if (event.isTrusted && event.key === 'Escape') {
+        event.preventDefault()
+        ipcRenderer.send('hermes:point-and-chat:pick', 'cancel')
+      }
+    })
+  }
   document.addEventListener('contextmenu', event => {
     event.preventDefault()
     if (event.isTrusted) {

@@ -1190,6 +1190,7 @@ export const jaOverrides = {
         standard: '標準',
         whisper: 'ささやき'
       },
+      thisDevice: 'このデバイス',
       thisMac: 'この Mac',
       screen: '画面収録',
       accessibility: 'アクセシビリティ',

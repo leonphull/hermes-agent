@@ -2,36 +2,35 @@
 
 Hermes Orbit is the always-reachable live desktop, voice, and on-screen HUD layer inside Hermes Desktop (`apps/desktop`). It combines a compact 5-state `<AgentOrb>` pill, a visible animated cursor for both desktop Computer Use and browser CDP actions, structured on-screen stage cards (narration, checklists, KPI dashboards, and bar graphics), local 0-LLM voice commands, and a hardware-grade emergency stop.
 
-## 1. Quick Start & Setup (macOS)
+## 1. Quick Start & Setup
 
 1. Open **Hermes Desktop → Settings → Hermes Orbit** (`?tab=orbit`).
-2. Under **Shortcuts**:
-   - Enable **Point and Chat**.
-   - Set your **Open Orbit** global shortcut (default: `Option+Space`).
-   - Note the built-in emergency stop: **`Esc × 2`** (double-tap Escape within 1 second halts active Computer Use immediately).
-3. Under **Speed & Voice**:
-   - **Voice / Model speed**: `Deliberate` (450 ms pause), `Balanced` (360 ms), `Fast` (260 ms), or `Ultrafast` (260 ms).
-   - **Cursor speed**: `Deliberate` (480 ms), `Balanced` (260 ms), or `Fast` (90 ms).
-   - **Reply mode**: `Auto`, `Text only`, or `Voice and text`.
-   - **Mic sensitivity**: `Standard` (`1.0×`) or `Whisper` (`0.5×` local listening threshold for quiet speech without altering playback barge-in).
-4. Under **This Mac**, verify the live macOS permission badges:
-   - **Screen Recording** — required for visual screen inspection and overlays.
-   - **Accessibility** — required for Point & Chat element picking and Computer Use input.
-   - **Microphone** — required for hands-free voice (`⌘D`).
+2. Under **Shortcuts**, enable **Point and Chat**. Use **Open Orbit** to change the chord if another app or your window manager owns the default.
+3. Press the chord, then click to capture around the pointer or drag to select a region. Press **Escape**, right-click, or press the chord again to cancel the picker. A capture opens in Orbit before you send anything.
+4. Under **Speed & Voice**, choose voice/model speed, cursor speed, reply mode, and mic sensitivity. Use the mic control in Orbit for hands-free voice.
+
+| Platform | Default chord | Point and Chat | Orbit HUD and overlays |
+| --- | --- | --- | --- |
+| macOS | `Option+Space` | Open **This Mac** to check Accessibility, Screen Recording and Microphone. Accessibility enables native element picking and Screen Recording enables capture. `⌘`-click / `⌘`-drag accumulates picks. | Top-center native pill. Click-through annotations and live cursors. |
+| Windows | `Alt+Space` | Click or drag for a pixel crop; no native element metadata. Desktop capture does not require a separate Screen Recording or Accessibility grant. For voice, enable desktop microphone access in Windows **Privacy & security → Microphone**. | Top-center native pill; expansion restores the prior chat bounds. Click-through annotations and live cursors. |
+| Linux (X11) | `Alt+Space` | Click or drag for a pixel crop. **This device** reports screen access when `DISPLAY` is available; microphone and accessibility status are unknown in Orbit. | Top-center native pill. The interactive HUD stays solid to preserve mouse input; annotation windows ask the window manager for click-through. |
+| Linux (native Wayland) | `Alt+Space` if the compositor registers it | Requires the Global Shortcuts and ScreenCast desktop portals and PipeWire. Approve the shortcut if the portal asks, then share the screen when picking. Region picking supports one active display: when a screen cannot be matched reliably, Orbit opens without an attachment. Use X11/XWayland if you need multi-display picking. | The compositor owns placement, stacking and workspaces. Orbit changes visual state without a native top-center resize. Annotation placement and cursor display are compositor-dependent. |
+
+Windows and Linux may reserve `Alt+Space` for a window menu. Pick an unused chord in **Open Orbit** if the shortcut is taken. Wayland Settings do not trigger a capture prompt or claim screen access; a portal can still deny or cancel an explicit capture. Only macOS shows **Open Accessibility settings**. The emergency stop is **`Esc × 2`** within 600 ms where the OS grants the global Escape binding; the HUD also has a Stop control. Native Wayland does not provide global physical pointer coordinates to Electron.
 
 ## 2. How the 5-State Orbit Works
 
 | State | Width | Behavior |
 | --- | --- | --- |
-| `rest` | `36 px` | Minimal `<AgentOrb size={24} />` pill anchored near the top edge. Click or press `Option+Space` / `⌘D` to engage. |
+| `rest` | `36 px` | Minimal `<AgentOrb size={24} />` pill anchored near the top edge. Click to expand or use the platform shortcut to pick screen context. |
 | `listening` | `158 px` | Live 3-bar audio level wave and transcript preview. |
 | `working` | `204 px` | Active tool/step readout with immediate stop indicator. |
 | `awaiting` | `204 px` | Highlighted amber border when waiting for user confirmation on a sensitive action. |
-| `chat` | `620 × 480 px` | Full compact HUD composer + live settings popover (Profile & Cursor speed). |
+| `chat` | Platform/window dependent | Full HUD composer and Orbit controls. On macOS, the default is `620 × 480 px`. |
 
 ## 3. Voice Control & Local 0-LLM Commands
 
-Press **`⌘D`** (or click the mic inside Orbit) for hands-free mode. Simple control commands execute **locally in ~0 ms without an LLM roundtrip**:
+Click the mic inside Orbit for hands-free mode (or press **`⌘D`** on macOS). Simple control commands execute **locally in ~0 ms without an LLM roundtrip**:
 
 - **Wake addressing**: Say **`Hey Hermes`**, **`Hey Orbit`**, or your active agent's name (e.g., **`Hey Alfred`**). In an office or multi-person room, side-talk and utterances addressed to other people stay filtered (`ignore_ambient`).
 - **Switch model**: *"Wechsel auf Neon"* / *"Switch to Astra"* (`neon`, `astra`, `sol`, `opus`, `glm`, or `provider/model`).

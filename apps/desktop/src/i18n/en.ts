@@ -1355,6 +1355,7 @@ export const en: Translations = {
         standard: 'Standard',
         whisper: 'Whisper'
       },
+      thisDevice: 'This device',
       thisMac: 'This Mac',
       screen: 'Screen Recording',
       accessibility: 'Accessibility',

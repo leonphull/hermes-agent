@@ -1,6 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from 'electron'
 
 import { intersectScreenBounds, type ScreenBounds } from './point-and-chat'
+import { configureOverlayWindow, overlayWindowOptions, showPassiveOverlay } from './point-and-chat-overlay-window'
 import { extractMacWindowId } from './point-and-chat-pick-overlay'
 
 export const ANNOTATION_SHOW_CHANNEL = 'hermes:annotations:show'
@@ -688,13 +689,16 @@ export function projectAnnotationsForDisplay(
 }
 
 export interface AnnotationOverlayOptions {
+  platform?: NodeJS.Platform
   preloadPath: string
   getCursorTransitionMs?: () => number
   isAllowedSender?: (event: Electron.IpcMainInvokeEvent) => boolean
 }
 
 /** Minimal Skydive-style click-through, non-activating on-screen annotation overlay per display. */
-export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCursorTransitionMs }: AnnotationOverlayOptions) {
+export function createAnnotationOverlay({
+  preloadPath, isAllowedSender, getCursorTransitionMs, platform = process.platform
+}: AnnotationOverlayOptions) {
   const panels = new Map<number, { window: BrowserWindow; bounds: ScreenBounds; ready: boolean }>()
   let clearTimer: ReturnType<typeof setTimeout> | undefined
   let cursorClearTimer: ReturnType<typeof setTimeout> | undefined
@@ -773,7 +777,7 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
       : null
     entry.window.webContents.send(ANNOTATION_RENDER_EVENT, projected)
     if (projected) {
-      entry.window.showInactive()
+      showPassiveOverlay(entry.window, platform)
     } else {
       entry.window.hide()
     }
@@ -800,19 +804,7 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
         continue
       }
       const win = new BrowserWindow({
-        ...display.bounds,
-        enableLargerThanScreen: true,
-        focusable: false,
-        frame: false,
-        fullscreenable: false,
-        hasShadow: false,
-        hiddenInMissionControl: true,
-        movable: false,
-        resizable: false,
-        show: false,
-        skipTaskbar: true,
-        transparent: true,
-        type: 'panel',
+        ...overlayWindowOptions(display.bounds, platform),
         webPreferences: {
           preload: preloadPath,
           contextIsolation: true,
@@ -823,10 +815,7 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
       })
       const entry = { window: win, bounds: display.bounds, ready: false }
       panels.set(display.id, entry)
-      win.setIgnoreMouseEvents(true)
-      win.setFocusable(false)
-      win.setAlwaysOnTop(true, 'screen-saver')
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+      configureOverlayWindow(win, platform, 'screen-saver')
       win.setBounds(display.bounds)
       win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       win.webContents.on('will-navigate', event => event.preventDefault())

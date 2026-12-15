@@ -328,7 +328,7 @@ import { applyHudResetBounds, defaultHudBounds } from './hud-geometry'
 import { registerHudIpc } from './hud-ipc'
 import { installHudModifierTap } from './hud-modifier'
 import { applyHudElectronOverlay, promoteHudOverlay } from './hud-overlay'
-import { bindNotchDisplay, hudLaunchBounds, placeOpenHud, snapHudToPointer } from './hud-placement'
+import { bindNotchDisplay, hudLaunchBounds, isNotchTucked, placeOpenHud, readHudState, snapHudToPointer } from './hud-placement'
 import { createHudSnapShortcut } from './hud-snap-shortcut'
 import { buildHudWindowUrl } from './hud-url'
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
@@ -1396,6 +1396,12 @@ const BOOT_FAKE_STEP_MS = (() => {
 
 const APP_NAME: string = IDENTITY_APP_NAME || process.env.HERMES_DESKTOP_APP_NAME || 'Hermes'
 const HUD_WINDOW_TITLE = `${APP_NAME} HUD`
+
+if (hudWindowing().backend === 'wayland') {
+  const features = app.commandLine.getSwitchValue('enable-features').split(',').filter(Boolean)
+  app.commandLine.appendSwitch('enable-features', [...new Set([...features, 'GlobalShortcutsPortal'])].join(','))
+}
+
 
 // Native chrome follows the band the renderer draws, from the shell choice in the shared UI
 // preferences read before the first window exists, so it is created at the right height.
@@ -10649,7 +10655,7 @@ async function stopRegistryConnectionBackends(connectionId) {
 
   for (const key of [...backendPool.keys()]) {
     if (String(key).startsWith(prefix)) {
-      stopPoolBackend(key)
+      void stopPoolBackend(key)
     }
   }
 
@@ -12064,26 +12070,8 @@ let hudProfile: string | null = null
 // window's window-state.json).
 const HUD_STATE_PATH = path.join(app.getPath('userData'), 'hud-state.json')
 
-function readHudState() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(HUD_STATE_PATH, 'utf8'))
-
-    if (
-      [raw?.x, raw?.y, raw?.width, raw?.height].every(v => Number.isFinite(v)) &&
-      raw.width >= 380 &&
-      raw.height >= 160
-    ) {
-      return raw
-    }
-  } catch {
-    // First run / unreadable — fall through to defaults.
-  }
-
-  return null
-}
-
 function persistHudState() {
-  if (!hudWindow || hudWindow.isDestroyed()) {
+  if (!hudWindow || hudWindow.isDestroyed() || isNotchTucked(hudWindow)) {
     return
   }
 
@@ -12107,8 +12095,9 @@ function resetHudWindowLayout(): boolean {
   }
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const bounds = defaultHudBounds(display?.workArea)
+  const { ignoreMouse } = hudWindowing()
 
-  if (!applyHudResetBounds(win, bounds)) {
+  if (!placeOpenHud(win, false, undefined, undefined, ignoreMouse) || !applyHudResetBounds(win, bounds)) {
     rememberLog('[hud-state] reset layout failed while applying native bounds')
 
     return false
@@ -12231,10 +12220,11 @@ function broadcastHudState(open) {
 }
 
 function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = false) {
+  const { clientPlacement } = hudWindowing()
   const win = new BrowserWindow({
-    ...hudLaunchBounds(IS_MAC, readHudState, target),
-    minWidth: IS_MAC ? 1 : 380,
-    minHeight: IS_MAC ? 1 : 160,
+    ...hudLaunchBounds(IS_MAC, () => readHudState(HUD_STATE_PATH), target),
+    minWidth: clientPlacement ? 1 : 380,
+    minHeight: clientPlacement ? 1 : 160,
     acceptFirstMouse: IS_MAC,
     title: HUD_WINDOW_TITLE,
     frame: false,
@@ -12290,9 +12280,10 @@ function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = fals
   hudWindows.add(win)
   wireCommonWindowHandlers(win, zoomWiringForWindowKind('chat'))
 
-  if (IS_MAC) {
-    bindNotchDisplay(win)
-  } else {
+  if (clientPlacement) {
+    bindNotchDisplay(win, IS_MAC)
+  }
+  if (!IS_MAC) {
     bindGeometryPersistence(win, schedulePersistHudState)
   }
 
@@ -12430,7 +12421,7 @@ function openHudWindow(sessionId, profile, target?: ScreenBounds, summon = false
       broadcastHudState(true)
     }
 
-    if (!placeOpenHud(hudWindow, IS_MAC, target, focusWindow)) {
+    if (!placeOpenHud(hudWindow, IS_MAC, target, focusWindow, hudWindowing().ignoreMouse)) {
       rememberLog('[hud] native placement failed')
     }
 
@@ -15803,7 +15794,7 @@ const quickEntrySubmitRelay = createQuickEntrySubmitRelay({
     hideQuickEntryWindow()
 
     if (process.platform === 'darwin') {
-      app.dock?.show()
+      void app.dock?.show()
     }
 
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -16816,7 +16807,7 @@ app.on('open-url', (event, url) => {
   handleDeepLink(url)
 })
 
-app.whenReady().then(async () => {
+void app.whenReady().then(async () => {
   if (secondaryBundleHandoff) {
     await runSecondaryBundleHandoff({
       app,

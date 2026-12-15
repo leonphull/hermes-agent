@@ -772,6 +772,7 @@ export const arSettings = {
         standard: 'قياسية',
         whisper: 'همس'
       },
+      thisDevice: 'هذا الجهاز',
       thisMac: 'جهاز Mac هذا',
       screen: 'تسجيل الشاشة',
       accessibility: 'تسهيلات الاستخدام',
