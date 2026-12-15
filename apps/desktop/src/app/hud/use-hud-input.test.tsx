@@ -108,6 +108,7 @@ describe('local HUD commands', () => {
 
   it('keeps the existing model cost confirmation instead of approving it by voice', async () => {
     const { result } = renderHook(() => useHudInput({ enabled: true, busy: false, sessionId: 'owner-runtime', onSubmit: vi.fn(), onSteer: vi.fn() }))
+    confirm.mockResolvedValueOnce(false)
     request.mockResolvedValueOnce({ value: 'opus', confirm_required: true, confirm_message: 'Cost warning' })
     await result.current.dispatch({ text: 'wechsel auf Opus', isFinal: true })
     expect(confirm).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ confirmMessage: 'Cost warning', requestConfirmed: expect.any(Function) }))

@@ -86,6 +86,7 @@ function usePendingVoiceReply() {
 
 interface UseComposerVoiceArgs {
   hudMode?: boolean
+  agentNames?: readonly string[]
   dispatchHudTranscript?: (event: TranscriptEvent) => Promise<HudVoiceSteerDecision>
   busy: boolean
   clearDraft: () => void
@@ -124,6 +125,7 @@ interface UseComposerVoiceArgs {
  */
 export function useComposerVoice({
   hudMode = false,
+  agentNames,
   dispatchHudTranscript,
   busy,
   clearDraft,
@@ -155,7 +157,7 @@ export function useComposerVoice({
   usePendingVoiceReply()
   const [voiceConversationActive, setVoiceConversationActive] = useState(false)
   const hud = useHudVoicePipeline({
-    enabled: hudMode, sessionId, callActive: voiceConversationActive,
+    enabled: hudMode, agentNames, sessionId, callActive: voiceConversationActive,
     dispatch: dispatchHudTranscript, onTranscribeAudio,
     failureLabel: t.assistant.thread.readAloudFailed
   })
@@ -273,7 +275,7 @@ export function useComposerVoice({
 
   const submitVoiceTurn = async (text: string, voiceAside?: VoiceAside) => {
     if (hudMode) {
-      await hud.pipeline.pushTranscript({ text, isFinal: true, source: 'whisper-clip' })
+      await hud.pipeline.pushTranscript({ text, isFinal: true, source: 'whisper-clip', localCommandsChecked: true })
       return
     }
     if (busyRef.current) {
@@ -424,7 +426,7 @@ export function useComposerVoice({
     // them for the model (it answers them briefly and keeps working).
     onAside: hudMode
       ? async text => {
-          await hud.pipeline.pushTranscript({ text, isFinal: true, source: 'stt-stream' })
+          await hud.pipeline.pushTranscript({ text, isFinal: true, source: 'stt-stream', localCommandsChecked: true })
           return true
         }
       : onSteerHidden ? text => sendSpokenAside(() => onSteerHidden(text, spokenAside('chained'))) : undefined,

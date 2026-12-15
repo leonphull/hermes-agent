@@ -5,6 +5,7 @@
 
 import { atom, type WritableAtom } from 'nanostores'
 
+import { isOrbitConfirmation } from '@/app/hud/orbit-addressing-gate'
 import type { ResolvedOwner } from '@/hermes'
 import { fetchVoiceClientConfigFor } from '@/lib/voice-client-direct'
 import { endpointHoldMs } from '@/lib/voice-endpointing'
@@ -210,7 +211,7 @@ export function createConversationListener(voiceAudible: () => boolean): Convers
 
 export interface HandsFreeVoiceIngress {
   admitFinal: (text: string, awaitingConfirmation: boolean) => string | Promise<string>
-  runLocalCommand: (text: string) => boolean | Promise<boolean>
+  runLocalCommand: (originalText: string) => boolean | Promise<boolean>
   silencePauseMs: () => number
   speechThresholdMultiplier?: () => number
   speaks: () => boolean
@@ -239,7 +240,11 @@ export async function prepareVoiceFinal(
   if (!text || prompt !== askedPromptKey?.()) {
     return ''
   }
-  const local = handsFree.runLocalCommand(text)
+  // The pending question owns its answer, even when it also names a local control (e.g. "abbrechen").
+  if (prompt && isOrbitConfirmation(text)) {
+    return text
+  }
+  const local = handsFree.runLocalCommand(raw)
   const consumed = typeof local === 'boolean' ? local : await local
   return !live() ? null : consumed ? '' : text
 }

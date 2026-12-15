@@ -80,8 +80,9 @@ function updateSpeechCursor(pipeline: FastVoicePipeline, message: ChatMessage, t
   return token
 }
 
-export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, failureLabel, onTranscribeAudio, addressingOptions }: {
+export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive, dispatch, failureLabel, onTranscribeAudio, addressingOptions }: {
   enabled: boolean
+  agentNames?: readonly string[]
   sessionId: string | null | undefined
   callActive: boolean
   dispatch?: (event: TranscriptEvent) => Promise<HudVoiceSteerDecision>
@@ -92,13 +93,14 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
   const { $messages } = useComposerScope()
   const [phase, setPhase] = useState<HudVoicePhase>('idle')
   const [card, setCard] = useState<HudDisplayCard | null>(null)
-  const addressing = useMemo(() => ({ sessionId, listening: callActive && enabled, lastTurn: -Infinity }), [sessionId, callActive, enabled])
+  const addressing = useMemo(() => ({ agentNames, sessionId, listening: callActive && enabled, lastTurn: -Infinity }), [agentNames, sessionId, callActive, enabled])
   const latest = useRef({ dispatch, failureLabel, addressingOptions, addressing })
   latest.current = { dispatch, failureLabel, addressingOptions, addressing }
   const admitFinal = useCallback((text: string, awaitingConfirmation = false): string | Promise<string> => {
     const context = latest.current.addressing
     const result = evaluateOrbitAddressing(text, {
       alwaysOn: enabled,
+      agentNames: context.agentNames,
       awaitingConfirmation,
       lastAgentTurnMs: performance.now() - context.lastTurn
     }, latest.current.addressingOptions)
@@ -218,8 +220,8 @@ export function useHudVoicePipeline({ enabled, sessionId, callActive, dispatch, 
     : onTranscribeAudio
   const handsFree = useMemo<HandsFreeVoiceIngress | undefined>(() => enabled ? {
     admitFinal,
-    runLocalCommand: text => parseOrbitCommand(text)
-      ? pipeline.pushTranscript({ text, isFinal: true }).then(() => true)
+    runLocalCommand: originalText => parseOrbitCommand(originalText, latest.current.addressing.agentNames)
+      ? pipeline.pushTranscript({ text: originalText, isFinal: true }).then(decision => decision.route === 'local-command')
       : false,
     silencePauseMs: pipeline.silencePauseMs,
     speechThresholdMultiplier: () => orbitMicThresholdMultiplier($orbitMicSensitivity.get()),

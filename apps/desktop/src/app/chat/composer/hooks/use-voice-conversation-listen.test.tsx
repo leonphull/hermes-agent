@@ -320,12 +320,36 @@ describe.each([true, false])('HUD hands-free recorder (streaming: %s)', streamin
     await waitFor(() => expect(hook.result.current.status).toBe('listening'))
     final = 'Hey Hermes, pause'
     await speakTurn()
-    expect(runLocalCommand).toHaveBeenCalledExactlyOnceWith('pause')
+    expect(runLocalCommand).toHaveBeenCalledExactlyOnceWith('Hey Hermes, pause')
     expect(onSubmit).not.toHaveBeenCalled()
     await waitFor(() => expect(hook.result.current.status).toBe('listening'))
     final = 'Hey Orbit, what time is it?'
     await speakTurn()
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('what time is it?')
     expect(onTranscribeAudio).toHaveBeenCalledTimes(streaming ? 0 : 3)
+  })
+
+  it('passes an addressed stop question to the chat without stopping the call', async () => {
+    live.sessions.length = 0
+    live.config = { stt: { mode: 'relay', streaming_conversation: streaming }, tts: { mode: 'relay' } }
+    const final = 'Hey Alfred, stop?'
+    live.final = async () => final
+    const onStopWord = vi.fn()
+    const { hook, onSubmit } = renderConversation(vi.fn(async () => final), {
+      onStopWord,
+      handsFree: {
+        admitFinal: async (text, awaitingConfirmation) => (await evaluateOrbitAddressing(text, {
+          agentNames: ['Alfred'], alwaysOn: true, awaitingConfirmation
+        })).cleanedText,
+        runLocalCommand: original => Boolean(parseOrbitCommand(original, ['Alfred'])),
+        silencePauseMs: () => 260,
+        speaks: () => true
+      }
+    })
+    await act(async () => { await hook.result.current.start() })
+    await waitFor(() => expect(hook.result.current.status).toBe('listening'))
+    await speakTurn()
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('stop?')
+    expect(onStopWord).not.toHaveBeenCalled()
   })
 })

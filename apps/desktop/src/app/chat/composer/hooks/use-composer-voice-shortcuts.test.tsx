@@ -163,7 +163,7 @@ describe('composer voice shortcuts', () => {
     expect(result.current.hudPipeline.getState().phase).toBe('listening')
     await act(async () => { await mocks.conversationOptions?.onSubmit('Change direction') })
     expect(dispatchHudTranscript).toHaveBeenCalledWith({
-      text: 'Change direction', isFinal: true, source: 'whisper-clip'
+      text: 'Change direction', isFinal: true, source: 'whisper-clip', localCommandsChecked: true
     })
     expect(onSubmit).not.toHaveBeenCalled()
     expect(result.current.hudPipeline.getState().phase).toBe('thinking')
