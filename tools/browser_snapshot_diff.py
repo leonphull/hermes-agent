@@ -67,15 +67,24 @@ _WHITESPACE_RE = re.compile(r"\s+")
 _REF_ID_RE = re.compile(r"^(?:f\d+)?e\d+$")
 
 
-def match_sensitive_action(node: CompactAXNode) -> Optional[str]:
-    """Return the matched high-stakes pattern if clicking *node* requires explicit confirmation."""
-    normalized = _WHITESPACE_RE.sub(" ", (node.name or "")).strip().lower()
+def match_sensitive_text(text: str) -> Optional[str]:
+    """Advisory heuristic: return matched high-stakes label phrase, or None.
+
+    This is a client-side safety heuristic to pause before obvious irreversible labels
+    (checkout/buy/send/delete), not a cryptographic or trusted authorization boundary.
+    """
+    normalized = _WHITESPACE_RE.sub(" ", (text or "")).strip().lower()
     if not normalized:
         return None
     for pattern in SENSITIVE_ACTION_PATTERNS:
         if pattern in normalized:
             return pattern
     return None
+
+
+def match_sensitive_action(node: CompactAXNode) -> Optional[str]:
+    """Advisory heuristic matching high-stakes phrases against *node*'s AX label."""
+    return match_sensitive_text(node.name or "")
 
 
 class SnapshotRefError(LookupError):

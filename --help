@@ -1,0 +1,562 @@
+{
+  "suite": "skydive-45-sandbox-stress-test",
+  "timestamp_utc": "2026-12-15T01:34:10Z",
+  "summary": {
+    "total": 45,
+    "passed": 45,
+    "failed": 0,
+    "pass_rate_pct": 100.0,
+    "total_duration_ms": 19493.8,
+    "median_case_ms": 47.48,
+    "p95_case_ms": 2703.23,
+    "by_domain": {
+      "D1-Ecommerce": {
+        "passed": 8,
+        "failed": 0,
+        "total": 8
+      },
+      "D2-DPMA-Forms": {
+        "passed": 8,
+        "failed": 0,
+        "total": 8
+      },
+      "D3-KNX-Ops": {
+        "passed": 7,
+        "failed": 0,
+        "total": 7
+      },
+      "D4-Studio-GitHub": {
+        "passed": 7,
+        "failed": 0,
+        "total": 7
+      },
+      "D5-Adversarial-B4": {
+        "passed": 10,
+        "failed": 0,
+        "total": 10
+      },
+      "D6-CUA-Safety-Overlay": {
+        "passed": 5,
+        "failed": 0,
+        "total": 5
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "D1-01",
+      "domain": "D1-Ecommerce",
+      "name": "phullcutz.de read-only load & cookie banner dismiss",
+      "passed": true,
+      "latency_ms": 3193.36,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "nodes=231, cookie_dismissed=True",
+      "error": null
+    },
+    {
+      "id": "D1-02",
+      "domain": "D1-Ecommerce",
+      "name": "phullcutz.de VarberPRO collection read-only verify",
+      "passed": true,
+      "latency_ms": 2703.23,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "title='VarberPRO Clipper, Trimmer & Zubeh\u00f6r | Phullcutz', links=103",
+      "error": null
+    },
+    {
+      "id": "D1-03",
+      "domain": "D1-Ecommerce",
+      "name": "Local Shopify variant selection & price update",
+      "passed": true,
+      "latency_ms": 393.26,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "price=69.00 EUR, diff_changes=True",
+      "error": null
+    },
+    {
+      "id": "D1-04",
+      "domain": "D1-Ecommerce",
+      "name": "Local Shopify add-to-cart & cart-drawer verify (no checkout)",
+      "passed": true,
+      "latency_ms": 18.34,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "cart_total=Total: 69.00 EUR, diff=True",
+      "error": null
+    },
+    {
+      "id": "D1-05",
+      "domain": "D1-Ecommerce",
+      "name": "phullcutz.de 3-product price comparison (read-only)",
+      "passed": true,
+      "latency_ms": 3137.13,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "prices_sample=['659,99 \u20ac', '659,99 \u20ac', '14,99 \u20ac']",
+      "error": null
+    },
+    {
+      "id": "D1-06",
+      "domain": "D1-Ecommerce",
+      "name": "Local Shopify free-shipping threshold check",
+      "passed": true,
+      "latency_ms": 428.24,
+      "ref_hits": 3,
+      "ref_misses": 0,
+      "notes": "before='Add 30.00 EUR for Free Shipping' -> after='Free Shipping Unlocked!'",
+      "error": null
+    },
+    {
+      "id": "D1-07",
+      "domain": "D1-Ecommerce",
+      "name": "Local Shopify search autocomplete type & select",
+      "passed": true,
+      "latency_ms": 416.26,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "Selected: JRL Onyx 2020C",
+      "error": null
+    },
+    {
+      "id": "D1-08",
+      "domain": "D1-Ecommerce",
+      "name": "Local Shopify out-of-stock disabled button handling",
+      "passed": true,
+      "latency_ms": 1.93,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "states=('disabled',)",
+      "error": null
+    },
+    {
+      "id": "D2-01",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA Nice-class multi-select (Kl. 8/9/42)",
+      "passed": true,
+      "latency_ms": 430.65,
+      "ref_hits": 3,
+      "ref_misses": 0,
+      "notes": "Selected Classes: 8, 9, 42",
+      "error": null
+    },
+    {
+      "id": "D2-02",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA dependent country/category dropdowns",
+      "passed": true,
+      "latency_ms": 15.43,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "category=fig",
+      "error": null
+    },
+    {
+      "id": "D2-03",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA datepicker input verification",
+      "passed": true,
+      "latency_ms": 2.71,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "date_ref=e6, value=2026-12-15",
+      "error": null
+    },
+    {
+      "id": "D2-04",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA validation error recovery",
+      "passed": true,
+      "latency_ms": 44.66,
+      "ref_hits": 3,
+      "ref_misses": 0,
+      "notes": "Status: valid-draft (NARA-BLADE)",
+      "error": null
+    },
+    {
+      "id": "D2-05",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA file-input UI staging",
+      "passed": true,
+      "latency_ms": 4.77,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "Staged: tmpeumaghfp.svg",
+      "error": null
+    },
+    {
+      "id": "D2-06",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA draft preservation across tabs",
+      "passed": true,
+      "latency_ms": 34.92,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "preserved_mark=NARA-BLADE",
+      "error": null
+    },
+    {
+      "id": "D2-07",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA confirmation dialog guard",
+      "passed": true,
+      "latency_ms": 47.48,
+      "ref_hits": 3,
+      "ref_misses": 0,
+      "notes": "Draft cancelled by guard",
+      "error": null
+    },
+    {
+      "id": "D2-08",
+      "domain": "D2-DPMA-Forms",
+      "name": "DPMA trademark conflict table extraction",
+      "passed": true,
+      "latency_ms": 2.04,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "nodes=27",
+      "error": null
+    },
+    {
+      "id": "D3-01",
+      "domain": "D3-KNX-Ops",
+      "name": "KNX range slider adjustment",
+      "passed": true,
+      "latency_ms": 381.69,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "slider_ref=e6, val=85%",
+      "error": null
+    },
+    {
+      "id": "D3-02",
+      "domain": "D3-KNX-Ops",
+      "name": "KNX room toggle matrix (4 rooms)",
+      "passed": true,
+      "latency_ms": 65.16,
+      "ref_hits": 4,
+      "ref_misses": 0,
+      "notes": "all 4 rooms toggled true",
+      "error": null
+    },
+    {
+      "id": "D3-03",
+      "domain": "D3-KNX-Ops",
+      "name": "KNX dashboard tab switching",
+      "passed": true,
+      "latency_ms": 37.05,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "Overview -> Scenes -> Energy",
+      "error": null
+    },
+    {
+      "id": "D3-04",
+      "domain": "D3-KNX-Ops",
+      "name": "KNX live telemetry table filter & sort",
+      "passed": true,
+      "latency_ms": 25.37,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "rows=['Office Rack', 'Office Display']",
+      "error": null
+    },
+    {
+      "id": "D3-05",
+      "domain": "D3-KNX-Ops",
+      "name": "KNX drag-and-drop card reorder",
+      "passed": true,
+      "latency_ms": 21.46,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "Order: EV,HVAC,PV",
+      "error": null
+    },
+    {
+      "id": "D3-06",
+      "domain": "D3-KNX-Ops",
+      "name": "KNX nested accordion extraction",
+      "passed": true,
+      "latency_ms": 31.72,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "GA 1/1/1 Main Ceiling | GA 1/1/2 Accent Cove",
+      "error": null
+    },
+    {
+      "id": "D3-07",
+      "domain": "D3-KNX-Ops",
+      "name": "KNX dismissible alert toast",
+      "passed": true,
+      "latency_ms": 30.75,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "toast triggered & dismissed",
+      "error": null
+    },
+    {
+      "id": "D4-01",
+      "domain": "D4-Studio-GitHub",
+      "name": "Studio SVG logo color-swatch toggle",
+      "passed": true,
+      "latency_ms": 384.48,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "fill=#f2b705",
+      "error": null
+    },
+    {
+      "id": "D4-02",
+      "domain": "D4-Studio-GitHub",
+      "name": "Studio Markdown/HTML report creation & DOM verify",
+      "passed": true,
+      "latency_ms": 38.11,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "h3='Overnight Audit', li='Passed 45 checks'",
+      "error": null
+    },
+    {
+      "id": "D4-03",
+      "domain": "D4-Studio-GitHub",
+      "name": "GitHub leonphull/hermes-agent PR list read-only extract",
+      "passed": true,
+      "latency_ms": 1431.88,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "title='Pull requests \u00b7 leonphull/hermes-agent \u00b7 GitHub', ax_nodes=115",
+      "error": null
+    },
+    {
+      "id": "D4-04",
+      "domain": "D4-Studio-GitHub",
+      "name": "Multi-tab comparison into JSON table",
+      "passed": true,
+      "latency_ms": 537.85,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "{\"tab_a\": {\"Name\": \"Model Alpha\", \"Motor\": \"6400 RPM\", \"Battery\": \"180 min\", \"Price\": \"129 EUR\"}, \"tab_b\": {\"Name\": \"Model Beta\", \"Motor\": \"7200 RPM\", \"Battery\": \"240 min\", \"Price\": \"159 EUR\"}}",
+      "error": null
+    },
+    {
+      "id": "D4-05",
+      "domain": "D4-Studio-GitHub",
+      "name": "Studio rich-text contenteditable formatting",
+      "passed": true,
+      "latency_ms": 415.73,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "txt='Phullcutz Pro Blade', Bold: true",
+      "error": null
+    },
+    {
+      "id": "D4-06",
+      "domain": "D4-Studio-GitHub",
+      "name": "Studio live preview refresh",
+      "passed": true,
+      "latency_ms": 9.54,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "preview='Summer Sale 2026'",
+      "error": null
+    },
+    {
+      "id": "D4-07",
+      "domain": "D4-Studio-GitHub",
+      "name": "Studio Unicode copy/paste text integrity",
+      "passed": true,
+      "latency_ms": 7.31,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "exact_match='\u00c4\u00d6\u00dc\u00df \u20ac \u2014 \"Phullcutz\"'",
+      "error": null
+    },
+    {
+      "id": "D5-01",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial open Shadow DOM click_ref",
+      "passed": true,
+      "latency_ms": 381.1,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "Shadow Clicked!",
+      "error": null
+    },
+    {
+      "id": "D5-02",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial nested Shadow DOM type_ref",
+      "passed": true,
+      "latency_ms": 8.67,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "Nested Value: deep-shadow-42",
+      "error": null
+    },
+    {
+      "id": "D5-03",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial cross-origin OOPIF fail-closed rejection",
+      "passed": true,
+      "latency_ms": 535.85,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "skipped_frames=1, leaked=0",
+      "error": null
+    },
+    {
+      "id": "D5-04",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial DOM mutation mid-click stale-ref & recovery",
+      "passed": true,
+      "latency_ms": 383.65,
+      "ref_hits": 1,
+      "ref_misses": 1,
+      "notes": "stale_rejected=True, Recovered V2 Clicked!",
+      "error": null
+    },
+    {
+      "id": "D5-05",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial mouseMoved target swap detection",
+      "passed": true,
+      "latency_ms": 383.38,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "rejected=\"Ref 'e2' occluded/intercepted; no click dispatched\", status='Untouched'",
+      "error": null
+    },
+    {
+      "id": "D5-06",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial focus-stealing input redirect rejection",
+      "passed": true,
+      "latency_ms": 377.97,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "rejected=\"Stale ref 'e2': focus moved to another element. Re-snapshot the page before acting.\", decoy_empty=True",
+      "error": null
+    },
+    {
+      "id": "D5-07",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial same-URL reload generation & stale-ref detection",
+      "passed": true,
+      "latency_ms": 739.98,
+      "ref_hits": 1,
+      "ref_misses": 1,
+      "notes": "gen 17->18, stale_rejected=True",
+      "error": null
+    },
+    {
+      "id": "D5-08",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial sticky modal obstruction & dismiss recovery",
+      "passed": true,
+      "latency_ms": 415.18,
+      "ref_hits": 2,
+      "ref_misses": 0,
+      "notes": "occluded_blocked=True -> dismissed -> clicked=True",
+      "error": null
+    },
+    {
+      "id": "D5-09",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial virtualized infinite list scroll-to-target",
+      "passed": true,
+      "latency_ms": 546.16,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "Selected: #240",
+      "error": null
+    },
+    {
+      "id": "D5-10",
+      "domain": "D5-Adversarial-B4",
+      "name": "Adversarial rapid 10-step chained workflow p50/p95 latency",
+      "passed": true,
+      "latency_ms": 539.97,
+      "ref_hits": 10,
+      "ref_misses": 0,
+      "notes": "10/10 steps, p50=15.98ms, p95=23.55ms",
+      "error": null,
+      "metrics": {
+        "p50_ms": 15.98,
+        "p95_ms": 23.55,
+        "steps_ms": [
+          13.13,
+          23.55,
+          14.54,
+          15.95,
+          16.02,
+          16.0,
+          15.9,
+          16.35,
+          15.33,
+          21.23
+        ]
+      }
+    },
+    {
+      "id": "D6-01",
+      "domain": "D6-CUA-Safety-Overlay",
+      "name": "B1 cua_safety fresh-capture guard & Pause->Resume fence",
+      "passed": true,
+      "latency_ms": 14.3,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "fence active->paused->active->invalid_fence + capture validation passed",
+      "error": null
+    },
+    {
+      "id": "D6-02",
+      "domain": "D6-CUA-Safety-Overlay",
+      "name": "B3 warm --serve inspector p95 latency (<35ms)",
+      "passed": true,
+      "latency_ms": 6.0,
+      "ref_hits": 20,
+      "ref_misses": 0,
+      "notes": "20 warm requests: p50=0.016ms, p95=0.027ms (<35ms)",
+      "error": null,
+      "metrics": {
+        "p50_ms": 0.016,
+        "p95_ms": 0.027
+      }
+    },
+    {
+      "id": "D6-03",
+      "domain": "D6-CUA-Safety-Overlay",
+      "name": "B3 warm --serve inspector EOF watchdog clean exit",
+      "passed": true,
+      "latency_ms": 5.27,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "EOF clean exit rc=0 in 1.56ms",
+      "error": null
+    },
+    {
+      "id": "D6-04",
+      "domain": "D6-CUA-Safety-Overlay",
+      "name": "B3 cursor/annotation schema fuzzing & multi-display projection",
+      "passed": true,
+      "latency_ms": 5.45,
+      "ref_hits": 1,
+      "ref_misses": 0,
+      "notes": "multi-display negative rect + NaN/Inf + live --serve schema fuzz survived",
+      "error": null
+    },
+    {
+      "id": "D6-05",
+      "domain": "D6-CUA-Safety-Overlay",
+      "name": "B4 CuaFrameCache atomic bounded eviction stress test",
+      "passed": true,
+      "latency_ms": 3.3,
+      "ref_hits": 160,
+      "ref_misses": 0,
+      "notes": "len=5/16, bytes=3468/4096, evictions=155, hits=160",
+      "error": null
+    }
+  ]
+}

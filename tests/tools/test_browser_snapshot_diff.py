@@ -784,7 +784,7 @@ def test_qualified_ref_helper_resolves_strictly_across_snapshots():
     assert page.email == "qualified@example.com"
 
 
-def test_click_ref_on_option_returns_select_ref_guidance_without_mouse_dispatch():
+def test_click_ref_on_native_option_returns_select_ref_guidance_without_mouse_dispatch():
     page = _FakeCdpPage()
     option_nodes = [
         _ax_node("1", "combobox", "Variant", value="Matte", backend_id=201),
@@ -794,6 +794,8 @@ def test_click_ref_on_option_returns_select_ref_guidance_without_mouse_dispatch(
     def cdp(method, **params):
         if method == "Accessibility.getFullAXTree":
             return {"nodes": option_nodes}
+        if method == "DOM.describeNode" and params.get("backendNodeId") == 202:
+            return {"node": {"backendNodeId": 202, "nodeName": "OPTION"}}
         return page.cdp(method, **params)
 
     session = CdpSnapshotSession(cdp, page.current_tab)
@@ -801,6 +803,27 @@ def test_click_ref_on_option_returns_select_ref_guidance_without_mouse_dispatch(
     with pytest.raises(RuntimeError, match="use select_ref"):
         session.click_ref("e2")
     assert not any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
+
+
+def test_click_ref_allows_custom_aria_option_in_custom_listbox():
+    page = _FakeCdpPage()
+    option_nodes = [
+        _ax_node("1", "listbox", "Custom Variant", backend_id=201),
+        _ax_node("2", "option", "Gold Pro", backend_id=103),
+    ]
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": option_nodes}
+        if method == "DOM.describeNode" and params.get("backendNodeId") == 103:
+            return {"node": {"backendNodeId": 103, "nodeName": "DIV"}}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    res = session.click_ref("e2")
+    assert res["action"] == "click"
+    assert any(m == "Input.dispatchMouseEvent" and p.get("type") == "mousePressed" for m, p in page.calls)
 
 
 def test_select_ref_supports_unique_label_fallback_and_lists_valid_options_on_mismatch():
@@ -869,3 +892,26 @@ def test_sensitive_action_guard_blocks_high_stakes_targets_until_confirmed(label
     assert confirmed.get("blocked") is not True
     assert confirmed["action"] == "click"
     assert any(m == "Input.dispatchMouseEvent" for m, _ in page.calls)
+
+
+def test_advisory_sensitive_guard_rechecks_live_dom_label_after_hover():
+    page = _FakeCdpPage()
+    hovered = {"done": False}
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": [_ax_node("3", "button", "Continue", backend_id=103)]}
+        if method == "Input.dispatchMouseEvent" and params.get("type") == "mouseMoved":
+            hovered["done"] = True
+        if method == "Runtime.callFunctionOn" and "aria-label" in str(params.get("functionDeclaration", "")):
+            return {"result": {"value": "Jetzt kaufen" if hovered["done"] else "Continue"}}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    blocked = session.click_ref("e1")
+    assert blocked["blocked"] is True
+    assert blocked["advisory"] is True
+    assert blocked["requires_confirmation"] is True
+    assert blocked["matched_pattern"] == "jetzt kaufen"
+    assert not any(m == "Input.dispatchMouseEvent" and p.get("type") == "mousePressed" for m, p in page.calls)

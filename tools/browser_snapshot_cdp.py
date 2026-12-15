@@ -15,6 +15,7 @@ from .browser_snapshot_diff import (
     build_ax_snapshot,
     diff_snapshots,
     match_sensitive_action,
+    match_sensitive_text,
 )
 
 def _quad_center(quad: Sequence[float]) -> tuple[float, float]:
@@ -289,13 +290,67 @@ class CdpSnapshotSession:
         finally:
             cdp("Runtime.releaseObject", objectId=hit)
 
-    def _click_node(self, cdp: _Cdp, node: CompactAXNode, before: SnapshotDocument) -> tuple[int, int]:
-        if node.role == "option":
-            raise RuntimeError(
-                f"Cannot click_ref on <option> {node.ref!r} ({node.name!r}); "
-                "use select_ref() on its parent combobox/select instead."
-            )
+    @staticmethod
+    def _is_native_option(cdp: _Cdp, backend_id: int) -> bool:
+        try:
+            described = cdp("DOM.describeNode", backendNodeId=backend_id).get("node", {})
+        except _CDP_ERRORS:
+            return False
+        return str(described.get("nodeName") or "").upper() == "OPTION"
+
+    @staticmethod
+    def _live_element_label(cdp: _Cdp, node: CompactAXNode) -> str:
+        try:
+            with _resolved_node(cdp, node) as target:
+                res = _run_on_object(
+                    cdp,
+                    target,
+                    "function() { return [this.getAttribute && this.getAttribute('aria-label'), "
+                    "this.value, this.innerText, this.textContent].filter(Boolean).join(' '); }",
+                )
+                return str(res.get("value") or "")
+        except _CDP_ERRORS:
+            return ""
+
+    @staticmethod
+    def _sensitive_blocked_result(
+        ref_id: str,
+        node: CompactAXNode,
+        before: SnapshotDocument,
+        matched: str,
+        label_source: str,
+    ) -> dict[str, Any]:
+        return {
+            "action": "click",
+            "ref": ref_id,
+            "blocked": True,
+            "advisory": True,
+            "requires_confirmation": True,
+            "matched_pattern": matched,
+            "reason": (
+                f"Advisory sensitive-action check paused click on {node.role} {label_source!r} "
+                f"(matched {matched!r}). Confirm with the user, then re-call with allow_sensitive=True."
+            ),
+            "target": {"ref": node.ref, "role": node.role, "name": node.name},
+            "snapshot_id": before.snapshot_id,
+            "has_changes": False,
+            "navigated": False,
+        }
+
+    def _click_node(
+        self,
+        cdp: _Cdp,
+        node: CompactAXNode,
+        before: SnapshotDocument,
+        *,
+        allow_sensitive: bool = False,
+    ) -> tuple[Optional[tuple[int, int]], Optional[tuple[str, str]]]:
         backend_id = _require_backend_node_id(node)
+        if node.role == "option" and self._is_native_option(cdp, backend_id):
+            raise RuntimeError(
+                f"Cannot click_ref on native <option> {node.ref!r} ({node.name!r}); "
+                "use select_ref() on its parent <select> instead."
+            )
         with contextlib.suppress(*_CDP_ERRORS):
             cdp("DOM.scrollIntoViewIfNeeded", backendNodeId=backend_id)
         try:
@@ -316,13 +371,17 @@ class CdpSnapshotSession:
         x, y = int(cx), int(cy)
         original_hit = self._hit_test(cdp, node, x, y)
         cdp("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
-        # Hover handlers can navigate, move the target, or insert an overlay.
+        # Hover handlers can navigate, move the target, insert an overlay, or mutate the label.
         self._confirm_live_ref(node, before, cdp)
         if self._hit_test(cdp, node, x, y) != original_hit:
             raise StaleRefError(node.ref, "click hit target changed after hover")
+        if not allow_sensitive:
+            live_label = self._live_element_label(cdp, node)
+            if (live_match := match_sensitive_text(live_label)) is not None:
+                return None, (live_match, live_label.strip() or node.name)
         cdp("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
         cdp("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
-        return x, y
+        return (x, y), None
 
     def click_ref(
         self,
@@ -333,27 +392,20 @@ class CdpSnapshotSession:
     ) -> dict[str, Any]:
         """Click an element by virtual ref and return compact Action-plus-Diff.
 
-        High-stakes irreversible actions (checkout, send email, permanently delete, etc.)
-        fail closed with ``requires_confirmation=True`` unless ``allow_sensitive=True``.
+        Includes an advisory client-side heuristic that pauses obvious high-stakes
+        labels (checkout, buy, send email, permanently delete) with
+        ``requires_confirmation=True`` unless ``allow_sensitive=True``; this is a
+        UX safeguard, not an independent authorization boundary.
         """
         node, before, cdp = self._resolve_live_ref(ref_id)
         if not allow_sensitive and (matched := match_sensitive_action(node)) is not None:
-            return {
-                "action": "click",
-                "ref": ref_id,
-                "blocked": True,
-                "requires_confirmation": True,
-                "matched_pattern": matched,
-                "reason": (
-                    f"Sensitive action guard blocked {node.role} {node.name!r} "
-                    f"(matched {matched!r}). Re-call with allow_sensitive=True after confirmation."
-                ),
-                "target": {"ref": node.ref, "role": node.role, "name": node.name},
-                "snapshot_id": before.snapshot_id,
-                "has_changes": False,
-                "navigated": False,
-            }
-        x, y = self._click_node(cdp, node, before)
+            return self._sensitive_blocked_result(ref_id, node, before, matched, node.name)
+        coords, live_block = self._click_node(cdp, node, before, allow_sensitive=allow_sensitive)
+        if live_block is not None:
+            matched, live_label = live_block
+            return self._sensitive_blocked_result(ref_id, node, before, matched, live_label)
+        assert coords is not None
+        x, y = coords
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
         return {
