@@ -305,8 +305,16 @@ class CdpSnapshotSession:
                 res = _run_on_object(
                     cdp,
                     target,
-                    "function() { return [this.getAttribute && this.getAttribute('aria-label'), "
-                    "this.value, this.innerText, this.textContent].filter(Boolean).join(' '); }",
+                    "function() {"
+                    " var tag = String(this.tagName || '').toUpperCase();"
+                    " var type = String(this.type || '').toLowerCase();"
+                    " var allowVal = tag === 'INPUT' && (type === 'submit' || type === 'button' || type === 'reset');"
+                    " var isSecret = tag === 'INPUT' && type === 'password';"
+                    " if (isSecret) return String((this.getAttribute && this.getAttribute('aria-label')) || '');"
+                    " return [this.getAttribute && this.getAttribute('aria-label'),"
+                    " allowVal ? this.value : '',"
+                    " this.innerText, this.textContent].filter(Boolean).join(' ');"
+                    " }",
                 )
                 return str(res.get("value") or "")
         except _CDP_ERRORS:
@@ -328,7 +336,7 @@ class CdpSnapshotSession:
             "requires_confirmation": True,
             "matched_pattern": matched,
             "reason": (
-                f"Advisory sensitive-action check paused click on {node.role} {label_source!r} "
+                f"Advisory sensitive-action check paused click on {node.role} {node.name!r} "
                 f"(matched {matched!r}). Confirm with the user, then re-call with allow_sensitive=True."
             ),
             "target": {"ref": node.ref, "role": node.role, "name": node.name},
@@ -473,10 +481,10 @@ class CdpSnapshotSession:
                 "  return {ok: false, reason: 'option-not-found', "
                 "    available: enabled.map(o => o.value + ' (' + (o.textContent || '').trim() + ')')}; "
                 "} "
-                "this.value = match.value; "
+                "this.selectedIndex = match.index; "
                 "this.dispatchEvent(new Event('input', {bubbles:true})); "
                 "this.dispatchEvent(new Event('change', {bubbles:true})); "
-                "return {ok: this.value === match.value, selected: this.value}; }",
+                "return {ok: this.selectedIndex === match.index, selected: this.value}; }",
                 arguments=[{"value": str(value)}],
             )
             payload = result.get("value")
