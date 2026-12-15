@@ -237,7 +237,7 @@ def install(helpers: Any, activate: str = ACTIVATE_NEVER, *,
                                                              activate_hidden=check)
     if activate != ACTIVATE_NEVER and _is_harness_helper(helpers.new_tab):
         helpers.new_tab = make_new_tab(helpers.new_tab, helpers.cdp, activate=check)
-    install_snapshot_helpers(helpers, cdp_for_target=cdp_for_target)
+    install_snapshot_helpers(helpers, allow_activate=(activate != ACTIVATE_NEVER), cdp_for_target=cdp_for_target)
 
 
 _HARNESS_MODULE_ARGS = ["-m", "browser_harness.run"]

@@ -705,7 +705,7 @@ def test_type_ref_brings_unfocused_tab_to_front_and_still_rejects_focus_steal():
                 return {"result": {}}
         return page.cdp(method, **params)
 
-    session = CdpSnapshotSession(cdp, page.current_tab)
+    session = CdpSnapshotSession(cdp, page.current_tab, allow_activate=True)
     session.snapshot()
     res = session.type_ref("e1", "unfocused-tab@example.com")
     assert res["action"] == "type"
@@ -729,7 +729,7 @@ def test_type_ref_brings_unfocused_tab_to_front_and_still_rejects_focus_steal():
                 return {"result": {}}
         return page2.cdp(method, **params)
 
-    session2 = CdpSnapshotSession(steal_cdp, page2.current_tab)
+    session2 = CdpSnapshotSession(steal_cdp, page2.current_tab, allow_activate=True)
     session2.snapshot()
     with pytest.raises(StaleRefError, match="focus moved to another element"):
         session2.type_ref("e1", "TOP-SECRET")
@@ -917,7 +917,26 @@ def test_advisory_sensitive_guard_rechecks_live_dom_label_after_hover():
     assert not any(m == "Input.dispatchMouseEvent" and p.get("type") == "mousePressed" for m, p in page.calls)
 
 
-def test_live_element_label_never_reads_password_value():
+
+def _run_js_decl(decl: str, this_js: str, args_js: str = "[]") -> Any:
+    import json
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available for JS execution check")
+    script = (
+        f"const fn = ({decl});\n"
+        f"const ctx = ({this_js});\n"
+        f"const res = fn.apply(ctx, ({args_js}));\n"
+        "process.stdout.write(JSON.stringify(res));\n"
+    )
+    out = subprocess.check_output([node, "-e", script], text=True, timeout=10)
+    return json.loads(out)
+
+
+def test_live_element_label_js_behavior_never_exposes_password_or_text_values():
     page = _FakeCdpPage()
     captured_fn = {}
 
@@ -931,13 +950,34 @@ def test_live_element_label_never_reads_password_value():
 
     session = CdpSnapshotSession(cdp, page.current_tab)
     session.snapshot()
-    res = session.click_ref("e1")
-    assert res["action"] == "click"
-    assert "type === 'password'" in captured_fn["decl"]
-    assert "allowVal ? this.value" in captured_fn["decl"]
+    session.click_ref("e1")
+    decl = captured_fn["decl"]
+
+    # Password input whose value contains a sensitive phrase must NEVER expose its value
+    pw_label = _run_js_decl(
+        decl,
+        "{ tagName: 'INPUT', type: 'password', value: 'place order secret123', innerText: '', textContent: '', getAttribute: () => 'Account Password' }",
+    )
+    assert "secret123" not in pw_label
+    assert "place order" not in pw_label
+    assert pw_label == "Account Password"
+
+    # Regular text input value must NOT leak either
+    txt_label = _run_js_decl(
+        decl,
+        "{ tagName: 'INPUT', type: 'text', value: 'jetzt kaufen note', innerText: '', textContent: '', getAttribute: () => 'Memo' }",
+    )
+    assert "jetzt kaufen" not in txt_label
+
+    # Submit input button value IS visible button label and IS returned
+    sub_label = _run_js_decl(
+        decl,
+        "{ tagName: 'INPUT', type: 'submit', value: 'Jetzt kaufen', innerText: '', textContent: '', getAttribute: () => '' }",
+    )
+    assert "Jetzt kaufen" in sub_label
 
 
-def test_select_ref_uses_selected_index_for_duplicate_option_values():
+def test_select_ref_js_behavior_handles_duplicate_values_option_labels_and_disabled_optgroup():
     page = _FakeCdpPage()
     captured_fn = {}
 
@@ -951,6 +991,72 @@ def test_select_ref_uses_selected_index_for_duplicate_option_values():
 
     session = CdpSnapshotSession(cdp, page.current_tab)
     session.snapshot()
-    res = session.select_ref("e1", "Pro")
-    assert res["action"] == "select"
-    assert "this.selectedIndex = match.index;" in captured_fn["decl"]
+    session.select_ref("e1", "Pro")
+    decl = captured_fn["decl"]
+
+    # Duplicate value="same": selecting "Pro" picks index 1 (NOT index 0), ignores disabled optgroup, honors option[label]
+    harness_js = (
+        "{"
+        "  tagName: 'SELECT', selectedIndex: -1,"
+        "  get value() { return this.options[this.selectedIndex]?.value ?? ''; },"
+        "  dispatchEvent() {},"
+        "  options: ["
+        "    { index: 0, value: 'same', disabled: false, textContent: 'Basic', label: '', getAttribute: () => null, closest: () => null },"
+        "    { index: 1, value: 'same', disabled: false, textContent: 'Pro', label: '', getAttribute: () => null, closest: () => null },"
+        "    { index: 2, value: 'legacy', disabled: false, textContent: 'Archived', label: '', getAttribute: () => null, closest: (sel) => sel === 'optgroup[disabled]' ? {} : null },"
+        "    { index: 3, value: 'vip', disabled: false, textContent: '', label: 'VIP Gold', getAttribute: (k) => k === 'label' ? 'VIP Gold' : null, closest: () => null }"
+        "  ]"
+        "}"
+    )
+    res_dup = _run_js_decl(decl, harness_js, "['Pro']")
+    assert res_dup == {"ok": True, "selected": "same"}
+
+    # Verify selectedIndex actually moved to 1 (not 0)
+    idx_check = _run_js_decl(
+        f"function(val) {{ const r = ({decl}).call(this, val); return {{ r, idx: this.selectedIndex }}; }}",
+        harness_js,
+        "['Pro']",
+    )
+    assert idx_check == {"r": {"ok": True, "selected": "same"}, "idx": 1}
+
+    # Option inside disabled <optgroup> must NOT be selectable
+    res_disabled = _run_js_decl(decl, harness_js, "['Archived']")
+    assert res_disabled["ok"] is False
+
+    # Explicit label="..." attribute IS selectable
+    idx_label = _run_js_decl(
+        f"function(val) {{ const r = ({decl}).call(this, val); return {{ r, idx: this.selectedIndex }}; }}",
+        harness_js,
+        "['VIP Gold']",
+    )
+    assert idx_label == {"r": {"ok": True, "selected": "vip"}, "idx": 3}
+
+
+def test_type_ref_does_not_call_bring_to_front_by_default_and_click_checks_hit_test_last():
+    page = _FakeCdpPage()
+    session = CdpSnapshotSession(page.cdp, page.current_tab)
+    session.snapshot()
+    # By default allow_activate=False -> Page.bringToFront must never be called even if focus fails
+    original_cdp = page.cdp
+
+    def unfocused_cdp(method, **params):
+        if method == "Runtime.callFunctionOn" and "activeElement" in str(params.get("functionDeclaration", "")):
+            return {"result": {}}
+        return original_cdp(method, **params)
+
+    bg_session = CdpSnapshotSession(unfocused_cdp, page.current_tab)
+    bg_session.snapshot()
+    with pytest.raises(StaleRefError, match="active focus unavailable"):
+        bg_session.type_ref("e2", "hello")
+    assert not any(m == "Page.bringToFront" for m, _ in page.calls)
+
+    # For click_ref, verify NO Runtime.callFunctionOn (live label check) occurs AFTER the final DOM.getNodeForLocation hit-test and BEFORE mousePressed
+    page.calls.clear()
+    session.click_ref("e1")
+    methods = [m for m, _ in page.calls]
+    press_idx = next(i for i, (m, p) in enumerate(page.calls) if m == "Input.dispatchMouseEvent" and p.get("type") == "mousePressed")
+    last_hit_idx = max(i for i, m in enumerate(methods[:press_idx]) if m == "DOM.getNodeForLocation")
+    between_calls = page.calls[last_hit_idx + 1 : press_idx]
+    assert not any("isSecret" in str(p.get("functionDeclaration", "")) for _, p in between_calls), (
+        f"Live label check must run BEFORE final hit-test, found after: {between_calls}"
+    )
