@@ -23,10 +23,11 @@ import type {
   PointAndChatStatus
 } from '../../../electron/point-and-chat'
 
-import { ListRow, Pill, SettingsSection, ToggleRow } from './primitives'
+import { ListRow, Pill, SettingsContent, SettingsSection, ToggleRow } from './primitives'
 import { SettingsCard, SettingsGroup, SettingsOverview } from './settings-card'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
 import { ShortcutRow } from './shortcut-row'
+import { useSettingDeepLink } from './use-setting-deep-link'
 
 const ids = SETTING_IDS.orbit
 const cursorSpeeds = ['deliberate', 'balanced', 'fast'] as const satisfies readonly CursorSpeed[]
@@ -142,7 +143,7 @@ function ThisMac({ api }: { api: OrbitBridge }) {
           <ListRow
             action={
               <div className="flex flex-wrap items-center gap-2">
-                <Pill>{copy.permissionStatus[status]}</Pill>
+                <Pill tone={status === 'granted' ? 'success' : status === 'denied' || status === 'restricted' ? 'warn' : 'muted'}>{copy.permissionStatus[status]}</Pill>
                 {accessibility && status !== 'granted' && (
                   <Button
                     loading={opening}
@@ -168,6 +169,7 @@ function ThisMac({ api }: { api: OrbitBridge }) {
 
 function NativeOrbitSettings({ api }: { api: OrbitBridge }) {
   const { t } = useI18n()
+  useSettingDeepLink('orbit')
   const copy = t.settings.orbit
   const pointAndChat = t.settings.pointAndChat
   const speed = useStore($orbitSpeedMode)
@@ -241,7 +243,8 @@ function NativeOrbitSettings({ api }: { api: OrbitBridge }) {
   }
 
   return (
-    <SettingsOverview>
+    <SettingsContent>
+      <SettingsOverview>
       <OrbitGroup icon={Keyboard} title={copy.shortcuts}>
         <ToggleRow
           checked={state?.enabled ?? false}
@@ -302,8 +305,9 @@ function NativeOrbitSettings({ api }: { api: OrbitBridge }) {
           value={sensitivity}
         />
       </OrbitGroup>
-      <ThisMac api={api} />
-    </SettingsOverview>
+        <ThisMac api={api} />
+      </SettingsOverview>
+    </SettingsContent>
   )
 }
 
