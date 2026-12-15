@@ -443,6 +443,34 @@ def test_select_ref_fails_if_change_handler_moves_selected_option_out():
     assert res["ok"] is False
     assert res["reason"] == "selection-changed"
 
+    # Mutating match.value in place during change handler must also return selection-changed
+    mutating_val_select = (
+        "{"
+        "  tagName: 'SELECT', selectedIndex: -1,"
+        "  get value() { return this.options[this.selectedIndex]?.value ?? ''; },"
+        "  dispatchEvent(ev) { if (ev.type === 'change') { this.options[1].value = 'basic'; } },"
+        "  options: ["
+        "    { index: 0, value: 'basic', disabled: false, textContent: 'Basic', label: '', getAttribute: () => null, closest: () => null },"
+        "    { index: 1, value: 'pro', disabled: false, textContent: 'Pro', label: '', getAttribute: () => null, closest: () => null }"
+        "  ]"
+        "}"
+    )
+    res_val = _run_js_decl(decl, mutating_val_select, "['pro']")
+    assert res_val == {"ok": False, "reason": "selection-changed", "selected": "basic"}
+
+    # Python wrapper must raise the distinct overridden-by-handler message (not option-not-found)
+    def override_cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": [_ax_node("1", "combobox", "Plan", value="Basic", backend_id=103)]}
+        if method == "Runtime.callFunctionOn" and "selectedIndex" in str(params.get("functionDeclaration", "")):
+            return {"result": {"value": {"ok": False, "reason": "selection-changed", "selected": "basic"}}}
+        return page.cdp(method, **params)
+
+    override_session = CdpSnapshotSession(override_cdp, page.current_tab)
+    override_session.snapshot()
+    with pytest.raises(RuntimeError, match="overridden by a page handler"):
+        override_session.select_ref("e1", "pro")
+
 
 def test_allow_activate_callable_respects_local_daemon_check():
     page = _FakeCdpPage()

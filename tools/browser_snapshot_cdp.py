@@ -495,10 +495,11 @@ class CdpSnapshotSession:
                 "  return {ok: false, reason: 'option-not-found', "
                 "    available: enabled.map(o => o.value + ' (' + optLabel(o) + ')')}; "
                 "} "
+                "const wantedValue = match.value; "
                 "this.selectedIndex = match.index; "
                 "this.dispatchEvent(new Event('input', {bubbles:true})); "
                 "this.dispatchEvent(new Event('change', {bubbles:true})); "
-                "const kept = this.options[this.selectedIndex] === match; "
+                "const kept = this.options[this.selectedIndex] === match && this.value === wantedValue; "
                 "return kept ? {ok: true, selected: this.value} : {ok: false, reason: 'selection-changed', selected: this.value}; }",
                 arguments=[{"value": str(value)}],
             )
