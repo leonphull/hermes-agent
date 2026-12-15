@@ -34,6 +34,7 @@ import type { VoicePrompts } from '@/store/voice-prompts'
 
 import { useComposerScope } from '../scope'
 
+import { createOrbitSpectralVad } from './orbit-vad'
 import { type MicRecording, useMicRecorder } from './use-mic-recorder'
 import { useVoiceAcknowledgement } from './use-voice-acknowledgement'
 import {
@@ -794,7 +795,7 @@ export function useVoiceConversation({
       await handle.start({
         adaptiveSilence: true,
         isSpeechSuppressed: handsFree?.isTypingSuppressed,
-        minSpeechOnsetMs: handsFree ? 150 : 0,
+        orbitVad: handsFree ? createOrbitSpectralVad : undefined,
         mic,
         silenceLevel: () => 0.075 * (handsFree?.speechThresholdMultiplier?.() ?? 1),
         silenceMs: take.holdMs,

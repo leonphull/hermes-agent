@@ -95,7 +95,10 @@ def _publish_pointer(
             model = cdp("DOM.getBoxModel", backendNodeId=backend_id, _response_timeout=0.35).get("model", {})
             point = _quad_center(model.get("content") or model["border"])
         if coords := _screen_point(cdp, *point):
-            record_pointer_motion(home, x=coords[0], y=coords[1], clicking=clicking, visual_only=True)
+            record_pointer_motion(
+                home, x=coords[0], y=coords[1], clicking=clicking, visual_only=True,
+                action_label=None if clicking else "typing",
+            )
 
 
 def _collect_loaders(tree: Mapping[str, Any], out: dict[str, str]) -> None:

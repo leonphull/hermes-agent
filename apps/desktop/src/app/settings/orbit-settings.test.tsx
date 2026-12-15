@@ -114,6 +114,25 @@ it('updates voice response timing, reply mode and mic sensitivity without touchi
   expect(setSettings).not.toHaveBeenCalled()
 })
 
+it('keeps the continuous watcher opt-in and shows its fields only after enabling it', async () => {
+  installBridge()
+  let config = { buffer: true, continuous: false, endpoint: 'http://example.test/v1', model: 'fixture', intervalMs: 4000 }
+  const status = async () => ({ config, state: 'watching' as const, frames: 2, notes: 0 })
+  const configure = vi.fn(async (patch: Partial<typeof config>) => { config = { ...config, ...patch }; return status() })
+  window.hermesDesktop.orbitVision = { status, configure, clear: status,
+    getAmbientVisualContext: async () => ({ latest: null, keyframes: [], timeline: [] }) }
+  render(<OrbitSettings />)
+  expect(await screen.findByText('Watching · 2 frames · 0 notes')).toBeTruthy()
+  expect(screen.queryByLabelText('Endpoint URL')).toBeNull()
+  expect(screen.getByRole('switch', { name: 'RAM Screen Buffer' }).getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(screen.getByRole('switch', { name: 'Continuous Vision Model' }))
+  expect(await screen.findByLabelText('Endpoint URL')).toBeTruthy()
+  expect(configure).toHaveBeenCalledExactlyOnceWith({ continuous: true })
+  fireEvent.change(screen.getByLabelText('Model Name'), { target: { value: 'updated' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(configure).toHaveBeenLastCalledWith({ endpoint: config.endpoint, model: 'updated', intervalMs: 4000 }))
+})
+
 it('reads each macOS permission independently and refreshes on focus without claiming permission on a failed read', async () => {
   const { getPermissions } = installBridge()
   render(<OrbitSettings />)

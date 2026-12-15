@@ -15,14 +15,20 @@ def record_pointer_motion(
     *,
     clicking: bool = False,
     visual_only: bool = False,
+    action_label: str | None = None,
 ) -> None:
     """Browser CDP events never move the OS pointer, so never issue a takeover grace receipt."""
     home.mkdir(parents=True, exist_ok=True)
+    now = time.time() * 1000
     payload: dict[str, Any] = {
-        "expiresAt": time.time() * 1000 + 250,
+        "expiresAt": now + 250,
+        "visual_expires_at": now + 2500,
         "seq": uuid.uuid4().hex,
         "clicking": bool(clicking),
     }
+    label = action_label or ("clicking" if clicking else None)
+    if label in {"clicking", "typing", "scrolling"}:
+        payload["action_label"] = label
     if isinstance(x, (int, float)) and isinstance(y, (int, float)):
         payload["x"] = float(x)
         payload["y"] = float(y)

@@ -2,12 +2,14 @@ import { useCallback } from 'react'
 
 import { isSlashCommandText } from '@/lib/chat-runtime'
 import type { BusyInputMode } from '@/store/busy-input-mode'
+import type { ComposerAttachment } from '@/store/composer'
 import { clearQueuedPrompts } from '@/store/composer-queue'
 import { notify } from '@/store/notifications'
 
 import { ORBIT_REPLY_NOTE } from '../../../electron/point-and-chat'
 import type { ChatBarProps } from '../chat/composer/types'
 
+import { collectOrbitAmbientContext, type OrbitAttachImageBlob } from './orbit-ambient-context'
 import { executeOrbitCommand } from './orbit-command-actions'
 import { parseOrbitCommand } from './orbit-commands'
 import { createHudVoiceSteerController, type TranscriptEvent } from './voice-steer'
@@ -17,7 +19,7 @@ export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): 
 }
 
 /** Each gesture captures its submit options; concurrent voice/text cannot exchange payloads. */
-export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = sessionId, onSubmit, onSteer, onBargeIn, onStop }: {
+export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = sessionId, onSubmit, onSteer, onBargeIn, onStop, onAttachImageBlob, readAttachments, onRemoveAttachment }: {
   enabled: boolean
   agentNames?: readonly string[]
   busy: boolean
@@ -27,13 +29,27 @@ export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = s
   onSteer: ChatBarProps['onSteer']
   onBargeIn?: () => void
   onStop?: () => boolean | Promise<boolean>
+  onAttachImageBlob?: OrbitAttachImageBlob
+  readAttachments?: () => readonly ComposerAttachment[]
+  onRemoveAttachment?: (id: string) => void
 }) {
-  const submitTurn = useCallback<ChatBarProps['onSubmit']>((text, options) => {
+  const submitTurn = useCallback<ChatBarProps['onSubmit']>(async (text, options) => {
     if (!enabled || isSlashCommandText(text)) {
       return onSubmit(text, options)
     }
-    return onSubmit(text, { ...options, agentNote: (options?.agentNote ?? '') + ORBIT_REPLY_NOTE })
-  }, [enabled, onSubmit])
+    const existing = options?.attachments ?? readAttachments?.() ?? []
+    const ambient = await collectOrbitAmbientContext({
+      hasExplicitAttachments: existing.length > 0,
+      attachImageBlob: onAttachImageBlob,
+      readAttachments,
+      removeAttachment: onRemoveAttachment
+    })
+    return onSubmit(text, {
+      ...options,
+      ...(ambient.attachments ? { attachments: ambient.attachments } : {}),
+      agentNote: (options?.agentNote ?? '') + ambient.note + ORBIT_REPLY_NOTE
+    })
+  }, [enabled, onAttachImageBlob, onRemoveAttachment, onSubmit, readAttachments])
 
   const dispatch = useCallback(async (input: string | TranscriptEvent, options?: Parameters<ChatBarProps['onSubmit']>[1]) => {
     const typed = typeof input === 'string'

@@ -754,6 +754,18 @@ export const arSettings = {
       contextChanged: 'تغيّرت المسودة الحالية أثناء الالتقاط. لم تُرفق اللقطة أو تُرسل.'
     },
     orbit: {
+      ambientVision: {
+        title: 'الرؤية المحيطة',
+        buffer: 'مخزن الشاشة في الذاكرة',
+        continuous: 'نموذج رؤية مستمر',
+        endpoint: 'رابط نقطة النهاية',
+        model: 'اسم النموذج',
+        interval: 'الفاصل (ث)',
+        apply: 'تطبيق',
+        idle: 'خامل',
+        paused: 'متوقف مؤقتًا',
+        watching: (frames, notes) => `مراقبة · عدد اللقطات: ${frames} · عدد الملاحظات: ${notes}`
+      },
       title: 'Hermes Orbit',
       shortcuts: 'الاختصارات',
       openShortcut: 'فتح Orbit / الإشارة والمحادثة',

@@ -5,6 +5,8 @@ import path from 'node:path'
 import { CuaKillSwitch, type CuaPoint, type CuaSafetyAction } from '../cua-killswitch'
 import { type OrbitCursorReceipt, orbitPointerAppearance } from '../orbit-pointer-receipt'
 
+export type AgentPointer = CuaPoint & { visualExpiresAt?: number }
+
 export interface CuaKillSwitchControllerDeps {
   hermesHome: string
   shortcuts: {
@@ -14,7 +16,7 @@ export interface CuaKillSwitchControllerDeps {
   cursor: () => CuaPoint
   apply: (action: CuaSafetyAction) => void
   notify: (action: 'pause' | 'stop') => void
-  onAgentPointer?: (point: CuaPoint | null) => void
+  onAgentPointer?: (point: AgentPointer | null) => void
   now?: () => number
 }
 

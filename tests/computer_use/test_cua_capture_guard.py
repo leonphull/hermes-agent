@@ -377,7 +377,7 @@ def test_record_pointer_motion_writes_coords(tmp_path, monkeypatch):
     import json
     from tools.computer_use import cua_safety
 
-    monkeypatch.setattr(cua_safety, "get_hermes_home", lambda: tmp_path)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     cua_safety.record_pointer_motion(x=420, y=310, clicking=True)
     data = json.loads((tmp_path / "cua-pointer.json").read_text(encoding="utf-8"))
     assert data["x"] == 420.0
@@ -390,7 +390,7 @@ def test_cua_backend_session_records_drag_to_xy_and_omits_window_scoped_coords(t
     from unittest.mock import AsyncMock
     from tools.computer_use import cua_safety
 
-    monkeypatch.setattr(cua_safety, "get_hermes_home", lambda: tmp_path)
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     sess = _CuaDriverSession(_FakeBridge())  # type: ignore[arg-type]
     sess._uses_local_fence = True
     sess._session = SimpleNamespace(call_tool=AsyncMock(return_value={"ok": True}))
@@ -405,3 +405,4 @@ def test_cua_backend_session_records_drag_to_xy_and_omits_window_scoped_coords(t
     asyncio.run(sess._call_tool_async("click", {"x": 40, "y": 50, "window_id": 1234}, sess._safety_stamp()))
     d2 = json.loads((tmp_path / "cua-pointer.json").read_text(encoding="utf-8"))
     assert "x" not in d2 and "y" not in d2 and d2["clicking"] is True
+    assert d2["action_label"] == "clicking"

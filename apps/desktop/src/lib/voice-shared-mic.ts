@@ -32,6 +32,7 @@ export interface SharedMic {
   /** The context's audio clock (ms), the time base level callbacks report. */
   audioTimeMs: () => number
   onLevel: (listener: MicLevelListener) => () => void
+  getAnalyser: () => AnalyserNode | null
   onPcm: (listener: (chunk: ArrayBuffer) => void) => () => void
   onFailure: (listener: () => void) => () => void
   /** One reading per ~100 ms frame of whether the user talks over the voice; never fires
@@ -89,6 +90,8 @@ export async function createSharedMic(stream: MediaStream, talkOver: SharedMicTa
   let failed = false
   let released = false
   let context: AudioContext | null = null
+  let attachAnalyser: (() => AnalyserNode) | undefined
+  let analyser: AnalyserNode | null = null
   let stopMeter: (() => void) | null = null
   let tap: ScriptProcessorNode | null = null
   let talkTap: ScriptProcessorNode | null = null
@@ -121,6 +124,8 @@ export async function createSharedMic(stream: MediaStream, talkOver: SharedMicTa
     pcmListeners.clear()
     failureListeners.clear()
     talkListeners.clear()
+    attachAnalyser = undefined
+    analyser = null
     closeMeterContext(context)
     context = null
     stream.getTracks().forEach(track => track.stop())
@@ -139,6 +144,11 @@ export async function createSharedMic(stream: MediaStream, talkOver: SharedMicTa
       const source = audioContext.createMediaStreamSource(stream)
       context = audioContext
       sampleRate = audioContext.sampleRate
+      attachAnalyser = () => {
+        const node = audioContext.createAnalyser()
+        source.connect(node)
+        return node
+      }
 
       const meter = startVoiceLevelMeter(
         audioContext,
@@ -220,6 +230,14 @@ export async function createSharedMic(stream: MediaStream, talkOver: SharedMicTa
     },
     audioTimeMs: () => (context?.currentTime ?? 0) * 1_000,
     onLevel: subscribe(levelListeners),
+    getAnalyser: () => {
+      try {
+        return analyser ??= attachAnalyser?.() ?? null
+      } catch {
+        // A closed graph must not leave the recorder stuck before it starts.
+        return null
+      }
+    },
     onPcm: subscribe(pcmListeners),
     onFailure: subscribe(failureListeners),
     onTalk: subscribe(talkListeners),

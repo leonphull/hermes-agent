@@ -125,6 +125,7 @@ vi.mock('electron', () => {
     app: { getPath: () => '/unused', getAppPath: () => '/unused' },
     globalShortcut: { register: () => true, unregister: () => {} },
     shell: {},
+    powerMonitor: { on: () => {}, removeListener: () => {} },
     systemPreferences: { getMediaAccessStatus: (kind: string) => (kind === 'screen' ? 'granted' : 'not-determined') },
     ipcMain: {
       on: () => {},
@@ -648,7 +649,7 @@ it('keeps the live cursor through the hold, then expires it without clearing a c
     const panel = state.windows.findLast(win => win.bounds.x === 0 && !win.destroyed)!
     panel.didFinishLoad?.()
     vi.advanceTimersByTime(2200)
-    expect(panel.sent.at(-1)?.payload).toMatchObject({ items: [card, { label: 'Alfred · typing', isLiveCursor: true }] })
+    expect(panel.sent.at(-1)?.payload).toMatchObject({ items: [card, { label: 'Hermes · typing', isLiveCursor: true }] })
     vi.advanceTimersByTime(180)
     expect(panel.sent.at(-1)?.payload).toMatchObject({ items: [card] })
     overlay.dispose()

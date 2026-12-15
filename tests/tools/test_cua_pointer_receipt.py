@@ -47,3 +47,21 @@ def test_pointer_receipt_removes_temp_after_permanent_failure(tmp_path, monkeypa
     assert attempts == [target, target, target]
     assert list(home.iterdir()) == [target]
     assert target.read_bytes() == previous
+
+
+@pytest.mark.parametrize("visual_only,stem", [(False, "cua-pointer"), (True, "browser-pointer")])
+def test_visual_expiry_is_independent_of_takeover_grace(tmp_path, monkeypatch, visual_only, stem):
+    monkeypatch.setattr(cua_pointer_receipt.time, "time", lambda: 100.0)
+    cua_pointer_receipt.record_pointer_motion(tmp_path, 15, 20, clicking=True, visual_only=visual_only)
+    payload = json.loads((tmp_path / f"{stem}.json").read_text(encoding="utf-8"))
+    assert payload["expiresAt"] == 100_250
+    assert payload["visual_expires_at"] == 102_500
+    assert payload["action_label"] == "clicking"
+
+
+def test_pointer_label_is_optional_and_cannot_include_typed_text(tmp_path):
+    cua_pointer_receipt.record_pointer_motion(tmp_path, visual_only=True, action_label="typing")
+    target = tmp_path / "browser-pointer.json"
+    assert json.loads(target.read_text(encoding="utf-8"))["action_label"] == "typing"
+    cua_pointer_receipt.record_pointer_motion(tmp_path, visual_only=True, action_label="not an action label")
+    assert "action_label" not in json.loads(target.read_text(encoding="utf-8"))

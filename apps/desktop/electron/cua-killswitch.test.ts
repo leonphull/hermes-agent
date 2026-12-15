@@ -200,6 +200,18 @@ describe('main-process safety controller', () => {
     expect(s.notify).toHaveBeenCalledWith('pause')
   })
 
+  it('does not use a still-visible receipt to exempt physical movement after 250 ms', () => {
+    const s = setup()
+    s.subject.applySafety('start')
+    fs.writeFileSync(path.join(s.home, 'cua-pointer.json'), JSON.stringify({
+      expiresAt: Date.now() + 250, visual_expires_at: Date.now() + 2500
+    }))
+    vi.advanceTimersByTime(251)
+    s.move({ x: 900, y: 900 })
+    vi.advanceTimersByTime(50)
+    expect(s.notify).toHaveBeenCalledWith('pause')
+  })
+
   it('keeps global Escape registered while paused and fences on double tap', () => {
     const s = setup()
     s.subject.applySafety('start')
@@ -363,11 +375,11 @@ describe('CuaKillSwitchController live agent cursor wiring', () => {
       ctrl.applySafety('start')
       fs.writeFileSync(
         path.join(dir, 'cua-pointer.json'),
-        JSON.stringify({ clicking: true, expiresAt: now + 200, visual_expires_at: now + 3200, seq: 'seq-1', x: 420, y: 310 })
+        JSON.stringify({ clicking: true, expiresAt: now + 250, visual_expires_at: now + 2500, seq: 'seq-1', x: 420, y: 310 })
       )
       now += 50
       vi.advanceTimersByTime(50)
-      expect(events).toContainEqual({ clicking: true, x: 420, y: 310, visualExpiresAt: 13_200 })
+      expect(events).toContainEqual({ clicking: true, x: 420, y: 310, visualExpiresAt: 12_500 })
       ctrl.applySafety('pause')
       expect(events.at(-1)).toBeNull()
     } finally {

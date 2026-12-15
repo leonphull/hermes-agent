@@ -27,6 +27,7 @@ import type {
 
 import { type OrbitBridge, OrbitPermissionCheck, ORBIT_PERMISSION_KEYS as permissions } from './orbit-permission-check'
 import { OrbitPermissionDialog, type OrbitPermissionKey } from './orbit-permission-dialog'
+import { OrbitVisionSettings } from './orbit-vision-settings'
 import { ListRow, Pill, SettingsContent, SettingsSection, ToggleRow } from './primitives'
 import { SettingsCard, SettingsGroup, SettingsOverview } from './settings-card'
 import { SETTING_IDS, settingElementId } from './settings-manifest'
@@ -384,6 +385,7 @@ function NativeOrbitSettings({ api, platform }: { api: OrbitBridge; platform?: N
           value={sensitivity}
         />
       </OrbitGroup>
+        {window.hermesDesktop?.orbitVision && <OrbitVisionSettings api={window.hermesDesktop.orbitVision} />}
         <DevicePermissions api={api} platform={platform} />
       </SettingsOverview>
     </SettingsContent>

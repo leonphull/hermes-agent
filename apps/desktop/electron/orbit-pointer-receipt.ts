@@ -25,7 +25,8 @@ function finiteTime(value: unknown): number | undefined {
 export function orbitPointerAppearance(value: Record<string, unknown>, now: number): OrbitCursorReceipt {
   const visual = finiteTime(value.visual_expires_at ?? value.visualExpiresAt)
   const expiry = finiteTime(value.expires_at ?? value.expiresAt)
-  const action = typeof value.action === 'string' && Object.hasOwn(actions, value.action) ? actions[value.action] : undefined
+  const rawAction = value.action ?? value.action_label
+  const action = typeof rawAction === 'string' && Object.hasOwn(actions, rawAction) ? actions[rawAction] : undefined
   const explicit = visual && now > 1e12 && visual < 1e11 ? visual * 1000 : visual
   return {
     ...(action && { action }),
@@ -36,8 +37,8 @@ export function orbitPointerAppearance(value: Record<string, unknown>, now: numb
   }
 }
 
-export function orbitCursorLabel(receipt: OrbitCursorReceipt): string {
-  return `Alfred · ${receipt.action ?? (receipt.clicking ? 'clicking' : 'moving')}`
+export function orbitCursorLabel(receipt: OrbitCursorReceipt, agentName = 'Hermes'): string {
+  return `${agentName} · ${receipt.action ?? (receipt.clicking ? 'clicking' : 'moving')}`
 }
 
 /** The unchanged host watcher gates old browser receipts on freshness and safety. Recover only visual metadata here. */

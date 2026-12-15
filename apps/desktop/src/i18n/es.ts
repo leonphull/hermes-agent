@@ -1764,6 +1764,18 @@ export const esOverrides = {
       contextChanged: 'El borrador actual cambió durante la captura. La captura no se adjuntó ni se envió.'
     },
     orbit: {
+      ambientVision: {
+        title: 'Visión ambiental',
+        buffer: 'Búfer de pantalla en RAM',
+        continuous: 'Modelo de visión continuo',
+        endpoint: 'URL del punto de conexión',
+        model: 'Nombre del modelo',
+        interval: 'Intervalo (s)',
+        apply: 'Aplicar',
+        idle: 'Inactivo',
+        paused: 'En pausa',
+        watching: (frames, notes) => `Activo · ${frames} capturas · ${notes} notas`
+      },
       title: 'Hermes Orbit',
       shortcuts: 'Atajos',
       openShortcut: 'Abrir Orbit / Señalar y chatear',

@@ -632,14 +632,17 @@ def test_ref_actions_publish_best_effort_screen_cursor(monkeypatch, tmp_path, ac
     pointers = [coords for method, coords in events if method == "pointer"]
     x, y = (-715, 110) if availability == "zoomed" else (-730, 100)
     expected = {"x": x, "y": y, "clicking": action == "click"}
-    assert pointers == ([expected | {"visual_only": True}]
+    published = {"visual_only": True, "action_label": None if action == "click" else "typing"}
+    assert pointers == ([expected | published]
                         if availability in {"ok", "zoomed", "write-failed"} else [])
     receipt_path = tmp_path / "browser-pointer.json"
     assert not (tmp_path / "cua-pointer.json").exists()
     if availability in {"ok", "zoomed"}:
         receipt = json.loads(receipt_path.read_text())
         assert {k: receipt[k] for k in expected} == expected
-        assert receipt.keys() == {*expected, "seq", "expiresAt"}
+        assert receipt.keys() == {*expected, "seq", "expiresAt", "visual_expires_at", "action_label"}
+        assert receipt["action_label"] == ("clicking" if action == "click" else "typing")
+        assert receipt["visual_expires_at"] - receipt["expiresAt"] == pytest.approx(2250)
     else:
         assert not receipt_path.exists()
 

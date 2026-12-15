@@ -507,6 +507,9 @@ export function ChatBar({
   const activeQueueSessionKey = useComposerQueueScopeKey(queueSessionKey, sessionId, freshDraftKey)
   const hudInput = useHudInput({
     enabled: hudMode, agentNames, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
+    onAttachImageBlob,
+    readAttachments: () => scope.attachments.$attachments.get(),
+    onRemoveAttachment,
     onBargeIn: () => hudBargeInRef.current(),
     onStop: async (): Promise<boolean> => {
       if (awaitingInput || sessionLoading) {

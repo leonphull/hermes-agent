@@ -92,6 +92,7 @@ def record_pointer_motion(
     y: float | None = None,
     *,
     clicking: bool = False,
+    action_label: str | None = None,
 ) -> None:
     """Publish a short driver-motion grace receipt + optional target coords for Desktop's cursor overlay."""
-    _write_pointer_receipt(orbit.profile_home(), x, y, clicking=clicking)
+    _write_pointer_receipt(orbit.profile_home(), x, y, clicking=clicking, action_label=action_label)

@@ -15,6 +15,7 @@ vi.mock('electron', () => ({
   globalShortcut: { isRegistered: () => false, register: spies.register, unregister: vi.fn() },
   ipcMain: { handle: spies.handle, on: vi.fn() },
   shell: { openExternal: spies.settings },
+  powerMonitor: { on: vi.fn(), removeListener: vi.fn() },
   systemPreferences: { getMediaAccessStatus: spies.media, isTrustedAccessibilityClient: spies.trust }
 }))
 vi.mock('./point-and-chat-inspector', () => ({
@@ -47,6 +48,7 @@ function setup(platform?: NodeJS.Platform) {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.clearAllMocks()
   vi.unstubAllEnvs()
 })
@@ -71,7 +73,7 @@ it.each([
     expect(await permissions(event)).toEqual({ accessibility, screen, microphone })
     expect(await permissions({ ...event, senderFrame: {} })).toEqual({ accessibility: 'unknown', screen: 'unknown', microphone: 'unknown' })
     expect(spies.check).toHaveBeenCalledTimes(platform === 'darwin' ? 1 : 0)
-    expect(spies.media.mock.calls).toEqual(platform === 'darwin' ? [['microphone'], ['screen']] : platform === 'win32' ? [['microphone']] : [])
+    expect(spies.media.mock.calls.slice(platform === 'darwin' ? 1 : 0)).toEqual(platform === 'darwin' ? [['microphone'], ['screen']] : platform === 'win32' ? [['microphone']] : [])
     expect(spies.settings).not.toHaveBeenCalled()
     const [home, options, deliver] = spies.watch.mock.calls[0]
     expect([home, options]).toEqual(['home', { persistent: false }])
@@ -79,11 +81,27 @@ it.each([
       ? JSON.stringify({ seq: 'one', expiresAt: Date.now() + 200, x: 52, y: 37, clicking: true }) : '{}')
     deliver('rename', 'browser-pointer.json')
     deliver('change', 'browser-pointer.json')
-    expect(spies.cursor).toHaveBeenCalledExactlyOnceWith({ type: 'cursor', x: 52, y: 37, fromX: 52, fromY: 37, clicking: true })
+    expect(spies.cursor).toHaveBeenCalledExactlyOnceWith({ type: 'cursor', x: 52, y: 37, fromX: 52, fromY: 37, clicking: true }, undefined)
   } finally {
     host.dispose()
   }
   expect(spies.close).toHaveBeenCalledOnce()
+})
+
+it('shows a live browser marker after the takeover grace and uses only its visual expiry', () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(10_000)
+  const { host } = setup()
+  try {
+    const [, , deliver] = spies.watch.mock.calls[0]
+    spies.read.mockImplementation((path: string) => path.endsWith('browser-pointer.json')
+      ? JSON.stringify({ seq: 'visual', expiresAt: 9750, visual_expires_at: 12_000, x: 52, y: 37 }) : '{}')
+    deliver('rename', 'browser-pointer.json')
+    deliver('change', 'browser-pointer.json')
+    expect(spies.cursor).toHaveBeenCalledExactlyOnceWith({ type: 'cursor', x: 52, y: 37, fromX: 52, fromY: 37, clicking: false }, 2000)
+  } finally {
+    host.dispose()
+  }
 })
 
 it('degrades a Windows microphone read failure to unknown', async () => {
