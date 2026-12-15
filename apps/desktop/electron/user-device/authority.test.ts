@@ -160,4 +160,77 @@ describe('UserDeviceAuthority refuses exec without a live grant for the chat', (
 
     expect(answer.ok && answer.result.exit_code).toBe(130)
   })
+
+  it('blocks cua-driver commands locally when paused/stopped and requires fresh capture on resume', async () => {
+    const ran: string[] = []
+    const { subject } = authority({
+      run: spec => {
+        ran.push(spec.command)
+
+        return {
+          cancel: () => undefined,
+          done: Promise.resolve({ exit_code: 0, output: '{"ok":true,"tree":"[1] AXWindow"}', truncated: false })
+        }
+      }
+    })
+    const grant = mintedGrant(subject)
+    const clickCmd = `cua-driver call click '{"x":10,"y":20}' --socket /tmp/a.sock`
+    const captureCmd = `cua-driver call get_window_state '{"pid":1}' --socket /tmp/a.sock`
+
+    subject.setCuaSafetyAction('pause')
+    expect(await subject.exec(ex(grant, 's1', { command: clickCmd }), MINE)).toMatchObject({
+      code: DEVICE_REFUSED,
+      ok: false
+    })
+    expect(ran).toEqual([])
+
+    // Resume keeps fresh capture required: click is still refused until capture succeeds.
+    subject.setCuaSafetyAction('resume')
+    expect(await subject.exec(ex(grant, 's1', { command: clickCmd }), MINE)).toMatchObject({
+      code: DEVICE_REFUSED,
+      ok: false
+    })
+    expect(ran).toEqual([])
+
+    expect(await subject.exec(ex(grant, 's1', { command: captureCmd }), MINE)).toMatchObject({ ok: true })
+    expect(await subject.exec(ex(grant, 's1', { command: clickCmd }), MINE)).toMatchObject({ ok: true })
+    expect(ran).toEqual([captureCmd, clickCmd])
+
+    // Local stop locks CuaDriver completely until reset.
+    subject.setCuaSafetyAction('stop')
+    expect(await subject.exec(ex(grant, 's1', { command: captureCmd }), MINE)).toMatchObject({
+      code: DEVICE_REFUSED,
+      ok: false
+    })
+  })
+})
+
+describe('capture generation safety', () => {
+  it.each([
+    { exit_code: 1, output: '{"tree":"frame"}', truncated: false },
+    { exit_code: 0, output: '', truncated: false },
+    { exit_code: 0, output: '{"ok":true}', truncated: false },
+    { exit_code: 0, output: '{"error":"failed","tree":"frame"}', truncated: false }
+  ])('does not re-enable input after a failed or empty capture: %j', async result => {
+    const { subject } = authority({ run: () => ({ cancel() {}, done: Promise.resolve(result) }) })
+    subject.setCuaSafetyAction('pause')
+    subject.setCuaSafetyAction('resume')
+    const grant = mintedGrant(subject)
+    await subject.exec(ex(grant, 's1', { command: 'cua-driver call screenshot {}' }), MINE)
+    expect(subject.getCuaSafetyState().captureRequired).toBe(true)
+    expect((await subject.exec(ex(grant, 's1', { command: 'cua-driver call click {}' }), MINE)).ok).toBe(false)
+  })
+
+  it('does not let an in-flight capture clear a newer pause/resume generation', async () => {
+    let complete!: (result: { exit_code: number; output: string; truncated: boolean }) => void
+    const done = new Promise<{ exit_code: number; output: string; truncated: boolean }>(resolve => { complete = resolve })
+    const { subject } = authority({ run: () => ({ cancel() {}, done }) })
+    const grant = mintedGrant(subject)
+    const capture = subject.exec(ex(grant, 's1', { command: 'cua-driver call screenshot {}' }), MINE)
+    subject.setCuaSafetyAction('pause')
+    subject.setCuaSafetyAction('resume')
+    complete({ exit_code: 0, output: '{"tree":"frame"}', truncated: false })
+    await capture
+    expect(subject.getCuaSafetyState().captureRequired).toBe(true)
+  })
 })

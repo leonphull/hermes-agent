@@ -17,6 +17,7 @@ import {
   withAgentUserDeviceMode
 } from '../../../shared/src/user-device'
 import { onConnectionEvicted } from '../connection-caches'
+import { type CuaPoint, type CuaSafetyAction } from '../cua-killswitch'
 import { applyWindowsMsysBashEnvDefaults } from '../windows-msys-bash-env'
 
 import { UserDeviceAuthority } from './authority'
@@ -70,6 +71,8 @@ export function deviceExecEnv(
 
 export interface UserDeviceIpcDeps {
   hermesHome: string
+  onCuaActivity?: () => void
+  onCuaPointer?: (point: CuaPoint | null) => void
   findOnPath: (command: string) => null | string
   /** A bundled (Store/MSIX) payload's tools dir, whose Git is a Git Bash candidate. */
   bundledToolsDir?: null | string
@@ -80,6 +83,7 @@ export interface UserDeviceIpcDeps {
 
 export interface UserDeviceIpcApi {
   dispose: () => void
+  setCuaSafetyAction: (action: CuaSafetyAction) => { captureRequired: boolean; state: 'active' | 'paused' | 'stopped' }
 }
 
 export function registerUserDeviceIpc(deps: UserDeviceIpcDeps): UserDeviceIpcApi {
@@ -111,6 +115,8 @@ export function registerUserDeviceIpc(deps: UserDeviceIpcDeps): UserDeviceIpcApi
     }),
     agents: settings.agents,
     run: runDeviceExec,
+    onCuaActivity: deps.onCuaActivity,
+    onCuaPointer: deps.onCuaPointer,
     shell: () => currentFacts().shellExecutable
   })
 
@@ -198,7 +204,8 @@ export function registerUserDeviceIpc(deps: UserDeviceIpcDeps): UserDeviceIpcApi
     dispose: () => {
       stopForgetting()
       authority.cancelAll()
-    }
+    },
+    setCuaSafetyAction: action => authority.setCuaSafetyAction(action)
   }
 }
 

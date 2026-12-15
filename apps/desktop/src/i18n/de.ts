@@ -1784,6 +1784,15 @@ export const deOverrides = {
       settingsFailed: 'Die Einstellungen für Point and Chat konnten nicht gelesen oder gespeichert werden.',
       retry: 'Erneut versuchen'
     },
+    cuaControl: {
+      ariaLabel: 'Computer-Use-Steuerung',
+      moving: 'Bewegt',
+      thinking: 'Denkt',
+      paused: 'Pausiert',
+      pause: 'Pause',
+      resume: 'Weiter',
+      stop: 'Stopp'
+    },
     quickEntry: {
       enabledTitle: 'Schnelleingabe',
       enabledDesc:

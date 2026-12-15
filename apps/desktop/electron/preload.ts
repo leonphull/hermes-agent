@@ -165,6 +165,12 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
       return () => ipcRenderer.removeListener(channel, listener)
     },
     setIgnoreMouse: ignore => ipcRenderer.send('hermes:hud:ignore-mouse', ignore),
+    cuaSafety: (action: 'pause' | 'reset' | 'resume' | 'stop' | 'start' | 'finish') => ipcRenderer.send('hermes:hud:cua-safety', action),
+    onCuaSafety: callback => {
+      const listener = (_event: Electron.IpcRendererEvent, action: 'pause' | 'stop') => callback(action)
+      ipcRenderer.on('hermes:hud:cua-safety-changed', listener)
+      return () => ipcRenderer.removeListener('hermes:hud:cua-safety-changed', listener)
+    },
     beginMove: () => ipcRenderer.send('hermes:hud:begin-move'),
     endMove: () => ipcRenderer.send('hermes:hud:end-move'),
     moveBy: delta => ipcRenderer.send('hermes:hud:move-by', delta),

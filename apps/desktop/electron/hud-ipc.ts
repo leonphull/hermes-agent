@@ -4,6 +4,7 @@
 // latch when handing the session back to the app window.
 import { type BrowserWindow, ipcMain, screen } from 'electron'
 
+import { type CuaSafetyAction } from './cua-killswitch'
 import { createHudDragSession } from './hud-drag'
 import { normalizeHudResizeBounds } from './hud-geometry'
 import { hudWindowingView, resolveHudWindowing } from './hud-windowing'
@@ -23,6 +24,7 @@ export interface HudIpcDeps {
   closeHudWindow: () => void
   resetHudLayout: () => boolean
   setHudSessionId: (sessionId: null | string) => void
+  onCuaSafetyAction?: (action: CuaSafetyAction) => void
 }
 
 export function registerHudIpc({
@@ -32,12 +34,13 @@ export function registerHudIpc({
   openHudWindow,
   closeHudWindow,
   resetHudLayout,
-  setHudSessionId
+  setHudSessionId,
+  onCuaSafetyAction
 }: HudIpcDeps) {
   const hudDrag = createHudDragSession()
   const pendingPicks = new WeakMap<BrowserWindow, { id: number; pick: PointedPick }>()
   let pickId = 0
-  const isHudFrame = (event: Electron.IpcMainInvokeEvent, win: BrowserWindow | null): win is BrowserWindow =>
+  const isHudFrame = (event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent, win: BrowserWindow | null): win is BrowserWindow =>
     Boolean(
       win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame
     )
@@ -329,6 +332,16 @@ export function registerHudIpc({
     closeHudWindow()
 
     return { ok: true }
+  })
+
+  ipcMain.on('hermes:hud:cua-safety', (event, action: unknown) => {
+    if (!isHudFrame(event, getHudWindow())) {
+      return
+    }
+
+    if (action === 'pause' || action === 'resume' || action === 'stop' || action === 'reset' || action === 'start' || action === 'finish') {
+      onCuaSafetyAction?.(action)
+    }
   })
 
   // Main re-applies the frost when the translucency SETTING changes, since the

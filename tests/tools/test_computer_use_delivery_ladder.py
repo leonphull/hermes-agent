@@ -357,7 +357,7 @@ def test_call_tool_restarts_a_dead_session(monkeypatch):
     sess._is_transient_daemon_error = lambda e: False  # type: ignore[method-assign]
     sess._is_closed_session_error = lambda e: False    # type: ignore[method-assign]
 
-    async def _fake_call(name, args):  # never actually awaited to completion
+    async def _fake_call(name, args, started=None):  # never actually awaited to completion
         return {}
     sess._call_tool_async = _fake_call  # type: ignore[method-assign]
 

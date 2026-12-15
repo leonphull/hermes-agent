@@ -1172,6 +1172,15 @@ export const ruOverrides = {
       settingsFailed: 'Не удалось прочитать или сохранить настройки функции «Указать и обсудить».',
       retry: 'Повторить'
     },
+    cuaControl: {
+      ariaLabel: 'Управление Computer Use',
+      moving: 'Действует',
+      thinking: 'Думает',
+      paused: 'Пауза',
+      pause: 'Пауза',
+      resume: 'Продолжить',
+      stop: 'Стоп'
+    },
     quickEntry: {
       enabledTitle: 'Быстрый ввод',
       enabledDesc:

@@ -221,6 +221,7 @@ import { forgetRemovedGlobalRoute, registerGlobalRoute, removeSavedConnection } 
 import { buildRemoteBlock } from './connection-remote-block'
 import { liveWindowState, overlayWindowState } from './connection-window-state'
 import { describeCrashReason, installCrashForensics } from './crash-forensics'
+import { CuaKillSwitchController } from './cua-killswitch/controller'
 import { resolveDesktopUserData } from './data-paths'
 import { parseDataUrl } from './data-url'
 import { extractDeepLink, handleLaunchDeepLink, registerDeepLinkProtocol as registerDeepLinkProtocolWith } from './deep-link-protocol'
@@ -321,7 +322,7 @@ import {
 import { isHermesProcess } from './hermes-process'
 import { assertNotPassiveSpawn } from './host-backend-singleton'
 import { requestHudClose } from './hud-close'
-import { cursorPointInWindow } from './hud-cursor'
+import { startHudCursorFeed } from './hud-cursor/feed'
 import { startHudGameOverlayWatch } from './hud-game-overlay'
 import { applyHudResetBounds, defaultHudBounds } from './hud-geometry'
 import { registerHudIpc } from './hud-ipc'
@@ -12117,12 +12118,6 @@ function resetHudWindowLayout(): boolean {
 
 const schedulePersistHudState = debounce(persistHudState, 250)
 
-// How often Linux gets told where the cursor is. Fast enough that the bar is
-// solid before a click lands after the pointer arrives, cheap enough to leave
-// running for as long as the HUD is open — it is one `getCursorScreenPoint()`
-// and, when the answer has not changed, nothing else.
-const HUD_CURSOR_POLL_MS = 60
-
 // Snap-to-pointer — global ⌘⇧G while the HUD is open (tap, not hold).
 const HUD_SNAP_ANCHOR_Y = 48
 
@@ -12167,61 +12162,6 @@ function registerHudSnapShortcut() {
   if (!hudSnapShortcut.register()) {
     rememberLog('[hud] snap shortcut unavailable — CommandOrControl+Shift+G may be owned by another app')
   }
-}
-
-/**
- * Feed the HUD renderer the cursor position on Linux.
- *
- * Everywhere else the renderer learns this from mousemove, which keeps arriving
- * while the window ignores the mouse because we pass `{ forward: true }`. That
- * option is macOS/Windows only. Without it a Linux HUD stops hearing the
- * pointer the moment it turns click-through, so it can never notice the pointer
- * coming back and stays transparent — the bar is there, and clicking it hits
- * whatever is behind. Main can still see the cursor, so it says so.
- *
- * Deliberately the same decision, just a different source for one input: the
- * renderer runs its usual hit test on the point it is handed. Re-deciding
- * anything here would put a second, drifting copy of the click-through rules in
- * the main process.
- */
-function startHudCursorFeed(win: BrowserWindow) {
-  const windowing = hudWindowing()
-
-  if (!windowing.cursorFeed) {
-    if (!windowing.ignoreMouse) {
-      try {
-        win.setIgnoreMouseEvents(false)
-      } catch {
-        // best effort
-      }
-    }
-
-    return
-  }
-
-  let last: string | null = null
-
-  const timer = setInterval(() => {
-    if (win.isDestroyed() || !win.isVisible()) {
-      return
-    }
-
-    const point = cursorPointInWindow(screen.getCursorScreenPoint(), win.getBounds(), win.webContents.getZoomFactor())
-
-    // Off-window is a real answer (it is what hands the mouse back), so it is
-    // sent — once. Only an unchanged answer is dropped, to keep an idle cursor
-    // from waking the renderer 16 times a second.
-    const key = point ? `${Math.round(point.x)},${Math.round(point.y)}` : 'out'
-
-    if (key === last) {
-      return
-    }
-
-    last = key
-    win.webContents.send('hermes:hud:cursor', point)
-  }, HUD_CURSOR_POLL_MS)
-
-  win.on('closed', () => clearInterval(timer))
 }
 
 /**
@@ -13560,6 +13500,9 @@ const hudIpc = registerHudIpc({
   resetHudLayout: resetHudWindowLayout,
   setHudSessionId: value => {
     hudSessionId = value
+  },
+  onCuaSafetyAction: action => {
+    cuaKillSwitch.applySafety(action)
   }
 })
 
@@ -16244,13 +16187,28 @@ const terminalIpc = registerTerminalIpc({
 
 const disposeTerminalSession = terminalIpc.disposeTerminalSession
 
+const cuaKillSwitch = new CuaKillSwitchController({
+  hermesHome: HERMES_HOME,
+  shortcuts: globalShortcut,
+  cursor: () => screen.getCursorScreenPoint(),
+  apply: action => userDeviceIpc.setCuaSafetyAction(action),
+  notify: action => {
+    hudWindow?.webContents.send('hermes:hud:cua-safety-changed', action)
+  }
+})
+
 // "Execution on this computer" (hermes:user-device:*) — see user-device/ipc.ts.
 const userDeviceIpc = registerUserDeviceIpc({
   bundledToolsDir: bundledPayload(process.resourcesPath)?.toolsDir,
   findOnPath,
   hermesHome: HERMES_HOME,
+  onCuaActivity: () => cuaKillSwitch.applySafety('start'),
+  onCuaPointer: point => cuaKillSwitch.expectedPointer(point),
   rememberLog
 })
+if (fs.existsSync(path.join(HERMES_HOME, 'cua-killswitch.json'))) {
+  userDeviceIpc.setCuaSafetyAction('stop')
+}
 
 ipcMain.handle(
   'hermes:updates:check',
@@ -17407,6 +17365,7 @@ app.on('before-quit', event => {
   // Kill open PTYs before environment teardown to avoid the node-pty#904
   // ThreadSafeFunction SIGABRT race.
   terminalIpc.disposeAllTerminalSessions()
+  cuaKillSwitch.dispose()
   userDeviceIpc.dispose()
 
   void backendShutdown.run()

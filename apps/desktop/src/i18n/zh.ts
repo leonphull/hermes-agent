@@ -1490,6 +1490,15 @@ export const zhOverrides = {
       settingsFailed: '无法读取或保存“指向并对话”的设置。',
       retry: '重试'
     },
+    cuaControl: {
+      ariaLabel: 'Computer Use 控制',
+      moving: '操作中',
+      thinking: '思考中',
+      paused: '已暂停',
+      pause: '暂停',
+      resume: '继续',
+      stop: '停止'
+    },
     quickEntry: {
       enabledTitle: '快速输入',
       enabledDesc: '用全局快捷键在任何地方唤出一个小输入框，无需打开 Hermes 即可发送提示。',

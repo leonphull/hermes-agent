@@ -1784,6 +1784,15 @@ export const esOverrides = {
       settingsFailed: 'No se pudieron leer o guardar los ajustes de Señalar y chatear.',
       retry: 'Reintentar'
     },
+    cuaControl: {
+      ariaLabel: 'Controles de Computer Use',
+      moving: 'Actuando',
+      thinking: 'Pensando',
+      paused: 'En pausa',
+      pause: 'Pausar',
+      resume: 'Reanudar',
+      stop: 'Detener'
+    },
     quickEntry: {
       enabledTitle: 'Entrada rápida',
       enabledDesc:

@@ -1789,6 +1789,15 @@ export const frOverrides = {
       settingsFailed: 'Impossible de lire ou d’enregistrer les réglages de Pointer et discuter.',
       retry: 'Réessayer'
     },
+    cuaControl: {
+      ariaLabel: 'Contrôles Computer Use',
+      moving: 'En action',
+      thinking: 'Réflexion',
+      paused: 'En pause',
+      pause: 'Pause',
+      resume: 'Reprendre',
+      stop: 'Arrêter'
+    },
     quickEntry: {
       enabledTitle: 'Saisie rapide',
       enabledDesc:

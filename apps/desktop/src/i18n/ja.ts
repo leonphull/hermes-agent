@@ -1194,6 +1194,15 @@ export const jaOverrides = {
       settingsFailed: 'ポイント＆チャットの設定を読み込み、または保存できませんでした。',
       retry: '再試行'
     },
+    cuaControl: {
+      ariaLabel: 'Computer Use コントロール',
+      moving: '操作中',
+      thinking: '思考中',
+      paused: '一時停止',
+      pause: '一時停止',
+      resume: '再開',
+      stop: '停止'
+    },
     quickEntry: {
       enabledTitle: 'クイック入力',
       enabledDesc:

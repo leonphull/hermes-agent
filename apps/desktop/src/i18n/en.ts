@@ -1359,6 +1359,15 @@ export const en: Translations = {
       settingsFailed: 'Could not read or save Point and Chat settings.',
       retry: 'Retry'
     },
+    cuaControl: {
+      ariaLabel: 'Computer Use controls',
+      moving: 'Moving',
+      thinking: 'Thinking',
+      paused: 'Paused',
+      pause: 'Pause',
+      resume: 'Resume',
+      stop: 'Stop'
+    },
     quickEntry: {
       enabledTitle: 'Quick Entry',
       enabledDesc:

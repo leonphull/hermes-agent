@@ -12,13 +12,51 @@ import json
 import logging
 import os
 import threading
+from contextvars import ContextVar
+from dataclasses import dataclass
+from types import TracebackType
 from typing import Any, Dict, List, Optional
 
 from hermes_cli._subprocess_compat import windows_hide_flags
 from tools.computer_use import cua_backend_driver as _driver
 from tools.computer_use.cua_backend_parse import _extract_tool_result, _mcp_field, _tool_envelope
+from tools.computer_use.cua_safety import read_local_fence, record_pointer_motion, valid_capture
 
 logger = logging.getLogger("tools.computer_use.cua_backend")
+
+
+@dataclass
+class _InputReceipt:
+    request_id: int | str | None = None
+
+
+_INPUT_RECEIPT: ContextVar[_InputReceipt | None] = ContextVar("cua_input_receipt", default=None)
+_SafetyStamp = tuple[int, tuple[str, str]]
+
+
+class _McpWriter:
+    """Record the actual wire id for an input call, without guessing the SDK's next id."""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    async def send(self, message: Any) -> None:
+        receipt = _INPUT_RECEIPT.get()
+        if receipt is not None and receipt.request_id is None:
+            request = getattr(message.message, "root", message.message)
+            if getattr(request, "method", None) == "tools/call":
+                receipt.request_id = request.id
+        await self._stream.send(message)
+
+    async def __aenter__(self) -> _McpWriter:
+        await self._stream.__aenter__()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        await self._stream.__aexit__(*exc)
+
+    async def aclose(self) -> None:
+        await self._stream.aclose()
 
 
 class _AsyncBridge:
@@ -69,6 +107,9 @@ class _AsyncBridge:
 # Fail-closed messages for calls whose effect on the remote screen is unknown. The action MAY have landed, so it
 # is never replayed; the caller decides after taking fresh state.
 _UNKNOWN_OUTCOME_MESSAGES = {
+    "safety_outcome_unknown": (
+        "The Computer Use safety fence aborted {name}. Input already delivered may have taken effect; "
+        "Hermes did not replay it. Take fresh state before sending input again."),
     "transport_outcome_unknown": (
         "cua-driver transport failed during {name}; the action outcome is unknown, so Hermes "
         "did not replay it. Take fresh state before deciding whether to act again."),
@@ -84,6 +125,31 @@ def _outcome_unknown(name: str, exc: Exception, code: str) -> dict[str, Any]:
     message = _UNKNOWN_OUTCOME_MESSAGES[code].format(name=name)
     return _tool_envelope(message, [], {"ok": False, "code": code, "message": message, "operation": name,
                                         "next_step": "fresh_state", "detail": str(exc)}, True, [])
+
+
+def _guard_refusal(name: str, code: str, message: str, *, next_step: str = "fresh_state",
+                   reason: Optional[str] = None) -> dict[str, Any]:
+    """Fail-closed ``isError`` envelope when local safety/fresh-capture state blocks an input action."""
+    structured: dict[str, Any] = {
+        "ok": False, "code": code, "message": message, "operation": name, "next_step": next_step,
+    }
+    if reason:
+        structured["reason"] = reason
+    return _tool_envelope(message, [], structured, True, [])
+
+
+def _result_has_unknown_outcome(result: Any) -> bool:
+    """True when an in-band tool result reports an unknown action outcome."""
+    if not isinstance(result, dict):
+        return False
+    structured = result.get("structuredContent")
+    if not isinstance(structured, dict):
+        return False
+    code = str(structured.get("code") or structured.get("reason_code") or "").strip().lower()
+    outcome = str(structured.get("outcome") or "").strip().lower()
+    effect = str(structured.get("effect") or "").strip().lower()
+    return (code == "unknown" or code.endswith("_outcome_unknown") or outcome == "unknown"
+            or effect in {"unknown", "ambiguous", "unverifiable"})
 
 def _tool_field(obj: Any, *names: str) -> Any:
     """``_mcp_field`` plus the ``model_extra`` fallback some MCP SDKs (Pydantic v2) forward custom fields via."""
@@ -193,14 +259,30 @@ class _CuaDriverSession:
     # prove they failed.
     _TRANSPORT_REPLAY_SAFE_TOOLS = frozenset({"get_cursor_position", "get_displays", "get_screen_size",
                                               "get_window_state", "list_apps", "list_windows"})
+    # Capture tools that re-establish fresh visual/accessibility state after pause/resume or an unknown outcome.
+    _CAPTURE_TOOLS = frozenset({"get_window_state", "get_desktop_state", "screenshot"})
+    # Mutating input tools refused while paused/locked or while a fresh capture is mandatory.
+    _INPUT_ACTION_TOOLS = frozenset({"bring_to_front", "click", "double_click", "drag", "scroll", "type_text",
+                                     "press_key", "hotkey", "set_value"})
     # A timed-out MCP session is wedged for later calls, so it is recreated before the next non-lifecycle
     # call_tool. Class-level default: tests that bypass __init__ see healthy.
     # See #74799.
     _timeout_suspect = False
+    _uses_local_fence = True
+    _capture_generation = 0
+    _fresh_fence_generation = ""
+    _paused = False
+    _locked = False
+    _capture_required = False
+    _capture_required_reason: Optional[str] = None
 
     def __init__(self, bridge: _AsyncBridge, embedded_daemon: Optional[Any] = None) -> None:
         self._bridge, self._embedded_daemon, self._session = bridge, embedded_daemon, None
         self._lock, self._started = threading.Lock(), False
+        self._paused = False
+        self._locked = False
+        self._capture_required = False
+        self._capture_required_reason = None
         # Per-tool capability-token sets from `tools/list` (read via supports_capability). Raw input schemas are
         # the source of truth for action properties: 0.9-era drivers advertise delivery_mode in inputSchema
         # without the ``input.delivery_mode`` token.
@@ -253,7 +335,7 @@ class _CuaDriverSession:
             params = StdioServerParameters(command=command, args=args, env=_sanitize_subprocess_env(child_env))
             async with stdio_client(params) as (read, write):
                 self._startup_phase = "mcp-initialize"
-                async with ClientSession(read, write) as session:
+                async with ClientSession(read, _McpWriter(write)) as session:
                     await session.initialize()
                     _t_init = _time.monotonic()
                     # Capabilities BEFORE exposing the session: the first call sees them.
@@ -368,11 +450,79 @@ class _CuaDriverSession:
             with contextlib.suppress(RuntimeError):  # loop closed — nothing to signal
                 loop.call_soon_threadsafe(event.set)
 
-    async def _call_tool_async(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _call_tool_async(self, name: str, args: dict[str, Any],
+                               started: _SafetyStamp | None = None) -> dict[str, Any]:
+        if (refusal := self._check_input_guard(name)) is not None:
+            return refusal
         session = self._session
         if session is None:
             raise RuntimeError("cua-driver session is not initialized")
-        return _extract_tool_result(await session.call_tool(name, args))
+        if name not in self._INPUT_ACTION_TOOLS:
+            return _extract_tool_result(await session.call_tool(name, args))
+        if started != self._safety_stamp():
+            return _guard_refusal(name, "fresh_capture_required", "The safety fence changed before input was sent.")
+        if self._uses_local_fence and name in {"click", "double_click", "drag", "scroll"}:
+            record_pointer_motion()
+        return await self._run_guarded_input(session, name, args, started)
+
+    async def _run_guarded_input(self, session: Any, name: str, args: dict[str, Any],
+                                 started: _SafetyStamp) -> dict[str, Any]:
+        shutdown = self._shutdown_event
+        receipt = _InputReceipt()
+        token = _INPUT_RECEIPT.set(receipt)
+        try:
+            request = asyncio.create_task(session.call_tool(name, args))
+        finally:
+            _INPUT_RECEIPT.reset(token)
+        try:
+            while True:
+                # Electron publishes fence changes across processes; the generation also catches
+                # a pause followed by resume between polls, including while a result is arriving.
+                await asyncio.wait((request,), timeout=0.05)
+                if started != self._safety_stamp():
+                    return await self._abort_input(session, name, receipt, request, shutdown)
+                if request.done():
+                    return _extract_tool_result(request.result())
+        finally:
+            if not request.done():
+                request.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await request
+
+    async def _abort_input(self, session: Any, name: str, receipt: _InputReceipt,
+                           request: asyncio.Task, shutdown: asyncio.Event | None) -> dict[str, Any]:
+        reason = "safety_outcome_unknown"
+        self.mark_capture_required(reason)
+        self._timeout_suspect = True
+        try:
+            # Stop the local sender first; a queued write must not run after the cancellation.
+            request.cancel()
+            await asyncio.gather(request, return_exceptions=True)
+            if receipt.request_id is not None:
+                await self._notify_cancelled_input(session, receipt.request_id)
+        finally:
+            # The SDK only cancels the waiter. Close our stdio transport as well, even if the
+            # driver ignores the cancellation notification. We cannot retract OS events already sent.
+            if shutdown is not None:
+                shutdown.set()
+        return _outcome_unknown(name, RuntimeError("Computer Use safety fence changed"), reason)
+
+    @staticmethod
+    async def _notify_cancelled_input(session: Any, request_id: int | str) -> None:
+        from mcp import types  # health: allow PLC0415 -- MCP is an optional dependency
+        from anyio import BrokenResourceError, ClosedResourceError  # health: allow PLC0415 -- optional MCP transport
+
+        params = types.CancelledNotificationParams.model_validate({
+            "requestId": request_id, "reason": "Computer Use safety fence changed",
+        })
+        cancellation = types.CancelledNotification(params=params)
+        # MCP 1.x wraps notifications in a RootModel; 2.x accepts the notification directly.
+        wrap = getattr(types.ClientNotification, "model_validate", None)
+        notification = wrap(cancellation) if wrap else cancellation
+        try:
+            await asyncio.wait_for(session.send_notification(notification), timeout=0.2)
+        except (TimeoutError, BrokenResourceError, ClosedResourceError) as exc:
+            logger.debug("cua-driver cancellation notification failed: %s", exc)
 
     # ── Capability detection ─────────────────────────────────────────
     # See #47072.
@@ -504,7 +654,111 @@ class _CuaDriverSession:
                 with contextlib.suppress(OSError):
                     os.remove(shot_file)
 
+    # ── Local safety / fresh-capture guard ───────────────────────────
+    def pause(self, reason: str = "paused") -> None:
+        """Pause input actions locally; a fresh capture is required after Resume."""
+        self._capture_generation += 1
+        self._paused = True
+        self._capture_required = True
+        self._capture_required_reason = reason
+
+    def resume(self) -> None:
+        """Clear local pause while keeping the fresh-capture requirement armed."""
+        self._paused = False
+        self._capture_required = True
+        self._capture_required_reason = "resume"
+        self._capture_generation += 1
+
+    def lock(self, reason: str = "kill_switch") -> None:
+        """Hard-lock input actions locally (e.g. Double-Esc kill-switch)."""
+        self._capture_generation += 1
+        self._locked = True
+        self._paused = False
+        self._capture_required = True
+        self._capture_required_reason = reason
+
+    def unlock(self) -> None:
+        """Lift a local hard lock while keeping the fresh-capture requirement armed."""
+        self._capture_generation += 1
+        self._locked = False
+        self._capture_required = True
+        self._capture_required_reason = "unlock"
+
+    def mark_capture_required(self, reason: str = "unknown_outcome") -> None:
+        """Require a fresh capture before any further coordinate/input action runs."""
+        self._capture_required = True
+        self._capture_required_reason = reason
+        self._capture_generation += 1
+
+    @property
+    def is_paused(self) -> bool:
+        return bool(getattr(self, "_paused", False))
+
+    @property
+    def is_locked(self) -> bool:
+        return bool(getattr(self, "_locked", False))
+
+    @property
+    def capture_required(self) -> bool:
+        return bool(getattr(self, "_capture_required", False))
+
+    def _check_input_guard(self, name: str) -> Optional[dict[str, Any]]:
+        """Refuse input actions while locked/paused or until a fresh capture runs."""
+        if name not in self._INPUT_ACTION_TOOLS:
+            return None
+        state, generation = self._local_fence()
+        if state != "active":
+            return _guard_refusal(name, "cua_paused" if state == "paused" else "cua_locked",
+                                  "Computer Use is fenced by the local safety controller.",
+                                  next_step="resume_and_capture")
+        if generation != self._fresh_fence_generation:
+            self.mark_capture_required("local_resume")
+        if getattr(self, "_locked", False):
+            return _guard_refusal(
+                name, "cua_locked",
+                f"cua-driver is locked locally; refused {name} without executing.",
+                next_step="unlock_and_capture", reason=getattr(self, "_capture_required_reason", None))
+        if getattr(self, "_paused", False):
+            return _guard_refusal(
+                name, "cua_paused",
+                f"cua-driver is paused locally; refused {name} until explicit Resume and a fresh capture.",
+                next_step="resume_and_capture", reason=getattr(self, "_capture_required_reason", None))
+        if getattr(self, "_capture_required", False):
+            reason = getattr(self, "_capture_required_reason", None) or "unknown_outcome"
+            return _guard_refusal(
+                name, "fresh_capture_required",
+                f"Refused {name} ({reason}): run a fresh capture before sending further input actions.",
+                next_step="fresh_state", reason=reason)
+        return None
+
+    def _local_fence(self) -> tuple[str, str]:
+        return read_local_fence() if self._uses_local_fence else ("active", "")
+
+    def _safety_stamp(self) -> _SafetyStamp:
+        return self._capture_generation, self._local_fence()
+
+    def _update_capture_guard_from_result(self, name: str, result: Any,
+                                          started: _SafetyStamp | None = None) -> None:
+        """Clear fresh-capture gate on successful capture; arm it on any unknown action outcome."""
+        if not isinstance(result, dict):
+            return
+        if _result_has_unknown_outcome(result):
+            sc = result.get("structuredContent") or {}
+            reason = str(sc.get("code") or sc.get("reason_code") or "unknown_outcome")
+            if reason != "safety_outcome_unknown":  # Armed before transport teardown.
+                self.mark_capture_required(reason)
+        elif name in self._CAPTURE_TOOLS:
+            fence = self._local_fence()
+            if (valid_capture(result) and started == (self._capture_generation, fence)
+                    and fence[0] == "active" and not self.is_paused and not self.is_locked):
+                self._fresh_fence_generation = fence[1]
+                self._capture_required = False
+                self._capture_required_reason = None
+
     def call_tool(self, name: str, args: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
+        started = self._safety_stamp()
+        if (refusal := self._check_input_guard(name)) is not None:
+            return refusal
         if name not in self._LIFECYCLE_CALLS:
             # A prior MCP timeout marks the session suspect (possibly wedged): recreate it so one timeout never
             # poisons the run. Healthy sessions are never restarted here.
@@ -519,13 +773,14 @@ class _CuaDriverSession:
         if not self._started:
             raise RuntimeError("cua-driver session not started")
         try:
-            result = self._bridge.run(self._call_tool_async(name, args), timeout=timeout)
+            result = self._bridge.run(self._call_tool_async(name, args, started), timeout=timeout)
         except concurrent.futures.TimeoutError as e:
             # Fail closed: the action may have landed, so never replay it.
             # MCP deadline hit (#74799): the session is suspect and must be recreated before the next call.
             # Fail closed — the action may have taken effect on the remote screen, so never replay it here;
             # surface the uncertainty instead (#74799).
             self._timeout_suspect = True
+            self.mark_capture_required("timeout_outcome_unknown")
             logger.warning("cua-driver MCP timed out on %s; marking session suspect "
                            "for recreation before the next call", name)
             return _outcome_unknown(name, e, "timeout_outcome_unknown")
@@ -533,16 +788,20 @@ class _CuaDriverSession:
             if self._is_transient_daemon_error(e):
                 if name not in self._TRANSPORT_REPLAY_SAFE_TOOLS:
                     self._notify_transport_reset()
+                    self.mark_capture_required("transport_outcome_unknown")
                     return _outcome_unknown(name, e, "transport_outcome_unknown")
                 logger.warning("cua-driver MCP transport failed on %s (%s); "
                                "falling back to CLI transport", name, e)
-                return self._call_tool_via_cli(name, args, timeout)
+                cli_res = self._call_tool_via_cli(name, args, timeout)
+                self._update_capture_guard_from_result(name, cli_res, started)
+                return cli_res
             if not self._is_closed_session_error(e):
                 raise
             self._recreate_session(name, timeout, "cua-driver MCP session closed during %s; reconnecting once")
             if name not in self._TRANSPORT_REPLAY_SAFE_TOOLS:
+                self.mark_capture_required("transport_outcome_unknown")
                 return _outcome_unknown(name, e, "transport_outcome_unknown")
-            result = self._bridge.run(self._call_tool_async(name, args), timeout=timeout)
+            result = self._bridge.run(self._call_tool_async(name, args, started), timeout=timeout)
         # Remember only a SUCCESSFULLY declared identity: no stale recovery state.
         declared_id, ok = args.get("session"), result.get("isError") is not True
         if name == "start_session" and ok and isinstance(declared_id, str) and declared_id:
@@ -554,7 +813,8 @@ class _CuaDriverSession:
             if session_id and name not in self._LIFECYCLE_CALLS:
                 logger.warning("cua-driver session %s ended during %s; reviving and retrying once", session_id, name)
                 if self._redeclare_session(timeout, "cua-driver session %s could not be revived: %s"):
-                    result = self._bridge.run(self._call_tool_async(name, args), timeout=timeout)
+                    result = self._bridge.run(self._call_tool_async(name, args, started), timeout=timeout)
         elif name == "end_session" and ok and declared_id == self._declared_session_id:
             self._declared_session_id = None
+        self._update_capture_guard_from_result(name, result, started)
         return result

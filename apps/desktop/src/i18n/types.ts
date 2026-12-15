@@ -1156,6 +1156,15 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       settingsFailed: string
       retry: string
     }
+    cuaControl: {
+      ariaLabel: string
+      moving: string
+      thinking: string
+      paused: string
+      pause: string
+      resume: string
+      stop: string
+    }
     quickEntry: {
       enabledTitle: string
       enabledDesc: string
