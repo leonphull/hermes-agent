@@ -47,6 +47,10 @@ const PILL = cn(
  * Display follows THIS surface's SessionView (primary or tile) — never the
  * primary-only globals — so side-by-side panes each show their own model.
  */
+function composerDropdownSide(): 'bottom' | 'top' {
+  return typeof document !== 'undefined' && document.documentElement.hasAttribute('data-hud-window') ? 'bottom' : 'top'
+}
+
 export function ModelPill({
   compact = false,
   disabled,
@@ -234,6 +238,7 @@ export function ModelPill({
       <DropdownMenuContent
         align="end"
         className="w-72 p-0"
+        collisionPadding={8}
         data-model-picker-surface="true"
         onCloseAutoFocus={event => {
           if (restoreSelection.current) {
@@ -245,7 +250,7 @@ export function ModelPill({
         onInteractOutside={() => {
           restoreSelection.current = null
         }}
-        side="top"
+        side={composerDropdownSide()}
         sideOffset={8}
       >
         <ModelMenuCloseContext.Provider value={() => setMenuOpen(false)}>

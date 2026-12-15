@@ -93,7 +93,7 @@ export function ReasoningPill({ disabled, model }: { disabled: boolean; model: C
           </Button>
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent align="end" className="w-52 p-0" data-model-picker-surface="true" side="top" sideOffset={8}>
+      <DropdownMenuContent align="end" className="w-52 p-0" collisionPadding={8} data-model-picker-surface="true" side={typeof document !== 'undefined' && document.documentElement.hasAttribute('data-hud-window') ? 'bottom' : 'top'} sideOffset={8}>
         <ModelMenuCloseContext.Provider value={() => setMenuOpen(false)}>
           {model.reasoningMenuContent}
         </ModelMenuCloseContext.Provider>

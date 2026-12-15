@@ -18,7 +18,7 @@ const MODELS = new Map([
 const CANONICAL_MODELS = new Set(MODELS.values())
 const MODEL_TOKEN = /^[a-z\d][a-z\d-]*(?:\/[a-z\d][a-z\d._:-]*)+(?:\[\d+[km]\])?$/i
 const DE_SWITCH = '(?:wechsel(?:e)?|wechsle|stell(?:e)?|geh(?:e)?) (?:mal |bitte ){0,2}'
-const MODEL_COMMAND = new RegExp(`^(?:${DE_SWITCH}(?:(?:dein )?modell (?:von [\\w.-]+ )?)?auf|switch (?:(?:your )?model (?:from [\\w.-]+ )?)?to) (?:(gemini) )?(\\S+)$`, 'i')
+const MODEL_COMMAND = new RegExp(`^(?:${DE_SWITCH}(?:(?:dein )?modell (?:von [\\w.-]+ )?)?auf|switch (?:(?:your )?model (?:from [\\w.-]+ )?)?to) (.+)$`, 'i')
 const EFFORT = 'minimal|low|medium|high|xhigh|extra[ -]high'
 const REASONING_COMMAND = new RegExp(`^(?:reasoning |mach (?:mal |bitte ){0,2}reasoning |${DE_SWITCH}(?:auf reasoning |reasoning auf |von reasoning (?:${EFFORT}) auf )|(?:set|switch) reasoning to )(${EFFORT})$`)
 const SPEED_COMMAND = new RegExp(`^(?:${DE_SWITCH}auf |switch to |set speed to )?(deliberate|balanced|fast|ultrafast)(?: (?:mode|modus))?$`)
@@ -84,17 +84,47 @@ export function orbitWakeAddress(input: string, agentNames?: readonly string[]):
   return wake ? [text.slice(0, wake.index).trim(), text.slice(wake.index + wake[0].length).trim()].filter(Boolean).join(' ').replace(/\s+(?=[?？؟])/gu, '') : null
 }
 
+const SPOKEN_MODEL_ALIASES = new Map<string, string>([
+  ['neon', 'gemini-4-neon'],
+  ['4 neon', 'gemini-4-neon'],
+  ['gemini neon', 'gemini-4-neon'],
+  ['gemini 4 neon', 'gemini-4-neon'],
+  ['astra', 'gpt-6.3-astra'],
+  ['astra 6.3', 'gpt-6.3-astra'],
+  ['6.3 astra', 'gpt-6.3-astra'],
+  ['gpt 6.3 astra', 'gpt-6.3-astra'],
+  ['gpt-6.3 astra', 'gpt-6.3-astra'],
+  ['gpt astra 6.3', 'gpt-6.3-astra'],
+  ['sol', 'gpt-6.2-sol'],
+  ['sol 6.2', 'gpt-6.2-sol'],
+  ['6.2 sol', 'gpt-6.2-sol'],
+  ['gpt 6.2 sol', 'gpt-6.2-sol'],
+  ['gpt-6.2 sol', 'gpt-6.2-sol'],
+  ['opus', 'claude-opus-5-5[1m]'],
+  ['opus 5.5', 'claude-opus-5-5[1m]'],
+  ['claude opus', 'claude-opus-5-5[1m]'],
+  ['glm', 'glm-5.3'],
+  ['glm 5.3', 'glm-5.3']
+])
+
 function parseModelTarget(input: string): string | null {
-  const [, gemini, target] = MODEL_COMMAND.exec(input) ?? []
-  if (!target) {
+  const raw = MODEL_COMMAND.exec(input)?.[1]?.trim()
+  if (!raw) {
     return null
   }
-  const lower = target.toLowerCase()
-  const model = MODELS.get(lower) ?? (CANONICAL_MODELS.has(lower) ? lower : null)
-  if (gemini) {
-    return model === MODELS.get('neon') ? model : null
+  const cleaned = raw.toLowerCase().replace(/\s+/g, ' ')
+  const alias = SPOKEN_MODEL_ALIASES.get(cleaned)
+  if (alias) {
+    return alias
   }
-  return model ?? (MODEL_TOKEN.test(target) ? target : null)
+  const slug = cleaned.replace(/\s+/g, '-')
+  if (CANONICAL_MODELS.has(slug)) {
+    return slug
+  }
+  if (!cleaned.includes(' ') && MODEL_TOKEN.test(raw)) {
+    return raw
+  }
+  return null
 }
 
 export const isOrbitQuestion = (text: string): boolean => /[?？؟]/u.test(text)

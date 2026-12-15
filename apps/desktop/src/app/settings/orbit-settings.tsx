@@ -147,9 +147,38 @@ function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: Nod
     }
   }
 
+  const missing = permissions.filter(key => (values?.[key] ?? 'unknown') !== 'granted')
+  const grantedCount = permissions.length - missing.length
+
+  // Auto-advance guided setup to the next missing permission as soon as the current one turns green.
+  useEffect(() => {
+    if (!guideKey || !values) {
+      return
+    }
+    if (values[guideKey] === 'granted') {
+      const nextMissing = permissions.find(key => values[key] !== 'granted')
+      setGuideKey(nextMissing ?? null)
+    }
+  }, [guideKey, values])
+
   return (
     <>
       <OrbitGroup icon={Monitor} title={platform === 'darwin' ? copy.thisMac : copy.thisDevice}>
+        {missing.length > 0 && (
+          <ListRow
+            action={
+              <Button
+                loading={requesting !== null}
+                onClick={() => void request(missing[0])}
+                size="sm"
+                variant="default"
+              >
+                {copy.grantPermission} ({grantedCount}/{permissions.length})
+              </Button>
+            }
+            title={copy.permissionGuide.openSystemSettings}
+          />
+        )}
         {permissions.map(key => {
           const status = values?.[key] ?? 'unknown'
           return (

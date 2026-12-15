@@ -300,6 +300,18 @@ function HudVoiceActions({ voice }: { voice: HudVoiceControls }) {
   )
 }
 
+const isPermissionIssue = (issue: PointedPick['issue']) => issue === 'accessibility' || issue === 'screen-permission'
+
+function requestPointedPermission(issue: PointedPick['issue']) {
+  const pc = window.hermesDesktop?.pointAndChat
+  const key = issue === 'screen-permission' ? 'screen' : 'accessibility'
+  if (pc?.requestPermission) {
+    void pc.requestPermission(key)
+  } else if (issue === 'accessibility') {
+    void pc?.openAccessibilitySettings()
+  }
+}
+
 export function HudComposerChrome({
   hudMode,
   onDismissVoiceCard,
@@ -477,9 +489,9 @@ export function HudComposerChrome({
           {issue && (
             <div role="status">
               {issue}{' '}
-              {primaryIssue === 'accessibility' && (
+              {isPermissionIssue(primaryIssue) && (
                 <Button
-                  onClick={() => void window.hermesDesktop?.pointAndChat?.openAccessibilitySettings()}
+                  onClick={() => requestPointedPermission(primaryIssue)}
                   size="xs"
                   type="button"
                   variant="link"
