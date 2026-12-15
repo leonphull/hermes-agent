@@ -756,6 +756,11 @@ export const arSettings = {
     pointAndChat: {
       pin: 'تثبيت النافذة العائمة',
       openInChat: 'فتح في المحادثة',
+      voiceOrb: 'كرة الصوت',
+      chatMode: 'محادثة',
+      orbMode: 'صوت',
+      switchProfile: 'تبديل الملف الشخصي',
+      agentWorking: 'قيد العمل',
       region: 'المنطقة المحددة',
       ask: 'اسأل',
       act: 'نفّذ',

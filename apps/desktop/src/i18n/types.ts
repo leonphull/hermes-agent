@@ -1136,6 +1136,11 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     pointAndChat: {
       pin: string
       openInChat: string
+      voiceOrb: string
+      chatMode: string
+      orbMode: string
+      switchProfile: string
+      agentWorking: string
       region: string
       ask: string
       act: string

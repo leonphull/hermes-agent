@@ -17,6 +17,7 @@ import { useHudGlass } from './glass'
 import { openHudSessionInChat, useHudGoto, useReportHudSession } from './handoff'
 import { HudControlsProvider } from './pointed-context'
 import { hudResizeDirections, useHudResizeHandle } from './resize-handle'
+import { SkydiveVoiceOrb } from './skydive-voice-orb'
 import { useHudThreadFocus } from './thread-focus'
 import { useHudTranscriptBand } from './transcript-band'
 
@@ -206,6 +207,8 @@ export function HudShell() {
   const gameUnder = useHudGameOverlay()
   const activityHeld = useHudHeld(gameUnder)
   const [pinned, setPinned] = useState(false)
+  const [compactOrb, setCompactOrb] = useState(false)
+  const toggleCompactOrb = useCallback(() => setCompactOrb(prev => !prev), [])
   const held = pinned || activityHeld
   const controls = useMemo(
     () => ({
@@ -341,6 +344,7 @@ export function HudShell() {
       data-hud-game={gameUnder ? '' : undefined}
       data-hud-held={held ? '' : undefined}
       data-hud-input={hudInput}
+      data-hud-mode={compactOrb ? 'orb' : 'chat'}
       data-hud-pinned={pinned ? '' : undefined}
       data-hud-recent={recent || held ? '' : undefined}
       data-hud-shell
@@ -363,9 +367,13 @@ export function HudShell() {
           it paints behind the transcript. */}
       <div aria-hidden data-hud-glass />
 
-      <HudControlsProvider value={controls}>
-        <WiredPane part="chatRoutes" />
-      </HudControlsProvider>
+      <SkydiveVoiceOrb compactOrb={compactOrb} onToggleCompactOrb={toggleCompactOrb} />
+
+      <div className={compactOrb ? 'hidden' : 'flex min-h-0 flex-1 flex-col'} data-hud-chat-pane>
+        <HudControlsProvider value={controls}>
+          <WiredPane part="chatRoutes" />
+        </HudControlsProvider>
+      </div>
 
       {/* CanvasTTY-style resize frame. Windows/macOS/X11 get every edge and
           corner; native Wayland gets the right/bottom handles it can honour

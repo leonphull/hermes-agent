@@ -1339,6 +1339,11 @@ export const en: Translations = {
     pointAndChat: {
       pin: 'Pin HUD',
       openInChat: 'Open in Chat',
+      voiceOrb: 'Voice orb',
+      chatMode: 'Chat',
+      orbMode: 'Voice',
+      switchProfile: 'Switch profile',
+      agentWorking: 'Working',
       region: 'Selected region',
       ask: 'Ask',
       act: 'Work on it',

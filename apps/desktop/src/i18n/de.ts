@@ -1764,6 +1764,11 @@ export const deOverrides = {
     pointAndChat: {
       pin: 'HUD anheften',
       openInChat: 'Im Chat öffnen',
+      voiceOrb: 'Voice-Orb',
+      chatMode: 'Chat',
+      orbMode: 'Voice',
+      switchProfile: 'Profil wechseln',
+      agentWorking: 'Aktiv',
       region: 'Ausgewählter Bereich',
       ask: 'Fragen',
       act: 'Bearbeiten',

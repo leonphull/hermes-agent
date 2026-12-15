@@ -1764,6 +1764,11 @@ export const esOverrides = {
     pointAndChat: {
       pin: 'Fijar HUD',
       openInChat: 'Abrir en el chat',
+      voiceOrb: 'Orbe de voz',
+      chatMode: 'Chat',
+      orbMode: 'Voz',
+      switchProfile: 'Cambiar perfil',
+      agentWorking: 'Trabajando',
       region: 'Área seleccionada',
       ask: 'Preguntar',
       act: 'Actuar',

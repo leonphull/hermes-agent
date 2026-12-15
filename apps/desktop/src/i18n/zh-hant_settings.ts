@@ -965,6 +965,11 @@ export const zhHantSettings = {
     pointAndChat: {
       pin: '釘選浮動視窗',
       openInChat: '在聊天中開啟',
+      voiceOrb: '語音懸浮球',
+      chatMode: '聊天',
+      orbMode: '語音',
+      switchProfile: '切換設定檔',
+      agentWorking: '執行中',
       region: '選取區域',
       ask: '提問',
       act: '執行',

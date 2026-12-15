@@ -43,7 +43,18 @@ export interface AnnotationRectItem {
   label?: string
 }
 
-export type AnnotationItem = AnnotationCircleItem | AnnotationArrowItem | AnnotationRectItem
+export interface AnnotationCursorItem {
+  type: 'cursor'
+  x: number
+  y: number
+  fromX?: number
+  fromY?: number
+  clicking?: boolean
+  color?: string
+  label?: string
+}
+
+export type AnnotationItem = AnnotationCircleItem | AnnotationArrowItem | AnnotationRectItem | AnnotationCursorItem
 
 export interface AnnotationShowPayload {
   items?: AnnotationItem[]
@@ -57,6 +68,7 @@ export type SanitizedAnnotationItem =
   | { type: 'ring'; x: number; y: number; radius: number; color: string; label: string }
   | { type: 'arrow'; fromX: number; fromY: number; toX: number; toY: number; color: string; label: string }
   | { type: 'rect'; x: number; y: number; width: number; height: number; color: string; label: string }
+  | { type: 'cursor'; x: number; y: number; fromX: number; fromY: number; clicking: boolean; color: string; label: string }
 
 export interface SanitizedAnnotationPayload {
   items: SanitizedAnnotationItem[]
@@ -82,6 +94,25 @@ html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
   0% { transform: scale(0.92); opacity: 0.7; }
   70% { transform: scale(1.18); opacity: 0.15; }
   100% { transform: scale(1.25); opacity: 0; }
+}
+.agent-cursor {
+  position: fixed; left: 0; top: 0; width: 40px; height: 40px; pointer-events: none;
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.42));
+}
+.agent-cursor.clicking svg { animation: hermes-click-press 220ms ease-out; }
+@keyframes hermes-click-press {
+  0% { transform: scale(1); }
+  45% { transform: scale(0.84); }
+  100% { transform: scale(1); }
+}
+.cursor-ripple {
+  transform-box: fill-box; transform-origin: center;
+  animation: hermes-cursor-ripple 480ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes hermes-cursor-ripple {
+  0% { transform: scale(0.25); opacity: 0.95; }
+  100% { transform: scale(2.4); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -130,7 +161,8 @@ const ITEM_FIELDS: Record<string, readonly string[]> = {
   circle: ['type', 'x', 'y', 'radius', 'color', 'label'],
   ring: ['type', 'x', 'y', 'radius', 'color', 'label'],
   arrow: ['type', 'fromX', 'fromY', 'toX', 'toY', 'color', 'label'],
-  rect: ['type', 'x', 'y', 'width', 'height', 'color', 'label']
+  rect: ['type', 'x', 'y', 'width', 'height', 'color', 'label'],
+  cursor: ['type', 'x', 'y', 'fromX', 'fromY', 'clicking', 'color', 'label']
 }
 
 function sanitizeCircleItem(
@@ -175,6 +207,35 @@ function sanitizeRectItem(raw: Record<string, unknown>, color: string, label: st
   return { type: 'rect', x: raw.x, y: raw.y, width: raw.width, height: raw.height, color, label }
 }
 
+function sanitizeCursorItem(raw: Record<string, unknown>, color: string, label: string): SanitizedAnnotationItem | null {
+  if (!isFiniteCoord(raw.x) || !isFiniteCoord(raw.y)) {
+    return null
+  }
+  const hasFromX = raw.fromX !== undefined
+  const hasFromY = raw.fromY !== undefined
+  if (hasFromX !== hasFromY) {
+    return null
+  }
+  const fromX = hasFromX ? raw.fromX : raw.x
+  const fromY = hasFromY ? raw.fromY : raw.y
+  if (!isFiniteCoord(fromX) || !isFiniteCoord(fromY)) {
+    return null
+  }
+  if (raw.clicking !== undefined && typeof raw.clicking !== 'boolean') {
+    return null
+  }
+  return {
+    type: 'cursor',
+    x: raw.x,
+    y: raw.y,
+    fromX,
+    fromY,
+    clicking: raw.clicking === true,
+    color,
+    label
+  }
+}
+
 function sanitizeItem(raw: unknown): SanitizedAnnotationItem | null {
   if (!isRecord(raw)) {
     return null
@@ -198,6 +259,9 @@ function sanitizeItem(raw: unknown): SanitizedAnnotationItem | null {
   }
   if (raw.type === 'rect') {
     return sanitizeRectItem(raw, color, label)
+  }
+  if (raw.type === 'cursor') {
+    return sanitizeCursorItem(raw, color, label)
   }
   return null
 }
@@ -272,6 +336,14 @@ function itemBoundingBox(item: SanitizedAnnotationItem): ScreenBounds {
   if (item.type === 'rect') {
     return { x: item.x, y: item.y, width: item.width, height: item.height }
   }
+  if (item.type === 'cursor') {
+    const pad = 44
+    const minX = Math.min(item.fromX, item.x) - pad
+    const minY = Math.min(item.fromY, item.y) - pad
+    const maxX = Math.max(item.fromX, item.x) + pad
+    const maxY = Math.max(item.fromY, item.y) + pad
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+  }
   const minX = Math.min(item.fromX, item.toX) - 16
   const minY = Math.min(item.fromY, item.toY) - 16
   const maxX = Math.max(item.fromX, item.toX) + 16
@@ -302,6 +374,14 @@ export function projectAnnotationsForDisplay(
       localItems.push({ ...item, x: item.x - displayBounds.x, y: item.y - displayBounds.y })
     } else if (item.type === 'rect') {
       localItems.push({ ...item, x: item.x - displayBounds.x, y: item.y - displayBounds.y })
+    } else if (item.type === 'cursor') {
+      localItems.push({
+        ...item,
+        x: item.x - displayBounds.x,
+        y: item.y - displayBounds.y,
+        fromX: item.fromX - displayBounds.x,
+        fromY: item.fromY - displayBounds.y
+      })
     } else {
       localItems.push({
         ...item,
@@ -332,7 +412,9 @@ export function projectAnnotationsForDisplay(
           ? { x: anchor.toX, y: anchor.toY }
           : anchor.type === 'rect'
             ? { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height }
-            : { x: anchor.x, y: anchor.y + anchor.radius }
+            : anchor.type === 'cursor'
+              ? { x: anchor.x + 18, y: anchor.y + 24 }
+              : { x: anchor.x, y: anchor.y + anchor.radius }
     } else if (isPrimary) {
       caption = payload.caption
     }

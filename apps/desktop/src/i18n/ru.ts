@@ -1152,6 +1152,11 @@ export const ruOverrides = {
     pointAndChat: {
       pin: 'Закрепить HUD',
       openInChat: 'Открыть в чате',
+      voiceOrb: 'Голосовой орб',
+      chatMode: 'Чат',
+      orbMode: 'Голос',
+      switchProfile: 'Сменить профиль',
+      agentWorking: 'В работе',
       region: 'Выбранная область',
       ask: 'Спросить',
       act: 'Действовать',

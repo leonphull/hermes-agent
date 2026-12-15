@@ -1174,6 +1174,11 @@ export const jaOverrides = {
     pointAndChat: {
       pin: 'HUDを固定',
       openInChat: 'チャットで開く',
+      voiceOrb: '音声オーブ',
+      chatMode: 'チャット',
+      orbMode: '音声',
+      switchProfile: 'プロファイルを切替',
+      agentWorking: '作業中',
       region: '選択範囲',
       ask: '質問する',
       act: '操作する',

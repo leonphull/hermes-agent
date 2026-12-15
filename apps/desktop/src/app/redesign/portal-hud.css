@@ -100,3 +100,52 @@
   border-radius: var(--portal-radius-surface);
   background: var(--portal-surface-card-inline);
 }
+
+/* Effortless circular Voice-First Skydive Orb & dock pill — strictly token-backed. */
+[data-hud-shell] [data-skydive-orb] {
+  border-color: var(--portal-stroke-floating);
+  background: radial-gradient(circle at 32% 28%, var(--accent), var(--primary));
+  box-shadow: var(--portal-shadow-floating);
+}
+
+[data-hud-shell] [data-skydive-orb] .skydive-orb-bar {
+  width: 3px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--primary-foreground);
+  transition: height 180ms ease;
+}
+
+[data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar {
+  animation: skydive-orb-wave 520ms ease-in-out infinite;
+}
+
+[data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar:nth-child(2) {
+  animation-delay: 85ms;
+}
+
+[data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar:nth-child(3) {
+  animation-delay: 170ms;
+}
+
+[data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar:nth-child(4) {
+  animation-delay: 255ms;
+}
+
+@keyframes skydive-orb-wave {
+  0%, 100% { height: 6px; }
+  50% { height: 18px; }
+}
+
+[data-hud-shell] [data-skydive-pill] {
+  border-color: var(--portal-stroke-floating);
+  background: var(--portal-surface-elevated);
+  box-shadow: var(--portal-shadow-floating);
+  backdrop-filter: blur(18px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-hud-shell] [data-skydive-orb='active'] .skydive-orb-bar {
+    animation: none;
+  }
+}

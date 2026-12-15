@@ -1769,6 +1769,11 @@ export const frOverrides = {
     pointAndChat: {
       pin: 'Épingler le HUD',
       openInChat: 'Ouvrir dans le chat',
+      voiceOrb: 'Orbe vocal',
+      chatMode: 'Chat',
+      orbMode: 'Voix',
+      switchProfile: 'Changer de profil',
+      agentWorking: 'En cours',
       region: 'Zone sélectionnée',
       ask: 'Demander',
       act: 'Agir',

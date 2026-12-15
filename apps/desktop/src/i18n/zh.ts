@@ -1470,6 +1470,11 @@ export const zhOverrides = {
     pointAndChat: {
       pin: '固定悬浮窗',
       openInChat: '在聊天中打开',
+      voiceOrb: '语音悬浮球',
+      chatMode: '聊天',
+      orbMode: '语音',
+      switchProfile: '切换配置',
+      agentWorking: '运行中',
       region: '所选区域',
       ask: '提问',
       act: '执行',

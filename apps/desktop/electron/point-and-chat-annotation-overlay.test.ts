@@ -345,3 +345,41 @@ describe('createAnnotationOverlay IPC and lifecycle', () => {
     expect(overlay.getWindowIds()).toEqual([])
   })
 })
+
+describe('cursor annotation item', () => {
+  it('sanitizes animated cursor glide and clicking ripple with display projection', () => {
+    const clean = sanitizeAnnotationPayload({
+      items: [{ type: 'cursor', x: 1620, y: 340, fromX: 1500, fromY: 280, clicking: true, label: 'Click' }],
+      caption: 'Moving'
+    })
+    expect(clean).not.toBeNull()
+    expect(clean?.items[0]).toEqual({
+      type: 'cursor',
+      x: 1620,
+      y: 340,
+      fromX: 1500,
+      fromY: 280,
+      clicking: true,
+      color: '#53c3d8',
+      label: 'Click'
+    })
+    const projected = projectAnnotationsForDisplay(clean!, { x: 1440, y: 0, width: 1280, height: 800 }, false)
+    expect(projected?.items[0]).toEqual({
+      type: 'cursor',
+      x: 180,
+      y: 340,
+      fromX: 60,
+      fromY: 280,
+      clicking: true,
+      color: '#53c3d8',
+      label: 'Click'
+    })
+    expect(projected?.captionPoint).toEqual({ x: 198, y: 364 })
+  })
+
+  it('rejects partial fromX/fromY, non-boolean clicking, and unknown cursor fields', () => {
+    expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 10, y: 20, fromX: 5 }] })).toBeNull()
+    expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 10, y: 20, clicking: 'yes' }] })).toBeNull()
+    expect(sanitizeAnnotationPayload({ items: [{ type: 'cursor', x: 10, y: 20, extra: 1 }] })).toBeNull()
+  })
+})
