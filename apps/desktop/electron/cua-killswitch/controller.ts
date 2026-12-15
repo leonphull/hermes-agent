@@ -48,14 +48,21 @@ export class CuaKillSwitchController {
     }
   }
 
-  expectedPointer(point: CuaPoint | null, options?: { clicking?: boolean }): void {
+  expectedPointer(point: CuaPoint | null, options?: { clicking?: boolean; action?: string }): void {
     if (this.machine.isActive()) {
-      this.expectedMotion = { point, expiresAt: this.now() + 250 }
+      const now = this.now()
+      const visualExpiresAt = now + 2500
+      const meta = {
+        clicking: options?.clicking === true || point?.clicking === true,
+        ...(options?.action ? { action: options.action } : {}),
+        visualExpiresAt
+      }
+      this.expectedMotion = { point, expiresAt: now + 250 }
       if (point) {
         this.pendingOpaquePointer = null
-        this.deps.onAgentPointer?.(point)
+        this.deps.onAgentPointer?.({ ...point, ...meta })
       } else {
-        this.pendingOpaquePointer = { clicking: options?.clicking === true }
+        this.pendingOpaquePointer = meta
       }
     }
   }

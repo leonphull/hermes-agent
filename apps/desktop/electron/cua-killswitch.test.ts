@@ -457,7 +457,7 @@ describe('CuaKillSwitchController single-emission and window-scoped CLI click in
       cursorPos = { x: 740, y: 410 }
       now += 50
       vi.advanceTimersByTime(50)
-      expect(events).toEqual([{ clicking: true, x: 740, y: 410 }])
+      expect(events).toEqual([{ clicking: true, visualExpiresAt: 32_550, x: 740, y: 410 }])
     } finally {
       ctrl.dispose()
       vi.useRealTimers()

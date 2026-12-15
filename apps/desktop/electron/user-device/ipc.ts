@@ -72,7 +72,7 @@ export function deviceExecEnv(
 export interface UserDeviceIpcDeps {
   hermesHome: string
   onCuaActivity?: () => void
-  onCuaPointer?: (point: CuaPoint | null, options?: { clicking?: boolean }) => void
+  onCuaPointer?: (point: CuaPoint | null, options?: { clicking?: boolean; action?: string }) => void
   findOnPath: (command: string) => null | string
   /** A bundled (Store/MSIX) payload's tools dir, whose Git is a Git Bash candidate. */
   bundledToolsDir?: null | string

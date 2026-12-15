@@ -118,7 +118,7 @@ async function captureAmbientScreen(signal: AbortSignal) {
   return {
     luma: lumaGrid(bounded.resize(ambientGridSize).toBitmap()),
     window: front ? { app: front.app.slice(0, 200), title: front.title.slice(0, 300) } : null,
-    jpeg: () => `data:image/jpeg;base64,${bounded.toJPEG(65).toString('base64')}`
+    jpeg: () => `data:image/jpeg;base64,${bounded.toJPEG(50).toString('base64')}`
   }
 }
 

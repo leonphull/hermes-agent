@@ -65,9 +65,8 @@ export async function collectOrbitAmbientContext(options: {
   if (options.hasExplicitAttachments || !options.attachImageBlob || !options.readAttachments) {
     return { note }
   }
-  const frames = [ctx.latest, ...ctx.keyframes.slice(0, 1)].filter(
-    (frame): frame is NonNullable<typeof frame> => Boolean(frame?.dataUrl)
-  )
+  // Send at most 1 compact live frame (~18KB) to keep Orbit snappy and low-latency.
+  const frames = ctx.latest?.dataUrl ? [ctx.latest] : []
   if (frames.length === 0) {
     return { note }
   }

@@ -96,7 +96,7 @@ function speechClassifier(options: MicRecorderOptions, analyser: AnalyserNode | 
     const readPcm = (target: Float32Array<ArrayBuffer>) => analyser.getFloatTimeDomainData(target)
     return (_level: number, threshold: number, timeMs: number, current: boolean, heard: boolean) =>
       current ? spectral.classify({
-        analyser, sampleRate, timeMs, readPcm,
+        analyser, sampleRate, timeMs, readPcm, heard,
         suppressed: !heard && options.isSpeechSuppressed?.() === true,
         sensitivity: threshold / 0.075
       }) : 'hold'

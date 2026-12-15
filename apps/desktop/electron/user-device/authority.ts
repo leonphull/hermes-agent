@@ -32,7 +32,6 @@ import {
 import {
   type CuaPoint,
   type CuaSafetyAction,
-  extractCuaPointerIntent,
   isCuaCaptureCommand,
   isCuaDriverCommand,
   isCuaInputCommand,
@@ -40,6 +39,7 @@ import {
 } from '../cua-killswitch'
 import { validCaptureOutput } from '../cua-killswitch/capture'
 
+import { type CuaCaptureTargets, extractCaptureTargets, resolveCuaCursorTarget } from './cua-cursor-targets'
 import type { DeviceExecSpec, RunningDeviceExec } from './executor'
 
 /** How long a grant lives: one chat's working day. */
@@ -79,7 +79,7 @@ export interface UserDeviceAuthorityDeps {
   run: (spec: DeviceExecSpec) => RunningDeviceExec
   now?: () => number
   onCuaActivity?: () => void
-  onCuaPointer?: (point: CuaPoint | null, options?: { clicking?: boolean }) => void
+  onCuaPointer?: (point: CuaPoint | null, options?: { clicking?: boolean; action?: string }) => void
 }
 
 const refuse = (message: string) => ({ code: DEVICE_REFUSED, message, ok: false }) as const
@@ -97,6 +97,7 @@ export class UserDeviceAuthority {
   private readonly now: () => number
   private cuaState: 'active' | 'paused' | 'stopped' = 'active'
   private cuaCaptureRequired = false
+  private cuaTargets: CuaCaptureTargets | null = null
   private cuaGeneration = 0
 
   constructor(private readonly deps: UserDeviceAuthorityDeps) {
@@ -280,6 +281,7 @@ export class UserDeviceAuthority {
     if (isCuaCaptureCommand(command) && result.exit_code === 0 && validCaptureOutput(result.output) &&
       generation === this.cuaGeneration && this.cuaState === 'active') {
       this.cuaCaptureRequired = false
+      this.cuaTargets = extractCaptureTargets(result.output) ?? this.cuaTargets
     }
   }
 
@@ -325,9 +327,11 @@ export class UserDeviceAuthority {
     if (isCua) {
       this.deps.onCuaActivity?.()
     }
-    if (pointerAction) {
-      const intent = extractCuaPointerIntent(params.command)
-      this.deps.onCuaPointer?.(intent?.point ?? null, { clicking: intent?.clicking === true })
+    if (isCua) {
+      const resolved = resolveCuaCursorTarget(params.command, this.cuaTargets)
+      if (resolved && (pointerAction || resolved.point || resolved.action === 'typing')) {
+        this.deps.onCuaPointer?.(resolved.point, { clicking: resolved.clicking, action: resolved.action })
+      }
     }
 
     const running = this.deps.run({

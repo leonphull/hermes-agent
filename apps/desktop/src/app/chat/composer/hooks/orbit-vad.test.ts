@@ -14,32 +14,33 @@ function detector() {
   const vad = createOrbitSpectralVad()
   const getByteFrequencyData = vi.fn<(target: Uint8Array) => void>()
   const analyser = { frequencyBinCount: 512, fftSize: 1024, getByteFrequencyData }
-  return (data: Uint8Array, timeMs: number, suppressed = false) => {
+  return (data: Uint8Array, timeMs: number, suppressed = false, heard = false) => {
     getByteFrequencyData.mockImplementation(target => target.set(data))
-    return vad.classify({ analyser, timeMs, sampleRate: 48_000, suppressed, sensitivity: 1 })
+    return vad.classify({ analyser, timeMs, sampleRate: 48_000, suppressed, heard, sensitivity: 1 })
   }
 }
 
-const speech = spectrum([
-  [376, 174],
+const maleSpeech = spectrum([
+  [135, 200],
+  [185, 195],
+  [376, 178],
   [760, 183],
   [1550, 170],
   [2250, 164],
-  [85, 140],
-  [6500, 120]
+  [6500, 110]
 ])
 const fan = spectrum([
+  [60, 225],
   [93, 220],
-  [190, 199],
   [760, 148]
 ])
 const keyboard = spectrum([
-  [420, 179],
-  [2100, 184],
-  [4200, 205],
-  [5100, 213],
-  [7300, 209],
-  [8700, 205]
+  [420, 170],
+  [2100, 175],
+  [4200, 212],
+  [5100, 218],
+  [7300, 214],
+  [8700, 210]
 ])
 
 it('rejects continuous fan rumble and mechanical keyboard transients', () => {
@@ -52,25 +53,26 @@ it('rejects continuous fan rumble and mechanical keyboard transients', () => {
   }
 })
 
-it('accepts speech with noise only after 150 ms of continuous speech-band energy', () => {
+it('accepts male speech fundamentals after 90 ms onset and stays latched when heard', () => {
   const detect = detector()
-  for (let ms = 0; ms <= 500; ms += 20) {
+  for (let ms = 0; ms <= 400; ms += 20) {
     detect(fan, ms)
   }
-  for (let ms = 520; ms < 670; ms += 20) {
-    expect(detect(speech, ms)).toBe('hold')
+  for (let ms = 420; ms < 510; ms += 20) {
+    expect(detect(maleSpeech, ms)).toBe('hold')
   }
-  expect(detect(speech, 670)).toBe('voice')
-  expect(detect(keyboard, 690)).toBe('silent')
+  expect(detect(maleSpeech, 510)).toBe('voice')
+  expect(detect(maleSpeech, 620, false, true)).toBe('voice')
+  expect(detect(keyboard, 640)).toBe('silent')
 })
 
 it('does not count missing samples, gaps or typing suppression toward onset', () => {
   const detect = detector()
-  expect(detect(speech, 0)).toBe('hold')
-  expect(detect(speech, 170)).toBe('hold')
-  expect(detect(speech, 190, true)).toBe('silent')
-  for (let ms = 200; ms < 350; ms += 25) {
-    expect(detect(speech, ms)).toBe('hold')
+  expect(detect(maleSpeech, 0)).toBe('hold')
+  expect(detect(maleSpeech, 170)).toBe('hold')
+  expect(detect(maleSpeech, 190, true)).toBe('silent')
+  for (let ms = 200; ms < 290; ms += 25) {
+    expect(detect(maleSpeech, ms)).toBe('hold')
   }
-  expect(detect(speech, 350)).toBe('voice')
+  expect(detect(maleSpeech, 290)).toBe('voice')
 })

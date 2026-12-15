@@ -6,6 +6,7 @@ export interface OrbitVadFrame {
   timeMs: number
   sensitivity: number
   suppressed: boolean
+  heard?: boolean
   /** A future PCM-based engine can use the same capture graph without re-opening the mic. */
   readPcm?: (target: Float32Array<ArrayBuffer>) => void
 }
@@ -16,9 +17,9 @@ export interface OrbitVadEngine {
 
 const MIN_DB = -95
 const MAX_DB = -15
-const MIN_SPEECH_POWER = 0.000002
-const ONSET_MS = 150
-const MAX_FRAME_GAP_MS = 80
+const MIN_SPEECH_POWER = 0.0000012
+const ONSET_MS = 90
+const MAX_FRAME_GAP_MS = 90
 const binPower = Float64Array.from({ length: 256 }, (_, value) =>
   value ? 10 ** ((MIN_DB + ((MAX_DB - MIN_DB) * value) / 255) / 10) : 0
 )
@@ -45,20 +46,21 @@ export function createOrbitSpectralVad(): OrbitVadEngine {
   let bins = new Uint8Array(0)
 
   return {
-    classify({ analyser, sampleRate, timeMs, sensitivity, suppressed }) {
+    classify({ analyser, sampleRate, timeMs, sensitivity, suppressed, heard = false }) {
       if (bins.length !== analyser.frequencyBinCount) {
         bins = new Uint8Array(analyser.frequencyBinCount)
       }
       analyser.getByteFrequencyData(bins)
       const hzPerBin = sampleRate / analyser.fftSize
-      const speech = bandPower(bins, Math.ceil(300 / hzPerBin), 1 + Math.floor(3400 / hzPerBin))
-      const rumble = bandPower(bins, 0, Math.ceil(250 / hzPerBin))
+      // Sub-vocal fan/AC hum lives below 110 Hz; male & female voice fundamentals+formants span 115-3400 Hz.
+      const lowHum = bandPower(bins, 0, Math.ceil(110 / hzPerBin))
+      const formants = bandPower(bins, Math.ceil(280 / hzPerBin), 1 + Math.floor(3400 / hzPerBin))
+      const voice = bandPower(bins, Math.ceil(115 / hzPerBin), 1 + Math.floor(3400 / hzPerBin))
       const clicks = bandPower(bins, 1 + Math.floor(4000 / hzPerBin), bins.length)
-      const threshold = Math.max(MIN_SPEECH_POWER, noise * 2.5) * sensitivity
-      const voiced = speech > threshold && speech > (rumble + clicks) * 1.4
+      const threshold = Math.max(MIN_SPEECH_POWER, noise * 2.2) * sensitivity
+      const voiced = formants > threshold && voice > lowHum * 1.15 && voice > clicks * 1.1
       if (!voiced) {
-        // Fast release, slow rise. Cap rejected transients so a loud clack cannot deafen the next take.
-        const target = Math.min(speech, noise * 3)
+        const target = Math.min(formants, noise * 3)
         noise += (target - noise) * (target < noise ? 0.1 : 0.02)
       }
       if (timeMs - last > MAX_FRAME_GAP_MS || timeMs < last) {
@@ -68,6 +70,9 @@ export function createOrbitSpectralVad(): OrbitVadEngine {
       if (!voiced || suppressed) {
         candidate = undefined
         return 'silent'
+      }
+      if (heard) {
+        return 'voice'
       }
       candidate ??= timeMs
       return timeMs - candidate >= ONSET_MS ? 'voice' : 'hold'

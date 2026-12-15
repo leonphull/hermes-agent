@@ -77,6 +77,9 @@ export function SkydiveVoiceOrb({ compactOrb, visualState, tuckDisabled, onToggl
         variant="ghost"
       >
         <span aria-hidden data-orbit-dot />
+        {visualState === 'listening' && (
+          <span aria-hidden data-orbit-wave><i /><i /><i /></span>
+        )}
         <span data-orbit-label role="status">{status}</span>
       </Button>
     </div>
