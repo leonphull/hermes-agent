@@ -88,12 +88,16 @@ def _resolved_node(cdp: _Cdp, node: CompactAXNode) -> Iterator[str]:
 
 
 @contextlib.contextmanager
-def _focused_node(cdp: _Cdp, node: CompactAXNode, *, retry_bring_to_front: bool = False) -> Iterator[str]:
+def _focused_node(cdp: _Cdp, node: CompactAXNode, *, allow_bring_to_front: bool = False) -> Iterator[str]:
     with _resolved_node(cdp, node) as object_id:
         active = _run_on_object(cdp, object_id, _ACTIVE_ELEMENT, return_by_value=False).get("objectId")
-        if not active and retry_bring_to_front:
-            # Freshly navigated or backgrounded Chromium tabs return document.hasFocus() == false
-            # until brought to front; activate once and re-focus before verifying activeElement.
+        if not active:
+            with contextlib.suppress(*_CDP_ERRORS):
+                _run_on_object(cdp, object_id, "function() { if (typeof this.focus === 'function') this.focus(); }")
+                cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
+            active = _run_on_object(cdp, object_id, _ACTIVE_ELEMENT, return_by_value=False).get("objectId")
+        if not active and allow_bring_to_front:
+            # Only when explicitly permitted (never under ACTIVATE_NEVER): bring freshly navigated tab to front.
             with contextlib.suppress(*_CDP_ERRORS):
                 cdp("Page.bringToFront")
                 cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
@@ -123,11 +127,13 @@ class CdpSnapshotSession:
         *,
         registry: Optional[SnapshotRegistry] = None,
         cdp_for_target: Optional[Callable[[str], _Cdp]] = None,
+        allow_activate: bool = False,
     ) -> None:
         self._cdp = cdp
         self._cdp_for_target = cdp_for_target
         self._current_tab = current_tab
         self.registry = registry or SnapshotRegistry()
+        self._allow_activate = allow_activate
         self._frame_routes: dict[tuple[str, str], dict[str, _Cdp]] = {}
         self._generations: dict[tuple[str, str], int] = {}
         self._last_document: dict[tuple[str, str], tuple[str, str]] = {}
@@ -379,14 +385,16 @@ class CdpSnapshotSession:
         x, y = int(cx), int(cy)
         original_hit = self._hit_test(cdp, node, x, y)
         cdp("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=y)
-        # Hover handlers can navigate, move the target, insert an overlay, or mutate the label.
-        self._confirm_live_ref(node, before, cdp)
-        if self._hit_test(cdp, node, x, y) != original_hit:
-            raise StaleRefError(node.ref, "click hit target changed after hover")
+        # Check live post-hover label BEFORE final ref + hit-test verification so no CDP call
+        # intervenes between the final hit-test and mousePressed.
         if not allow_sensitive:
             live_label = self._live_element_label(cdp, node)
             if (live_match := match_sensitive_text(live_label)) is not None:
                 return None, (live_match, live_label.strip() or node.name)
+        # Hover handlers can navigate, move the target, or insert an overlay.
+        self._confirm_live_ref(node, before, cdp)
+        if self._hit_test(cdp, node, x, y) != original_hit:
+            raise StaleRefError(node.ref, "click hit target changed after hover")
         cdp("Input.dispatchMouseEvent", type="mousePressed", x=x, y=y, button="left", clickCount=1)
         cdp("Input.dispatchMouseEvent", type="mouseReleased", x=x, y=y, button="left", clickCount=1)
         return (x, y), None
@@ -439,7 +447,7 @@ class CdpSnapshotSession:
         cdp("DOM.focus", backendNodeId=_require_backend_node_id(node))
         self._confirm_live_ref(node, before, cdp)
         if clear:
-            with _focused_node(cdp, node, retry_bring_to_front=True) as target:
+            with _focused_node(cdp, node, allow_bring_to_front=self._allow_activate) as target:
                 cleared = _run_on_object(cdp, target,
                     "function() { if (!('value' in this)) throw Error('unsupported-control'); "
                     "this.value = ''; this.dispatchEvent(new Event('input', {bubbles:true})); "
@@ -447,7 +455,7 @@ class CdpSnapshotSession:
                 if cleared is not True:
                     raise RuntimeError("Input clear failed; no text inserted")
             self._confirm_live_ref(node, before, cdp)
-        with _focused_node(cdp, node, retry_bring_to_front=True):
+        with _focused_node(cdp, node, allow_bring_to_front=self._allow_activate):
             cdp("Input.insertText", text=str(text))
         after = self.snapshot(interactive_only=interactive_only)
         diff = diff_snapshots(before, after)
@@ -470,16 +478,19 @@ class CdpSnapshotSession:
                 target,
                 "function(val) { "
                 "if (this.tagName !== 'SELECT') throw Error('unsupported-control: native select required'); "
-                "const enabled = [...this.options].filter(o => !o.disabled); "
+                "const enabled = [...this.options].filter("
+                "  o => !o.disabled && !(o.closest && o.closest('optgroup[disabled]'))"
+                "); "
+                "const optLabel = o => String((o.getAttribute && o.getAttribute('label')) || o.label || o.textContent || '').trim(); "
                 "let match = enabled.find(o => o.value === val); "
                 "if (!match) { "
                 "  const trimmed = String(val).trim(); "
-                "  const byLabel = enabled.filter(o => (o.textContent || '').trim() === trimmed); "
+                "  const byLabel = enabled.filter(o => optLabel(o) === trimmed || (o.textContent || '').trim() === trimmed); "
                 "  if (byLabel.length === 1) match = byLabel[0]; "
                 "} "
                 "if (!match) { "
                 "  return {ok: false, reason: 'option-not-found', "
-                "    available: enabled.map(o => o.value + ' (' + (o.textContent || '').trim() + ')')}; "
+                "    available: enabled.map(o => o.value + ' (' + optLabel(o) + ')')}; "
                 "} "
                 "this.selectedIndex = match.index; "
                 "this.dispatchEvent(new Event('input', {bubbles:true})); "
@@ -509,8 +520,12 @@ class CdpSnapshotSession:
         }
 
 
-def install_snapshot_helpers(helpers: Any, *, cdp_for_target: Optional[Callable[[str], _Cdp]] = None
-                             ) -> Optional[CdpSnapshotSession]:
+def install_snapshot_helpers(
+    helpers: Any,
+    *,
+    cdp_for_target: Optional[Callable[[str], _Cdp]] = None,
+    allow_activate: bool = False,
+) -> Optional[CdpSnapshotSession]:
     """Bind compact AX snapshot / ref-action helpers onto a ``browser_harness.helpers``-like object.
 
     Existing user-defined helpers (from ``agent_helpers.py``) are never clobbered.
@@ -519,8 +534,12 @@ def install_snapshot_helpers(helpers: Any, *, cdp_for_target: Optional[Callable[
     if not callable(cdp):
         return None
     current_tab = getattr(helpers, "current_tab", None)
-    session = CdpSnapshotSession(cdp, current_tab if callable(current_tab) else None,
-                                 cdp_for_target=getattr(helpers, "cdp_for_target", cdp_for_target))
+    session = CdpSnapshotSession(
+        cdp,
+        current_tab if callable(current_tab) else None,
+        cdp_for_target=getattr(helpers, "cdp_for_target", cdp_for_target),
+        allow_activate=allow_activate,
+    )
 
     def ax_snapshot(interactive_only: bool = True, include_iframes: bool = True) -> str:
         """Capture a compact interactive AX snapshot with virtual refs (e1, e2, f1e1...)."""
