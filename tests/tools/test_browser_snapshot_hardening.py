@@ -441,6 +441,7 @@ def test_select_ref_fails_if_change_handler_moves_selected_option_out():
     )
     res = _run_js_decl(decl, mutating_select, "['Pro']")
     assert res["ok"] is False
+    assert res["reason"] == "selection-changed"
 
 
 def test_allow_activate_callable_respects_local_daemon_check():

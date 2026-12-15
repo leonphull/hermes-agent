@@ -337,7 +337,6 @@ class CdpSnapshotSession:
         node: CompactAXNode,
         before: SnapshotDocument,
         matched: str,
-        label_source: str,
     ) -> dict[str, Any]:
         return {
             "action": "click",
@@ -363,7 +362,7 @@ class CdpSnapshotSession:
         before: SnapshotDocument,
         *,
         allow_sensitive: bool = False,
-    ) -> tuple[Optional[tuple[int, int]], Optional[tuple[str, str]]]:
+    ) -> tuple[Optional[tuple[int, int]], Optional[str]]:
         backend_id = _require_backend_node_id(node)
         if node.role == "option" and self._is_native_option(cdp, backend_id):
             raise RuntimeError(
@@ -395,7 +394,7 @@ class CdpSnapshotSession:
         if not allow_sensitive:
             live_label = self._live_element_label(cdp, node)
             if (live_match := match_sensitive_text(live_label)) is not None:
-                return None, (live_match, live_label.strip() or node.name)
+                return None, live_match
         # Hover handlers can navigate, move the target, or insert an overlay.
         self._confirm_live_ref(node, before, cdp)
         if self._hit_test(cdp, node, x, y) != original_hit:
@@ -420,11 +419,10 @@ class CdpSnapshotSession:
         """
         node, before, cdp = self._resolve_live_ref(ref_id)
         if not allow_sensitive and (matched := match_sensitive_action(node)) is not None:
-            return self._sensitive_blocked_result(ref_id, node, before, matched, node.name)
+            return self._sensitive_blocked_result(ref_id, node, before, matched)
         coords, live_block = self._click_node(cdp, node, before, allow_sensitive=allow_sensitive)
         if live_block is not None:
-            matched, live_label = live_block
-            return self._sensitive_blocked_result(ref_id, node, before, matched, live_label)
+            return self._sensitive_blocked_result(ref_id, node, before, live_block)
         assert coords is not None
         x, y = coords
         after = self.snapshot(interactive_only=interactive_only)
@@ -500,12 +498,18 @@ class CdpSnapshotSession:
                 "this.selectedIndex = match.index; "
                 "this.dispatchEvent(new Event('input', {bubbles:true})); "
                 "this.dispatchEvent(new Event('change', {bubbles:true})); "
-                "return {ok: this.options[this.selectedIndex] === match, selected: this.value}; }",
+                "const kept = this.options[this.selectedIndex] === match; "
+                "return kept ? {ok: true, selected: this.value} : {ok: false, reason: 'selection-changed', selected: this.value}; }",
                 arguments=[{"value": str(value)}],
             )
             payload = result.get("value")
             if isinstance(payload, dict):
                 if payload.get("ok") is not True:
+                    if payload.get("reason") == "selection-changed":
+                        raise RuntimeError(
+                            f"Selection for {node.ref!r} ({value!r}) was overridden by a page handler "
+                            f"(current value: {payload.get('selected')!r})."
+                        )
                     avail = ", ".join(str(x) for x in payload.get("available") or ())
                     hint = f" Available options: [{avail}]" if avail else ""
                     raise RuntimeError(f"Option {value!r} not found for {node.ref!r}.{hint}")
