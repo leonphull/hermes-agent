@@ -915,3 +915,42 @@ def test_advisory_sensitive_guard_rechecks_live_dom_label_after_hover():
     assert blocked["requires_confirmation"] is True
     assert blocked["matched_pattern"] == "jetzt kaufen"
     assert not any(m == "Input.dispatchMouseEvent" and p.get("type") == "mousePressed" for m, p in page.calls)
+
+
+def test_live_element_label_never_reads_password_value():
+    page = _FakeCdpPage()
+    captured_fn = {}
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": [_ax_node("3", "textbox", "Password", backend_id=103)]}
+        if method == "Runtime.callFunctionOn" and "isSecret" in str(params.get("functionDeclaration", "")):
+            captured_fn["decl"] = str(params["functionDeclaration"])
+            return {"result": {"value": ""}}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    res = session.click_ref("e1")
+    assert res["action"] == "click"
+    assert "type === 'password'" in captured_fn["decl"]
+    assert "allowVal ? this.value" in captured_fn["decl"]
+
+
+def test_select_ref_uses_selected_index_for_duplicate_option_values():
+    page = _FakeCdpPage()
+    captured_fn = {}
+
+    def cdp(method, **params):
+        if method == "Accessibility.getFullAXTree":
+            return {"nodes": [_ax_node("1", "combobox", "Plan", value="Basic", backend_id=103)]}
+        if method == "Runtime.callFunctionOn" and "selectedIndex" in str(params.get("functionDeclaration", "")):
+            captured_fn["decl"] = str(params["functionDeclaration"])
+            return {"result": {"value": {"ok": True, "selected": "same"}}}
+        return page.cdp(method, **params)
+
+    session = CdpSnapshotSession(cdp, page.current_tab)
+    session.snapshot()
+    res = session.select_ref("e1", "Pro")
+    assert res["action"] == "select"
+    assert "this.selectedIndex = match.index;" in captured_fn["decl"]
