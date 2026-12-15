@@ -983,6 +983,7 @@ export const zhHantSettings = {
       },
       thisDevice: '此裝置',
       thisMac: '這部 Mac',
+      grantPermission: '授權',
       screen: '螢幕錄製',
       accessibility: '輔助使用',
       microphone: '麥克風',

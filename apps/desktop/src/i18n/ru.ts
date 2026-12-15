@@ -1170,6 +1170,7 @@ export const ruOverrides = {
       },
       thisDevice: 'Это устройство',
       thisMac: 'Этот Mac',
+      grantPermission: 'Разрешить',
       screen: 'Запись экрана',
       accessibility: 'Универсальный доступ',
       microphone: 'Микрофон',

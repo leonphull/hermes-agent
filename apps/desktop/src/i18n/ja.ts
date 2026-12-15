@@ -1192,6 +1192,7 @@ export const jaOverrides = {
       },
       thisDevice: 'このデバイス',
       thisMac: 'この Mac',
+      grantPermission: '許可',
       screen: '画面収録',
       accessibility: 'アクセシビリティ',
       microphone: 'マイク',

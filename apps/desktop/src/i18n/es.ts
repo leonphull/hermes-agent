@@ -1782,6 +1782,7 @@ export const esOverrides = {
       },
       thisDevice: 'Este dispositivo',
       thisMac: 'Este Mac',
+      grantPermission: 'Permitir',
       screen: 'Grabación de pantalla',
       accessibility: 'Accesibilidad',
       microphone: 'Micrófono',

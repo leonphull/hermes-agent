@@ -1787,6 +1787,7 @@ export const frOverrides = {
       },
       thisDevice: 'Cet appareil',
       thisMac: 'Ce Mac',
+      grantPermission: 'Autoriser',
       screen: 'Enregistrement de l’écran',
       accessibility: 'Accessibilité',
       microphone: 'Microphone',

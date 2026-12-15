@@ -1488,6 +1488,7 @@ export const zhOverrides = {
       },
       thisDevice: '此设备',
       thisMac: '这台 Mac',
+      grantPermission: '授权',
       screen: '屏幕录制',
       accessibility: '辅助功能',
       microphone: '麦克风',

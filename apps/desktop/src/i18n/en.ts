@@ -1357,6 +1357,7 @@ export const en: Translations = {
       },
       thisDevice: 'This device',
       thisMac: 'This Mac',
+      grantPermission: 'Grant',
       screen: 'Screen Recording',
       accessibility: 'Accessibility',
       microphone: 'Microphone',

@@ -145,5 +145,34 @@ it.each([
   await screen.findByText('Not granted')
   expect(screen.getByText(heading)).toBeTruthy()
   expect(screen.getByPlaceholderText(placeholder)).toBeTruthy()
-  expect(Boolean(screen.queryByRole('button', { name: TRANSLATIONS.en.settings.pointAndChat.openAccessibilitySettings }))).toBe(platform === 'darwin')
+  expect(screen.queryAllByRole('button', { name: TRANSLATIONS.en.settings.orbit.grantPermission })).toHaveLength(platform === 'darwin' ? 2 : platform === 'win32' ? 1 : 0)
+})
+
+it('triggers one-click permission grant on darwin and refreshes on window focus', async () => {
+  const requestPermission = vi.fn(async () => ({
+    accessibility: 'granted' as const,
+    microphone: 'granted' as const,
+    screen: 'granted' as const
+  }))
+  const getPermissions = vi
+    .fn()
+    .mockResolvedValueOnce({ accessibility: 'denied', microphone: 'not-determined', screen: 'denied' })
+    .mockResolvedValue({ accessibility: 'granted', microphone: 'granted', screen: 'granted' })
+  vi.stubGlobal('hermesDesktop', {
+    platform: 'darwin',
+    pointAndChat: {
+      getPermissions,
+      getSettings: vi.fn(async () => initial),
+      openAccessibilitySettings: vi.fn(async () => undefined),
+      requestPermission,
+      setSettings: vi.fn(async (patch: Partial<typeof initial>) => ({ ...initial, ...patch }))
+    }
+  })
+  render(<OrbitSettings />)
+  const buttons = await screen.findAllByRole('button', { name: 'Grant' })
+  expect(buttons).toHaveLength(3)
+  fireEvent.click(buttons[2])
+  await waitFor(() => expect(requestPermission).toHaveBeenCalledWith('microphone'))
+  window.dispatchEvent(new Event('focus'))
+  await waitFor(() => expect(getPermissions.mock.calls.length).toBeGreaterThanOrEqual(2))
 })

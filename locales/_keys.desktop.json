@@ -5831,6 +5831,7 @@
     "settings.notifications.testUnsupported",
     "settings.notifications.title",
     "settings.orbit.accessibility",
+    "settings.orbit.grantPermission",
     "settings.orbit.micSensitivity",
     "settings.orbit.microphone",
     "settings.orbit.openShortcut",

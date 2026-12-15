@@ -43,6 +43,38 @@ interface PointAndChatHostOptions {
 
 const UNKNOWN_PERMISSIONS: OrbitPermissions = { accessibility: 'unknown', microphone: 'unknown', screen: 'unknown' }
 
+type OrbitPermissionKey = keyof OrbitPermissions
+
+const ORBIT_PERMISSION_KEYS = new Set<OrbitPermissionKey>(['accessibility', 'microphone', 'screen'])
+
+async function requestOrbitPermission(
+  platform: NodeJS.Platform,
+  inspector: PointAndChatInspector,
+  permission: OrbitPermissionKey
+): Promise<OrbitPermissions> {
+  if (platform === 'darwin') {
+    if (permission === 'microphone') {
+      if (systemPreferences.getMediaAccessStatus('microphone') === 'not-determined') {
+        await systemPreferences.askForMediaAccess('microphone')
+      } else {
+        await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone')
+      }
+    } else if (permission === 'screen') {
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture')
+    } else {
+      await inspector.requestPermission()
+      await shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+    }
+  } else if (platform === 'win32') {
+    if (permission === 'microphone') {
+      await shell.openExternal('ms-settings:privacy-microphone')
+    } else if (permission === 'accessibility') {
+      await shell.openExternal('ms-settings:easeofaccess')
+    }
+  }
+  return getOrbitPermissions(platform, inspector)
+}
+
 async function getOrbitPermissions(platform: NodeJS.Platform, inspector: PointAndChatInspector): Promise<OrbitPermissions> {
   if (platform === 'darwin') {
     const trusted = await inspector.check()
@@ -142,6 +174,12 @@ export function createPointAndChatHost(options: PointAndChatHostOptions, hermesH
     ipcMain.handle('hermes:point-and-chat:permissions:get', async event =>
       isPointAndChatSender(event) ? getOrbitPermissions(platform, inspector) : UNKNOWN_PERMISSIONS
     )
+    ipcMain.handle('hermes:point-and-chat:permissions:request', async (event, permission: unknown) => {
+      if (!isPointAndChatSender(event) || typeof permission !== 'string' || !ORBIT_PERMISSION_KEYS.has(permission as OrbitPermissionKey)) {
+        return UNKNOWN_PERMISSIONS
+      }
+      return requestOrbitPermission(platform, inspector, permission as OrbitPermissionKey)
+    })
     ipcMain.handle('hermes:point-and-chat:settings:get', event => {
       if (!isPointAndChatSender(event)) {
         throw new Error('Untrusted Point and Chat sender')

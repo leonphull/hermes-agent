@@ -774,6 +774,7 @@ export const arSettings = {
       },
       thisDevice: 'هذا الجهاز',
       thisMac: 'جهاز Mac هذا',
+      grantPermission: 'منح الإذن',
       screen: 'تسجيل الشاشة',
       accessibility: 'تسهيلات الاستخدام',
       microphone: 'الميكروفون',

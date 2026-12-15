@@ -1782,6 +1782,7 @@ export const deOverrides = {
       },
       thisDevice: 'Dieses Gerät',
       thisMac: 'Dieser Mac',
+      grantPermission: 'Freigeben',
       screen: 'Bildschirmaufnahme',
       accessibility: 'Bedienungshilfen',
       microphone: 'Mikrofon',

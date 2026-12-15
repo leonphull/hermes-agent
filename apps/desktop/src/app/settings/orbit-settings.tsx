@@ -1,5 +1,5 @@
 import { useStore } from '@nanostores/react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   $orbitMicSensitivity,
@@ -97,66 +97,84 @@ function OrbitSelect<Value extends string>({
   )
 }
 
-function DevicePermissions({ api, isMac }: { api: OrbitBridge; isMac: boolean }) {
+function canRequestPermission(platform: NodeJS.Platform | undefined, key: keyof OrbitPermissions): boolean {
+  if (platform === 'darwin') {
+    return true
+  }
+  return platform === 'win32' && key === 'microphone'
+}
+
+function DevicePermissions({ api, platform }: { api: OrbitBridge; platform?: NodeJS.Platform }) {
   const { t } = useI18n()
   const copy = t.settings.orbit
-  const pointAndChat = t.settings.pointAndChat
   const [values, setValues] = useState<OrbitPermissions | null>(null)
-  const [opening, setOpening] = useState(false)
-  const [openFailed, setOpenFailed] = useState(false)
+  const [requesting, setRequesting] = useState<keyof OrbitPermissions | null>(null)
 
-  useEffect(() => {
-    let generation = 0
-    const refresh = async () => {
-      const attempt = ++generation
-      const result = await api.getPermissions().catch(() => null)
-      if (attempt === generation) {
-        setValues(result)
-      }
-    }
-    void refresh()
-    window.addEventListener('focus', refresh)
-    return () => {
-      generation++
-      window.removeEventListener('focus', refresh)
+  const refresh = useCallback(async () => {
+    try {
+      const next = await api.getPermissions()
+      setValues(next)
+    } catch {
+      setValues({ accessibility: 'unknown', microphone: 'unknown', screen: 'unknown' })
     }
   }, [api])
 
-  const openAccessibilitySettings = async () => {
-    setOpening(true)
-    setOpenFailed(false)
+  useEffect(() => {
+    void refresh()
+    const onFocus = () => void refresh()
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void refresh()
+      }
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [refresh])
+
+  const request = async (key: keyof OrbitPermissions) => {
+    setRequesting(key)
     try {
-      await api.openAccessibilitySettings()
+      if (api.requestPermission) {
+        setValues(await api.requestPermission(key))
+      } else if (key === 'accessibility') {
+        await api.openAccessibilitySettings()
+        await refresh()
+      }
     } catch {
-      setOpenFailed(true)
+      // System settings handoff failure stays quiet; live status remains visible.
     } finally {
-      setOpening(false)
+      setRequesting(null)
     }
   }
 
   return (
-    <OrbitGroup icon={Monitor} title={isMac ? copy.thisMac : copy.thisDevice}>
+    <OrbitGroup icon={Monitor} title={platform === 'darwin' ? copy.thisMac : copy.thisDevice}>
       {permissions.map(key => {
         const status = values?.[key] ?? 'unknown'
-        const accessibility = key === 'accessibility'
+        const showGrant = status !== 'granted' && canRequestPermission(platform, key)
         return (
           <ListRow
             action={
               <div className="flex flex-wrap items-center gap-2">
-                <Pill tone={status === 'granted' ? 'success' : status === 'denied' || status === 'restricted' ? 'warn' : 'muted'}>{copy.permissionStatus[status]}</Pill>
-                {isMac && accessibility && status !== 'granted' && (
+                <Pill tone={status === 'granted' ? 'success' : status === 'denied' || status === 'restricted' ? 'warn' : 'muted'}>
+                  {copy.permissionStatus[status]}
+                </Pill>
+                {showGrant && (
                   <Button
-                    loading={opening}
-                    onClick={() => void openAccessibilitySettings()}
+                    loading={requesting === key}
+                    onClick={() => void request(key)}
                     size="sm"
-                    variant="secondary"
+                    variant="outline"
                   >
-                    {pointAndChat.openAccessibilitySettings}
+                    {copy.grantPermission}
                   </Button>
                 )}
               </div>
             }
-            below={accessibility && openFailed && <div role="alert">{pointAndChat.permissionOpenFailed}</div>}
             id={settingElementId(ids[key])}
             key={key}
             title={copy[key]}
@@ -167,7 +185,8 @@ function DevicePermissions({ api, isMac }: { api: OrbitBridge; isMac: boolean })
   )
 }
 
-function NativeOrbitSettings({ api, isMac }: { api: OrbitBridge; isMac: boolean }) {
+function NativeOrbitSettings({ api, platform }: { api: OrbitBridge; platform?: NodeJS.Platform }) {
+  const isMac = platform === 'darwin'
   const { t } = useI18n()
   useSettingDeepLink('orbit')
   const copy = t.settings.orbit
@@ -305,7 +324,7 @@ function NativeOrbitSettings({ api, isMac }: { api: OrbitBridge; isMac: boolean 
           value={sensitivity}
         />
       </OrbitGroup>
-        <DevicePermissions api={api} isMac={isMac} />
+        <DevicePermissions api={api} platform={platform} />
       </SettingsOverview>
     </SettingsContent>
   )
@@ -314,6 +333,6 @@ function NativeOrbitSettings({ api, isMac }: { api: OrbitBridge; isMac: boolean 
 export function OrbitSettings() {
   const desktop = window.hermesDesktop
   return desktop?.pointAndChat
-    ? <NativeOrbitSettings api={desktop.pointAndChat} isMac={desktop.platform === 'darwin'} />
+    ? <NativeOrbitSettings api={desktop.pointAndChat} platform={desktop.platform} />
     : null
 }
