@@ -41,6 +41,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone, UTC
 from pathlib import Path
@@ -62,6 +63,47 @@ HOST_IDENTITY_PATH = "/api/host/identity"
 
 #: Bounded: a closed port, a black-holed one or a foreign listener must cost a second, not a hang.
 PROBE_TIMEOUT_S = 2.0
+
+# Exponential backoff for repeated 401 (expired/mismatched token) responses on /api/host/identity:
+# prevents a local client with a stale session token from hammering the endpoint every 10s forever.
+_IDENTITY_401_BASE_BACKOFF_S = 10.0
+_IDENTITY_401_MAX_BACKOFF_S = 300.0
+_IDENTITY_401_MAX_ATTEMPTS = 5
+# Keyed by (host, port, pid, token_fp) -> (consecutive_401s, next_allowed_monotonic)
+_identity_401_state: dict[tuple[str, int, int, str], tuple[int, float]] = {}
+
+
+def reset_identity_probe_backoff() -> None:
+    """Clear tracked 401 backoff state for host-identity probes (used on re-auth or in tests)."""
+    _identity_401_state.clear()
+
+
+def _identity_probe_allowed(key: tuple[str, int, int, str], now: float) -> bool:
+    entry = _identity_401_state.get(key)
+    if entry is None:
+        return True
+    attempts, next_allowed = entry
+    if attempts >= _IDENTITY_401_MAX_ATTEMPTS:
+        return False
+    return now >= next_allowed
+
+
+def _record_identity_401(key: tuple[str, int, int, str], now: float) -> None:
+    prev_attempts = _identity_401_state.get(key, (0, 0.0))[0]
+    attempts = prev_attempts + 1
+    delay = min(_IDENTITY_401_MAX_BACKOFF_S, _IDENTITY_401_BASE_BACKOFF_S * (2 ** (attempts - 1)))
+    _identity_401_state[key] = (attempts, now + delay)
+    if attempts >= _IDENTITY_401_MAX_ATTEMPTS:
+        logger.warning(
+            "host identity probe received %d consecutive 401s for %s:%s (pid=%s); "
+            "stopping polls until credentials or owner change",
+            attempts, key[0], key[1], key[2],
+        )
+    else:
+        logger.debug(
+            "host identity probe 401 #%d for %s:%s (pid=%s); backing off %.0fs",
+            attempts, key[0], key[1], key[2], delay,
+        )
 
 ROLE_GATEWAY = "gateway"
 ROLE_SERVE = "serve"
@@ -400,20 +442,47 @@ def probe_owner(record: HostRecord, *, timeout: float = PROBE_TIMEOUT_S) -> Opti
         logger.debug("host %s owner does not answer at %s:%s", record.role, host, record.port)
         return None
 
+    import urllib.error
     import urllib.request
 
     token = read_token(record.role)
-    headers = {"X-Hermes-Token": token, "Authorization": f"Bearer {token}"} if token else {}
-    request = urllib.request.Request(
-        f"http://{host}:{record.port}{HOST_IDENTITY_PATH}", headers=headers)
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            if response.status != 200:
-                return None
-            payload = json.loads(response.read(65536).decode("utf-8", "replace"))
-    except Exception:
-        logger.debug("host %s identity probe failed at %s:%s", record.role, host, record.port, exc_info=True)
+    key = (host, record.port, record.pid, token_fingerprint(token))
+    now = time.monotonic()
+    if not _identity_probe_allowed(key, now):
+        logger.debug(
+            "host %s identity probe skipped (401 backoff active for %s:%s)",
+            record.role, host, record.port,
+        )
         return None
+
+    def _fetch(tok: str) -> tuple[Optional[dict], Optional[int]]:
+        headers = {"X-Hermes-Token": tok, "Authorization": f"Bearer {tok}"} if tok else {}
+        request = urllib.request.Request(
+            f"http://{host}:{record.port}{HOST_IDENTITY_PATH}", headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                if response.status != 200:
+                    return None, response.status
+                return json.loads(response.read(65536).decode("utf-8", "replace")), 200
+        except urllib.error.HTTPError as exc:
+            return None, int(getattr(exc, "code", 0) or 0)
+        except Exception:
+            logger.debug("host %s identity probe failed at %s:%s", record.role, host, record.port, exc_info=True)
+            return None, None
+
+    payload, status = _fetch(token)
+    if status == 401:
+        # Token file may have rotated when a new owner started; re-read once and retry.
+        refreshed = read_token(record.role)
+        if refreshed and refreshed != token:
+            token = refreshed
+            key = (host, record.port, record.pid, token_fingerprint(token))
+            payload, status = _fetch(token)
+        if status == 401:
+            _record_identity_401(key, time.monotonic())
+            return None
+    if status == 200:
+        _identity_401_state.pop(key, None)
     if not isinstance(payload, dict):
         return None
     if payload.get("role") != record.role or payload.get("pid") != record.pid:

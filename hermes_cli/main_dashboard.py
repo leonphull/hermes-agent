@@ -1199,6 +1199,17 @@ def _route_named_profile_dashboard(
         or getattr(args, "open_profile", "")
         or _is_desktop_owned_backend()
     ):
+        if not _is_desktop_owned_backend():
+            from hermes_cli.dashboard_port_guard import preflight_dashboard_port
+
+            preflight_dashboard_port(
+                args.host,
+                args.port,
+                headless=_headless_backend,
+                isolated=getattr(args, "isolated", False),
+                replace=getattr(args, "replace", False),
+                external_supervisor=getattr(args, "external_supervisor", False),
+            )
         return
 
     print(
@@ -1219,6 +1230,7 @@ def _route_named_profile_dashboard(
         (_token_file, ["--ssh-session-token-file", _token_file]),
         (args.no_open, ["--no-open"]),
         (getattr(args, "external_supervisor", False), ["--external-supervisor"]),
+        (getattr(args, "replace", False), ["--replace"]),
         (getattr(args, "insecure", False), ["--insecure"]),
         (getattr(args, "skip_build", False), ["--skip-build"])):
         if enabled:

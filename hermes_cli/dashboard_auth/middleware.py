@@ -310,6 +310,29 @@ async def _serve_bearer(request: Request, call_next: Callable[[Request], Awaitab
     return _unauth_response(request, reason="invalid_or_expired_session")
 
 
+def _is_host_identity_token_request(request: Request) -> bool:
+    """True when ``GET /api/host/identity`` carries this process's own live host-rendezvous token.
+
+    ``_publish_host_rendezvous`` persists the process's ``_SESSION_TOKEN`` in a 0600 file so a
+    same-OS-user ``hermes dashboard``/``serve`` can verify port ownership even when the auth gate
+    is engaged. Scoped strictly to ``/api/host/identity`` so no other gated endpoint is opened.
+    """
+    if request.method != "GET" or request.url.path != "/api/host/identity":
+        return False
+    import hmac
+    from hermes_cli import web_server as _ws
+
+    expected = getattr(_ws, "_SESSION_TOKEN", "") or ""
+    if not expected:
+        return False
+    presented = request.headers.get("x-hermes-token", "").strip()
+    if not presented:
+        presented = (_extract_bearer(request) or "").strip()
+    if not presented:
+        return False
+    return hmac.compare_digest(presented, expected)
+
+
 async def gated_auth_middleware(
     request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """Engaged only when ``app.state.auth_required is True``."""
@@ -317,6 +340,9 @@ async def gated_auth_middleware(
         return await call_next(request)
     from hermes_cli.dashboard_auth.plugin_activation import has_plugin_activation_token
     if has_plugin_activation_token(request):
+        return await call_next(request)
+    if _is_host_identity_token_request(request):
+        request.state.host_identity_authenticated = True
         return await call_next(request)
     # Already authenticated by the token-auth seam (service caller on a registered token
     # route): not a cookie session, must not bounce to /login.
