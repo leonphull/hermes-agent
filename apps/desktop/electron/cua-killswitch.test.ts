@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import { type BrowserWindow, ipcMain } from 'electron'
@@ -334,5 +335,39 @@ describe('extractCuaPointerTarget', () => {
       y: 400
     })
     expect(extractCuaPointerTarget(`cua-driver call screenshot '{}'`)).toBeNull()
+  })
+})
+
+describe('CuaKillSwitchController live agent cursor wiring', () => {
+  it('emits onAgentPointer from cua-pointer.json and clears on pause/stop', () => {
+    vi.useFakeTimers()
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cua-cursor-test-'))
+    const events: Array<{ x: number; y: number; clicking?: boolean } | null> = []
+    let now = 10_000
+    const ctrl = new CuaKillSwitchController({
+      apply: () => {},
+      cursor: () => ({ x: 50, y: 50 }),
+      hermesHome: dir,
+      notify: () => {},
+      now: () => now,
+      onAgentPointer: point => events.push(point),
+      shortcuts: { register: () => true, unregister: () => {} }
+    })
+    try {
+      ctrl.applySafety('start')
+      fs.writeFileSync(
+        path.join(dir, 'cua-pointer.json'),
+        JSON.stringify({ clicking: true, expiresAt: now + 200, seq: 'seq-1', x: 420, y: 310 })
+      )
+      now += 50
+      vi.advanceTimersByTime(50)
+      expect(events).toContainEqual({ clicking: true, x: 420, y: 310 })
+      ctrl.applySafety('pause')
+      expect(events.at(-1)).toBeNull()
+    } finally {
+      ctrl.dispose()
+      vi.useRealTimers()
+      fs.rmSync(dir, { force: true, recursive: true })
+    }
   })
 })

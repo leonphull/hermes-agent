@@ -12121,8 +12121,6 @@ function resetHudWindowLayout(): boolean {
 
 const schedulePersistHudState = debounce(persistHudState, 250)
 
-// Snap-to-pointer — global ⌘⇧G while the HUD is open (tap, not hold).
-const HUD_SNAP_ANCHOR_Y = 48
 
 function hudWindowing() {
   return resolveHudWindowing(process.platform, process.env, process.argv)
@@ -16154,11 +16152,9 @@ const cuaKillSwitch = new CuaKillSwitchController({
   cursor: () => screen.getCursorScreenPoint(),
   apply: action => userDeviceIpc.setCuaSafetyAction(action),
   notify: action => {
-    if (action === 'pause' || action === 'stop') {
-      pointAndChatHost.emitAgentCursor(null)
-    }
     hudWindow?.webContents.send('hermes:hud:cua-safety-changed', action)
-  }
+  },
+  onAgentPointer: point => pointAndChatHost.emitAgentCursor(point)
 })
 
 // "Execution on this computer" (hermes:user-device:*) — see user-device/ipc.ts.
@@ -16167,10 +16163,7 @@ const userDeviceIpc = registerUserDeviceIpc({
   findOnPath,
   hermesHome: HERMES_HOME,
   onCuaActivity: () => cuaKillSwitch.applySafety('start'),
-  onCuaPointer: point => {
-    cuaKillSwitch.expectedPointer(point)
-    pointAndChatHost.emitAgentCursor(point)
-  },
+  onCuaPointer: point => cuaKillSwitch.expectedPointer(point),
   rememberLog
 })
 if (fs.existsSync(path.join(HERMES_HOME, 'cua-killswitch.json'))) {

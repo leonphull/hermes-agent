@@ -66,11 +66,24 @@ def valid_capture(result: Any) -> bool:
     return (_capture_payload(data) or _capture_payload(structured)
             or (isinstance(images, list) and any(_image_payload(image) for image in images)))
 
-def record_pointer_motion() -> None:
-    """Publish a short driver-motion grace receipt for Desktop's cursor watcher."""
+def record_pointer_motion(
+    x: float | None = None,
+    y: float | None = None,
+    *,
+    clicking: bool = False,
+) -> None:
+    """Publish a short driver-motion grace receipt + optional target coords for Desktop's cursor overlay."""
     home = get_hermes_home()
     home.mkdir(parents=True, exist_ok=True)
+    payload: dict[str, Any] = {
+        "expiresAt": time.time() * 1000 + 250,
+        "seq": uuid.uuid4().hex,
+    }
+    if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+        payload["x"] = float(x)
+        payload["y"] = float(y)
+        payload["clicking"] = bool(clicking)
     target = home / "cua-pointer.json"
     temp = home / f"cua-pointer.{uuid.uuid4().hex}.tmp"
-    temp.write_text(json.dumps({"expiresAt": time.time() * 1000 + 250}), encoding="utf-8")
+    temp.write_text(json.dumps(payload), encoding="utf-8")
     temp.replace(target)

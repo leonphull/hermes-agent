@@ -164,26 +164,20 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
 
   function emitAgentCursor(point: { x: number; y: number; clicking?: boolean } | null) {
     if (!point) {
-      if (lastAgentCursor) {
-        lastAgentCursor = null
-        annotations.clear()
-      }
+      lastAgentCursor = null
+      annotations.setCursor(null)
       return
     }
     const fromX = lastAgentCursor?.x ?? point.x
     const fromY = lastAgentCursor?.y ?? point.y
     lastAgentCursor = { x: point.x, y: point.y }
-    annotations.show({
-      items: [
-        {
-          type: 'cursor',
-          x: point.x,
-          y: point.y,
-          fromX,
-          fromY,
-          clicking: point.clicking === true
-        }
-      ]
+    annotations.setCursor({
+      type: 'cursor',
+      x: point.x,
+      y: point.y,
+      fromX,
+      fromY,
+      clicking: point.clicking === true
     })
   }
 

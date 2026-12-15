@@ -565,13 +565,12 @@ export interface AnnotationOverlayOptions {
 export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCursorTransitionMs }: AnnotationOverlayOptions) {
   const panels = new Map<number, { window: BrowserWindow; bounds: ScreenBounds; ready: boolean }>()
   let clearTimer: ReturnType<typeof setTimeout> | undefined
+  let cursorClearTimer: ReturnType<typeof setTimeout> | undefined
   let latestPayload: SanitizedAnnotationPayload | null = null
+  let latestCursor: Extract<SanitizedAnnotationItem, { type: 'cursor' }> | null = null
   let ipcRegistered = false
 
-  const clear = () => {
-    clearTimeout(clearTimer)
-    clearTimer = undefined
-    latestPayload = null
+  const destroyPanels = () => {
     for (const { window } of panels.values()) {
       if (!window.isDestroyed()) {
         window.destroy()
@@ -580,13 +579,64 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
     panels.clear()
   }
 
+  const combinedPayload = (): SanitizedAnnotationPayload | null => {
+    if (!latestPayload && !latestCursor) {
+      return null
+    }
+    const baseItems = latestPayload ? latestPayload.items : []
+    const items = latestCursor ? [...baseItems, latestCursor] : baseItems
+    return {
+      items,
+      caption: latestPayload?.caption ?? '',
+      captionPoint: latestPayload?.captionPoint ?? null,
+      ttlMs: latestPayload?.ttlMs ?? DEFAULT_ANNOTATION_TTL_MS
+    }
+  }
+
+  const refreshPanels = () => {
+    const merged = combinedPayload()
+    if (!merged) {
+      destroyPanels()
+      return
+    }
+    ensurePanels(screen.getPrimaryDisplay().id)
+  }
+
+  const clearAnnotationsOnly = () => {
+    clearTimeout(clearTimer)
+    clearTimer = undefined
+    latestPayload = null
+    refreshPanels()
+  }
+
+  const clearCursorOnly = () => {
+    clearTimeout(cursorClearTimer)
+    cursorClearTimer = undefined
+    if (!latestCursor) {
+      return
+    }
+    latestCursor = null
+    refreshPanels()
+  }
+
+  const clear = () => {
+    clearTimeout(clearTimer)
+    clearTimer = undefined
+    clearTimeout(cursorClearTimer)
+    cursorClearTimer = undefined
+    latestPayload = null
+    latestCursor = null
+    destroyPanels()
+  }
+
   const pushToPanel = (displayId: number, primaryId: number) => {
     const entry = panels.get(displayId)
     if (!entry || entry.window.isDestroyed() || !entry.ready) {
       return
     }
-    const projected = latestPayload
-      ? projectAnnotationsForDisplay(latestPayload, entry.bounds, displayId === primaryId)
+    const merged = combinedPayload()
+    const projected = merged
+      ? projectAnnotationsForDisplay(merged, entry.bounds, displayId === primaryId)
       : null
     entry.window.webContents.send(ANNOTATION_RENDER_EVENT, projected)
     if (projected) {
@@ -673,9 +723,31 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
     }
     latestPayload = payload
     clearTimeout(clearTimer)
-    clearTimer = setTimeout(clear, payload.ttlMs)
-    const primaryId = screen.getPrimaryDisplay().id
-    ensurePanels(primaryId)
+    clearTimer = setTimeout(clearAnnotationsOnly, payload.ttlMs)
+    refreshPanels()
+    return { ok: true }
+  }
+
+  const setCursor = (
+    raw: AnnotationCursorItem | null,
+    ttlMs = DEFAULT_ANNOTATION_TTL_MS
+  ): { ok: true } | { ok: false; error: 'invalid' } => {
+    if (raw === null) {
+      clearCursorOnly()
+      return { ok: true }
+    }
+    const sanitized = sanitizeAnnotationPayload(
+      { items: [raw], ttlMs },
+      clampCursorTransitionMs(getCursorTransitionMs?.())
+    )
+    const cursorItem = sanitized?.items[0]
+    if (!sanitized || !cursorItem || cursorItem.type !== 'cursor') {
+      return { ok: false, error: 'invalid' }
+    }
+    latestCursor = cursorItem
+    clearTimeout(cursorClearTimer)
+    cursorClearTimer = setTimeout(clearCursorOnly, sanitized.ttlMs)
+    refreshPanels()
     return { ok: true }
   }
 
@@ -728,6 +800,7 @@ export function createAnnotationOverlay({ preloadPath, isAllowedSender, getCurso
 
   return {
     show,
+    setCursor,
     clear,
     dispose: clear,
     getWindowIds,

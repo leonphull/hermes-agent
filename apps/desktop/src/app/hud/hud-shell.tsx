@@ -213,6 +213,9 @@ export function HudShell() {
   const activityHeld = useHudHeld(gameUnder)
   const [pinned, setPinned] = useState(false)
   const [compactOrb, setCompactOrb] = useState(false)
+  const cuaControl = useStore($cuaControl)
+  const cuaSafetyVisible = cuaControl.status !== 'idle'
+  const orbTucked = compactOrb && !cuaSafetyVisible
   const tuckRequest = useRef(0)
   const setTucked = useCallback((value: boolean) => {
     const request = ++tuckRequest.current
@@ -384,12 +387,12 @@ export function HudShell() {
       data-hud-game={gameUnder ? '' : undefined}
       data-hud-held={held ? '' : undefined}
       data-hud-input={hudInput}
-      data-hud-mode={compactOrb ? 'orb' : 'chat'}
+      data-hud-mode={orbTucked ? 'orb' : 'chat'}
       data-hud-pinned={pinned ? '' : undefined}
       data-hud-recent={recent || held ? '' : undefined}
       data-hud-shell
       data-native-notch={window.hermesDesktop?.hud?.setTucked ? '' : undefined}
-      data-notch-tucked={compactOrb ? '' : undefined}
+      data-notch-tucked={orbTucked ? '' : undefined}
       // Letting go of the composer re-arms the hold, so the transcript steps
       // down to its glanceable opacity and lingers there instead of jumping
       // straight from full to gone.
@@ -404,11 +407,11 @@ export function HudShell() {
         } as CSSProperties
       }
     >
-      <SkydiveVoiceOrb compactOrb={compactOrb} onToggleCompactOrb={compactOrb ? expand : tuck} />
+      <SkydiveVoiceOrb compactOrb={orbTucked} onToggleCompactOrb={orbTucked ? expand : tuck} />
 
       <CuaControlBar />
 
-      <div className={compactOrb ? 'hidden' : 'relative flex min-h-0 flex-1 flex-col'} data-hud-chat-pane>
+      <div className={orbTucked ? 'hidden' : 'relative flex min-h-0 flex-1 flex-col'} data-hud-chat-pane>
         <div aria-hidden data-hud-glass />
         <HudControlsProvider value={controls}>
           <WiredPane part="chatRoutes" />

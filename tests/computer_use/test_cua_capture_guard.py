@@ -371,3 +371,16 @@ def test_local_pointer_receipt_is_atomic_and_brief(tmp_path, monkeypatch):
     expires = json.loads((tmp_path / "cua-pointer.json").read_text())["expiresAt"]
     assert before <= expires <= time.time() * 1000 + 250
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_record_pointer_motion_writes_coords(tmp_path, monkeypatch):
+    import json
+    from tools.computer_use import cua_safety
+
+    monkeypatch.setattr(cua_safety, "get_hermes_home", lambda: tmp_path)
+    cua_safety.record_pointer_motion(x=420, y=310, clicking=True)
+    data = json.loads((tmp_path / "cua-pointer.json").read_text(encoding="utf-8"))
+    assert data["x"] == 420.0
+    assert data["y"] == 310.0
+    assert data["clicking"] is True
+    assert isinstance(data["seq"], str) and data["seq"]

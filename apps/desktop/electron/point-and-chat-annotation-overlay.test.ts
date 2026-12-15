@@ -481,3 +481,17 @@ describe('cursor transition settings', () => {
     overlay.dispose()
   })
 })
+
+describe('createAnnotationOverlay independent cursor layer', () => {
+  it('preserves active cards when updating and clearing the agent cursor', () => {
+    const overlay = createAnnotationOverlay({ preloadPath: '/tmp/preload.js' })
+    expect(
+      overlay.show({
+        items: [{ type: 'card', x: 120, y: 140, title: 'Step 1', body: 'Keep visible' }]
+      })
+    ).toEqual({ ok: true })
+    expect(overlay.setCursor({ type: 'cursor', x: 420, y: 310, clicking: true })).toEqual({ ok: true })
+    expect(overlay.setCursor(null)).toEqual({ ok: true })
+    overlay.clear()
+  })
+})

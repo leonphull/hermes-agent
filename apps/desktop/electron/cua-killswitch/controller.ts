@@ -13,6 +13,7 @@ export interface CuaKillSwitchControllerDeps {
   cursor: () => CuaPoint
   apply: (action: CuaSafetyAction) => void
   notify: (action: 'pause' | 'stop') => void
+  onAgentPointer?: (point: CuaPoint | null) => void
   now?: () => number
 }
 
@@ -23,6 +24,7 @@ export class CuaKillSwitchController {
   private shortcut: string | null = null
   private expectedMotion: { point: CuaPoint | null; expiresAt: number } | null = null
   private localReceipt = 0
+  private lastPointerSeq: string | null = null
   private lastCursor: CuaPoint | null = null
   private readonly now: () => number
 
@@ -45,6 +47,9 @@ export class CuaKillSwitchController {
   expectedPointer(point: CuaPoint | null): void {
     if (this.machine.isActive()) {
       this.expectedMotion = { point, expiresAt: this.now() + 250 }
+      if (point) {
+        this.deps.onAgentPointer?.(point)
+      }
     }
   }
 
@@ -57,6 +62,7 @@ export class CuaKillSwitchController {
       }
     } else if (action === 'finish') {
       this.machine.finishActivity()
+      this.deps.onAgentPointer?.(null)
     } else {
       if ((action === 'pause' || action === 'stop') && this.machine.getSnapshot().status === 'idle') {
         this.machine.startActivity()
@@ -67,6 +73,9 @@ export class CuaKillSwitchController {
       this.machine[action]()
       this.deps.apply(action)
       this.writeFence(action)
+      if (action === 'pause' || action === 'stop' || action === 'reset') {
+        this.deps.onAgentPointer?.(null)
+      }
     }
     this.syncMonitoring()
   }
@@ -115,7 +124,25 @@ export class CuaKillSwitchController {
       const value = JSON.parse(fs.readFileSync(path.join(this.deps.hermesHome, 'cua-pointer.json'), 'utf8'))
       const expiresAt = value?.expiresAt
       // A receipt cannot disable takeover detection indefinitely.
-      return typeof expiresAt === 'number' && expiresAt > now && expiresAt <= now + 250 ? expiresAt : 0
+      const valid = typeof expiresAt === 'number' && expiresAt > now && expiresAt <= now + 250 ? expiresAt : 0
+      if (
+        valid > 0 &&
+        typeof value?.x === 'number' &&
+        Number.isFinite(value.x) &&
+        typeof value?.y === 'number' &&
+        Number.isFinite(value.y)
+      ) {
+        const seq = typeof value.seq === 'string' && value.seq ? value.seq : String(expiresAt)
+        if (seq !== this.lastPointerSeq) {
+          this.lastPointerSeq = seq
+          this.deps.onAgentPointer?.({
+            clicking: value.clicking === true,
+            x: value.x,
+            y: value.y
+          })
+        }
+      }
+      return valid
     } catch {
       // No local Python driver receipt: continue monitoring physical motion.
       return 0
