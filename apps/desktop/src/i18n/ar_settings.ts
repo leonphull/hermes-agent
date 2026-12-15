@@ -776,6 +776,16 @@ export const arSettings = {
       settingsFailed: 'تعذّرت قراءة إعدادات أشر وتحدّث أو حفظها.',
       retry: 'إعادة المحاولة'
     },
+    hudVoice: {
+      listening: 'يستمع',
+      thinking: 'يفكّر',
+      speaking: 'يتحدّث',
+      stopSpeaking: 'إيقاف الصوت',
+      dismissCard: 'إغلاق',
+      cardDraft: 'مسودة',
+      cardQuestion: 'سؤال',
+      cardSummary: 'ملخّص'
+    },
     quickEntry: {
       enabledTitle: 'الإدخال السريع',
       enabledDesc: 'استدعِ محرّرا صغيرا من أي مكان باختصار عام وأرسل طلبا دون فتح Hermes.',

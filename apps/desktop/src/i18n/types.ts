@@ -1156,6 +1156,16 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       settingsFailed: string
       retry: string
     }
+    hudVoice: {
+      listening: string
+      thinking: string
+      speaking: string
+      stopSpeaking: string
+      dismissCard: string
+      cardDraft: string
+      cardQuestion: string
+      cardSummary: string
+    }
     quickEntry: {
       enabledTitle: string
       enabledDesc: string

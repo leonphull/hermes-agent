@@ -1359,6 +1359,16 @@ export const en: Translations = {
       settingsFailed: 'Could not read or save Point and Chat settings.',
       retry: 'Retry'
     },
+    hudVoice: {
+      listening: 'Listening',
+      thinking: 'Thinking',
+      speaking: 'Speaking',
+      stopSpeaking: 'Stop speaking',
+      dismissCard: 'Dismiss',
+      cardDraft: 'Draft',
+      cardQuestion: 'Question',
+      cardSummary: 'Summary'
+    },
     quickEntry: {
       enabledTitle: 'Quick Entry',
       enabledDesc:

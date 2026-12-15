@@ -1490,6 +1490,16 @@ export const zhOverrides = {
       settingsFailed: '无法读取或保存“指向并对话”的设置。',
       retry: '重试'
     },
+    hudVoice: {
+      listening: '正在聆听',
+      thinking: '正在思考',
+      speaking: '正在朗读',
+      stopSpeaking: '停止朗读',
+      dismissCard: '关闭',
+      cardDraft: '草稿',
+      cardQuestion: '问题',
+      cardSummary: '摘要'
+    },
     quickEntry: {
       enabledTitle: '快速输入',
       enabledDesc: '用全局快捷键在任何地方唤出一个小输入框，无需打开 Hermes 即可发送提示。',

@@ -47,6 +47,18 @@ import {
   useSpokenReply
 } from './voice-conversation-speech'
 
+function useConversationOwner() {
+  // Long-lived turn closures read the session scope, never an ambient profile.
+  const { connectionId, profile } = useComposerScope()
+  const ownerRef = useRef({ connectionId, profile })
+  ownerRef.current = { connectionId, profile }
+  return ownerRef
+}
+
+function ackSpeechDisabled(externalSpeech: boolean, conversation: Conversation | null): boolean {
+  return externalSpeech || conversation?.speaks === false
+}
+
 export type ConversationStatus = 'idle' | 'listening' | 'transcribing' | 'thinking' | 'speaking'
 
 interface VoiceConversationOptions {
@@ -57,6 +69,10 @@ interface VoiceConversationOptions {
   busy: boolean
   enabled: boolean
   onFatalError?: () => void
+  /** Speech onset cancels an external HUD sentence stream before STT completes. */
+  onUserSpeech?: () => void
+  /** Another surface owns reply audio; do not start a competing acknowledgement. */
+  externalSpeech?: boolean
   /** Interrupt the in-flight agent turn (the same seam as the Stop button).
    *  Fired when the user speaks while the model is still generating. */
   onInterrupt?: () => Promise<void> | void
@@ -237,6 +253,8 @@ export function useVoiceConversation({
   busy,
   enabled,
   onFatalError,
+  onUserSpeech,
+  externalSpeech = false,
   onInterrupt,
   onStopWord,
   onAside,
@@ -268,12 +286,7 @@ export function useVoiceConversation({
   // A bare stop phrase was heard: the next take decides between ending the
   // chat (nothing more said) and handling what followed.
   const stopPendingRef = useRef(false)
-  // The scope's session owner (a Bot's own connection + profile) picks the TTS
-  // voice; a ref keeps the long-lived turn closures below reading the current
-  // value.
-  const { connectionId: ownerConnectionId, profile: ownerProfile } = useComposerScope()
-  const ownerRef = useRef({ connectionId: ownerConnectionId, profile: ownerProfile })
-  ownerRef.current = { connectionId: ownerConnectionId, profile: ownerProfile }
+  const ownerRef = useConversationOwner()
   const [status, setStatus] = useState<ConversationStatus>('idle')
   const [muted, setMuted] = useState(false)
   const turnTimeoutRef = useRef<number | null>(null)
@@ -646,7 +659,7 @@ export function useVoiceConversation({
           if (live()) {
             setStatus('thinking')
             // A call that cannot speak never speaks, not even the ack.
-            ackGate.arm(conversationRef.current?.speaks === false)
+            ackGate.arm(ackSpeechDisabled(externalSpeech, conversationRef.current))
           }
         } catch (error) {
           if (!live()) {
@@ -677,6 +690,7 @@ export function useVoiceConversation({
       answerAskedPrompt,
       consumePendingResponse,
       consumeStopPhrase,
+      externalSpeech,
       handle,
       meterGaveUp,
       onSubmit,
@@ -749,7 +763,10 @@ export function useVoiceConversation({
         silenceLevel: 0.075,
         silenceMs: take.holdMs,
         idleSilenceMs: stopPendingRef.current ? STOP_FOLLOW_UP_MS : IDLE_LISTEN_MS,
-        onSpeechStart: take.speechStarted,
+        onSpeechStart: () => {
+          onUserSpeech?.()
+          take?.speechStarted()
+        },
         onPcm: take.pushPcm,
         onError: error => {
           notifyError(error, voiceCopy.microphoneFailed)
@@ -806,7 +823,7 @@ export function useVoiceConversation({
       setStatus('idle')
       onFatalError?.()
     }
-  }, [handle, handleTurn, listener, onFatalError, pauseWakeBeforeFirstOpen, voiceCopy])
+  }, [handle, handleTurn, listener, onFatalError, onUserSpeech, pauseWakeBeforeFirstOpen, voiceCopy])
 
   const settleAfterSpeech = useCallback(
     (barged: boolean, stoppedDuringSetup = false) => {
@@ -1033,7 +1050,7 @@ export function useVoiceConversation({
         if (live()) {
           setStatus('thinking')
           // A call that cannot speak never speaks, not even the ack.
-          ackGate.arm(conversationRef.current?.speaks === false)
+          ackGate.arm(ackSpeechDisabled(externalSpeech, conversationRef.current))
         }
       } catch (error) {
         if (live()) {
@@ -1053,6 +1070,7 @@ export function useVoiceConversation({
       answerAskedPrompt,
       consumePendingResponse,
       consumeStopPhrase,
+      externalSpeech,
       focusInput,
       holdForAside,
       onTranscribeAudio,
@@ -1100,6 +1118,7 @@ export function useVoiceConversation({
       // The mic heard the user over the reply: mute it now, ahead of the barge-in confirming.
       silencePlayback: silenced => silenceVoicePlayback(silenced),
       onSpeech: duringPlayback => {
+        onUserSpeech?.()
         // Snapshot what the capture can hold before playback is cut: the text
         // audible within the recorder's pre-roll, which spans a gap between
         // sentences. Queued or failed text never played, so it is not echo.
@@ -1143,7 +1162,7 @@ export function useVoiceConversation({
         void submitCapturedUtterance(audio, take)
       }
     })
-  }, [ackGate, listener, pendingResponse, submitCapturedUtterance])
+  }, [ackGate, listener, onUserSpeech, pendingResponse, submitCapturedUtterance])
 
   // `voice.barge_in` flipping off MID-TURN disarms the live monitor too: the
   // gate above only covers creation, so a config refresh that says barge-in is
@@ -1331,7 +1350,7 @@ export function useVoiceConversation({
 
       poll()
     },
-    [ensureBargeMonitor, pendingResponse, settleAfterSpeech, timing, voiceCopy.playbackFailed]
+    [ensureBargeMonitor, ownerRef, pendingResponse, settleAfterSpeech, timing, voiceCopy.playbackFailed]
   )
 
   /**
@@ -1441,7 +1460,7 @@ export function useVoiceConversation({
         settleAfterSpeech(bargedRef.current)
       })()
     },
-    [ackGate, awaitFallbackSpeech, ensureBargeMonitor, feedSpeechSession, settleAfterSpeech, timing]
+    [ackGate, awaitFallbackSpeech, ensureBargeMonitor, feedSpeechSession, ownerRef, settleAfterSpeech, timing]
   )
 
   const start = useCallback(async () => {
@@ -1480,6 +1499,7 @@ export function useVoiceConversation({
     listener,
     onFatalError,
     onTranscribeAudio,
+    ownerRef,
     startListening,
     voiceCopy.ackCode,
     voiceCopy.ackDefault,
@@ -1640,7 +1660,7 @@ export function useVoiceConversation({
     }, VOICE_PROMPT_POLL_MS)
 
     return () => window.clearInterval(timer)
-  }, [ackGate, enabled, muted])
+  }, [ackGate, enabled, muted, ownerRef])
 
   // An aside's follow-up turn (OwedVoiceSpeech.aside) started after the loop settled: await it.
   // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)

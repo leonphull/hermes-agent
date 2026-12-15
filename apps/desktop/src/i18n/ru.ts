@@ -1172,6 +1172,16 @@ export const ruOverrides = {
       settingsFailed: 'Не удалось прочитать или сохранить настройки функции «Указать и обсудить».',
       retry: 'Повторить'
     },
+    hudVoice: {
+      listening: 'Слушает',
+      thinking: 'Думает',
+      speaking: 'Говорит',
+      stopSpeaking: 'Остановить речь',
+      dismissCard: 'Закрыть',
+      cardDraft: 'Черновик',
+      cardQuestion: 'Вопрос',
+      cardSummary: 'Сводка'
+    },
     quickEntry: {
       enabledTitle: 'Быстрый ввод',
       enabledDesc:

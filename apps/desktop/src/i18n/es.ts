@@ -1784,6 +1784,16 @@ export const esOverrides = {
       settingsFailed: 'No se pudieron leer o guardar los ajustes de Señalar y chatear.',
       retry: 'Reintentar'
     },
+    hudVoice: {
+      listening: 'Escuchando',
+      thinking: 'Pensando',
+      speaking: 'Hablando',
+      stopSpeaking: 'Detener voz',
+      dismissCard: 'Cerrar',
+      cardDraft: 'Borrador',
+      cardQuestion: 'Pregunta',
+      cardSummary: 'Resumen'
+    },
     quickEntry: {
       enabledTitle: 'Entrada rápida',
       enabledDesc:

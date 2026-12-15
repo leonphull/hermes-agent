@@ -1194,6 +1194,16 @@ export const jaOverrides = {
       settingsFailed: 'ポイント＆チャットの設定を読み込み、または保存できませんでした。',
       retry: '再試行'
     },
+    hudVoice: {
+      listening: '聞き取り中',
+      thinking: '考え中',
+      speaking: '読み上げ中',
+      stopSpeaking: '読み上げを停止',
+      dismissCard: '閉じる',
+      cardDraft: '下書き',
+      cardQuestion: '質問',
+      cardSummary: '要約'
+    },
     quickEntry: {
       enabledTitle: 'クイック入力',
       enabledDesc:

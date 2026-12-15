@@ -3,6 +3,8 @@ import { computed } from 'nanostores'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
+import { useHudCapturePhase, useHudVoicePipeline } from '@/app/hud/use-hud-voice-pipeline'
+import type { HudVoiceSteerDecision, TranscriptEvent } from '@/app/hud/voice-steer'
 import { useI18n } from '@/i18n'
 import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
 import { triggerHaptic } from '@/lib/haptics'
@@ -60,7 +62,29 @@ import { chatLiveHistory } from './use-voice-live-prewarm'
 import { useVoiceRecorder } from './use-voice-recorder'
 import { useVoiceSpokenLineBinding } from './use-voice-spoken-line-binding'
 
+function usePendingVoiceReply() {
+  const { $messages } = useComposerScope()
+  // Wake the voice loop once when a pending reply first becomes speakable,
+  // without re-rendering the composer for every streamed token. The live
+  // speech feeder still reads $messages.get() every 150 ms for later deltas.
+  const $pendingVoiceReplyId = useMemo(
+    () =>
+      computed($messages, messages => {
+        const last = messages.findLast(message => message.role === 'assistant' && !message.hidden)
+
+        // Runs on every streamed flush: test the parts in place instead of
+        // joining the whole reply into a string just to check it is non-blank.
+        return last?.pending && last.parts.some(part => part.type === 'text' && /\S/.test(part.text)) ? last.id : null
+      }),
+    [$messages]
+  )
+
+  useStore($pendingVoiceReplyId)
+}
+
 interface UseComposerVoiceArgs {
+  hudMode?: boolean
+  dispatchHudTranscript?: (event: TranscriptEvent) => Promise<HudVoiceSteerDecision>
   busy: boolean
   clearDraft: () => void
   disabled: boolean
@@ -97,6 +121,8 @@ interface UseComposerVoiceArgs {
  * so it lifts cleanly out of ChatBar.
  */
 export function useComposerVoice({
+  hudMode = false,
+  dispatchHudTranscript,
   busy,
   clearDraft,
   disabled,
@@ -124,23 +150,13 @@ export function useComposerVoice({
     onStartVoiceChat
   )
 
-  // Wake the voice loop once when a pending reply first becomes speakable,
-  // without re-rendering the composer for every streamed token. The live
-  // speech feeder still reads $messages.get() every 150 ms for later deltas.
-  const $pendingVoiceReplyId = useMemo(
-    () =>
-      computed($messages, messages => {
-        const last = messages.findLast(message => message.role === 'assistant' && !message.hidden)
-
-        // Runs on every streamed flush: test the parts in place instead of
-        // joining the whole reply into a string just to check it is non-blank.
-        return last?.pending && last.parts.some(part => part.type === 'text' && /\S/.test(part.text)) ? last.id : null
-      }),
-    [$messages]
-  )
-
-  useStore($pendingVoiceReplyId)
+  usePendingVoiceReply()
   const [voiceConversationActive, setVoiceConversationActive] = useState(false)
+  const hud = useHudVoicePipeline({
+    enabled: hudMode, sessionId, callActive: voiceConversationActive,
+    dispatch: dispatchHudTranscript, onTranscribeAudio,
+    failureLabel: t.assistant.thread.readAloudFailed
+  })
   useEffect(() => (voiceConversationActive ? retainVoiceStreamPaint() : undefined), [voiceConversationActive])
   // Engine selection is latched at conversation START (a Settings change
   // applies to the next conversation, never mid-call).
@@ -179,7 +195,7 @@ export function useComposerVoice({
     focusInput,
     onTranscript: insertText,
     onTranscriptAndSend,
-    onTranscribeAudio
+    onTranscribeAudio: hud.transcribe
   })
 
   const surfaceId = useComposerSurfaceId()
@@ -254,6 +270,10 @@ export function useComposerVoice({
   }
 
   const submitVoiceTurn = async (text: string, voiceAside?: VoiceAside) => {
+    if (hudMode) {
+      await hud.pipeline.pushTranscript({ text, isFinal: true, source: 'whisper-clip' })
+      return
+    }
     if (busyRef.current) {
       return
     }
@@ -346,9 +366,9 @@ export function useComposerVoice({
   const activateConversation = useCallback(() => {
     const status = $voiceLiveStatus.get()
     const mode = selectedVoiceChatMode(status)
-    const liveMode = liveEngineToStart(status)
+    const liveMode = hudMode ? null : liveEngineToStart(status)
 
-    if (isLiveEngineMode(mode)) {
+    if (!hudMode && isLiveEngineMode(mode)) {
       const provider = engineStatusFor(status, mode)
       const signIn = LIVE_ENGINE_SIGN_IN[mode]
 
@@ -371,7 +391,7 @@ export function useComposerVoice({
     setActiveLiveMode(liveMode)
     setVoiceConversationActive(true)
     recordFeatureUse('voice_conversation')
-  }, [t])
+  }, [hudMode, t])
 
   const callAgain = useCallback(() => {
     if (!callAgainBlockedRef.current) {
@@ -389,10 +409,17 @@ export function useComposerVoice({
     // Speaking over the model mid-generation interrupts the in-flight turn —
     // the same seam as the Stop button — so the interjection becomes the next
     // turn instead of waiting behind a reply the user already rejected.
-    onInterrupt,
+    onInterrupt: hudMode ? () => hud.pipeline.bargeIn('speech') : onInterrupt,
+    onUserSpeech: hudMode ? () => hud.pipeline.bargeIn('speech') : undefined,
+    externalSpeech: hudMode,
     // Words said while the turn runs join it as the user's own words, marked spoken: the backend frames
     // them for the model (it answers them briefly and keeps working).
-    onAside: onSteerHidden ? text => sendSpokenAside(() => onSteerHidden(text, spokenAside('chained'))) : undefined,
+    onAside: hudMode
+      ? async text => {
+          await hud.pipeline.pushTranscript({ text, isFinal: true, source: 'stt-stream' })
+          return true
+        }
+      : onSteerHidden ? text => sendSpokenAside(() => onSteerHidden(text, spokenAside('chained'))) : undefined,
     voicePrompts,
     // A spoken stop command ("stop", "never mind", "goodbye", …) ends the
     // hands-free conversation. Flipping the flag is the authoritative off
@@ -404,8 +431,8 @@ export function useComposerVoice({
     // marked spoken; the backend's chained note tells that turn to give the unheard answer again).
     onSubmit: (text, followsUnheardAnswer) =>
       submitVoiceTurn(text, followsUnheardAnswer ? spokenAside('chained') : undefined),
-    onTranscribeAudio,
-    pendingResponse: pendingTurnResponse,
+    onTranscribeAudio: hud.transcribe,
+    pendingResponse: hudMode ? () => null : pendingTurnResponse,
     // Before the conversation opens the mic, wait for any in-flight wake.pause
     // to finish releasing the capture device (see wakePauseBarrierRef).
     beforeMicOpen: () => wakePauseBarrierRef.current ?? undefined
@@ -766,14 +793,17 @@ export function useComposerVoice({
   }, [t])
 
   useAutoSpeakReplies({
-    conversationActive: voiceConversationActive,
+    conversationActive: hudMode || voiceConversationActive,
     failureLabel: t.assistant.thread.readAloudFailed,
     markSpoken: consumePendingResponse,
     pendingReply: pendingResponse,
     sessionId
   })
 
+  const hudVoicePhase = useHudCapturePhase(hudMode, hud.pipeline, hud.phase, voiceConversationActive, conversation.status, voiceStatus)
   return {
+    hudPipeline: hud.pipeline,
+    hudVoicePhase,
     cancelDictation,
     conversation,
     dictate,

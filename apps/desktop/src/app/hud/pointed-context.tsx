@@ -16,6 +16,9 @@ import {
 import type { ComposerTarget } from '../chat/composer/focus'
 import type { ChatBarProps } from '../chat/composer/types'
 
+import type { HudDisplayCard, HudVoicePhase } from './fast-voice-pipeline'
+import { HudVoiceIndicator } from './voice-indicator'
+
 const HudControls = createContext<{
   pinned: boolean
   togglePin: () => void
@@ -153,10 +156,18 @@ export function usePointedComposer({
 
 export function HudComposerChrome({
   hudMode,
-  pointed
+  onDismissVoiceCard,
+  onStopVoice,
+  pointed,
+  voiceCard,
+  voicePhase = 'idle'
 }: {
   hudMode: boolean
+  onDismissVoiceCard?: () => void
+  onStopVoice?: () => void
   pointed: ReturnType<typeof usePointedComposer>
+  voiceCard?: HudDisplayCard | null
+  voicePhase?: HudVoicePhase
 }) {
   const hud = useContext(HudControls)
   const { t } = useI18n()
@@ -182,21 +193,29 @@ export function HudComposerChrome({
 
   return (
     <div className="flex min-w-0 flex-col gap-1" data-hud-composer-chrome>
-      <div className="flex items-center justify-end gap-1">
-        <Button
-          aria-label={copy.pin}
-          aria-pressed={hud.pinned}
-          onClick={hud.togglePin}
-          size="icon-sm"
-          title={copy.pin}
-          type="button"
-          variant={hud.pinned ? 'secondary' : 'ghost'}
-        >
-          <IconPin aria-hidden />
-        </Button>
-        <Button onClick={hud.openInChat} size="sm" type="button" variant="secondary">
-          <IconExternalLink aria-hidden /> {copy.openInChat}
-        </Button>
+      <div className="flex items-center justify-between gap-1">
+        <HudVoiceIndicator
+          displayCard={voiceCard}
+          onDismissCard={onDismissVoiceCard}
+          onStop={onStopVoice}
+          phase={voicePhase}
+        />
+        <div className="ml-auto flex items-center justify-end gap-1">
+          <Button
+            aria-label={copy.pin}
+            aria-pressed={hud.pinned}
+            onClick={hud.togglePin}
+            size="icon-sm"
+            title={copy.pin}
+            type="button"
+            variant={hud.pinned ? 'secondary' : 'ghost'}
+          >
+            <IconPin aria-hidden />
+          </Button>
+          <Button onClick={hud.openInChat} size="sm" type="button" variant="secondary">
+            <IconExternalLink aria-hidden /> {copy.openInChat}
+          </Button>
+        </div>
       </div>
       {pick && (
         <div className="min-w-0 rounded-md bg-muted px-2 py-1 text-xs" data-pointed-context>

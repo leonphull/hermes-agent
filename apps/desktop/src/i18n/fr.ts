@@ -1789,6 +1789,16 @@ export const frOverrides = {
       settingsFailed: 'Impossible de lire ou d’enregistrer les réglages de Pointer et discuter.',
       retry: 'Réessayer'
     },
+    hudVoice: {
+      listening: 'Écoute',
+      thinking: 'Réflexion',
+      speaking: 'Parle',
+      stopSpeaking: 'Arrêter la voix',
+      dismissCard: 'Fermer',
+      cardDraft: 'Brouillon',
+      cardQuestion: 'Question',
+      cardSummary: 'Résumé'
+    },
     quickEntry: {
       enabledTitle: 'Saisie rapide',
       enabledDesc:
