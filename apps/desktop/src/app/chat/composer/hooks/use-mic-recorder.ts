@@ -14,6 +14,10 @@ export interface MicRecorderOptions {
   onError?: (error: Error) => void
   onSilence?: () => void
   adaptiveSilence?: boolean
+  /** Continuous ms above threshold required before speech starts (filters short keyboard clacks). */
+  minSpeechOnsetMs?: number
+  /** Temporarily suppresses speech onset while the user is actively typing. */
+  isSpeechSuppressed?: () => boolean
   /** The level meter died (AudioContext device/renderer error). Recording
    *  goes on, but silence detection and `heardSpeech` are blind from here. */
   onMeterFailure?: () => void
@@ -80,6 +84,21 @@ function adaptiveSpeechGate() {
     return heardSpeech && noiseFloor > 0
       ? Math.max(threshold * 0.85, Math.min(0.25, threshold * 1.35, noiseFloor * 1.5))
       : threshold
+  }
+}
+
+function createSpeechOnsetGate(minOnsetMs = 0, isSuppressed?: () => boolean) {
+  let onsetStartedAt: number | null = null
+  return (active: boolean, now: number, alreadyHeard: boolean): 'hold' | 'ready' | 'silent' => {
+    if (alreadyHeard) {
+      return active ? 'ready' : 'silent'
+    }
+    if (!active || isSuppressed?.() === true) {
+      onsetStartedAt = null
+      return 'silent'
+    }
+    onsetStartedAt ??= now
+    return minOnsetMs > 0 && now - onsetStartedAt < minOnsetMs ? 'hold' : 'ready'
   }
 }
 
@@ -307,6 +326,7 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
    *  replaced meter; `meterStartedAt` anchors the idle (no speech) timer. */
   const levelHandler = (options: MicRecorderOptions, isLive: () => boolean, meterStartedAt: () => number) => {
     const gate = options.adaptiveSilence ? adaptiveSpeechGate() : null
+    const onset = createSpeechOnsetGate(options.minSpeechOnsetMs, options.isSpeechSuppressed)
     return (normalized: number, now: number, isCurrent: boolean) => {
       if (!isLive()) {
         return
@@ -327,7 +347,11 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
 
       if (speechThreshold > 0 && options.onSilence && !silenceTriggeredRef.current) {
         const threshold = gate?.(normalized, speechThreshold, heardSpeechRef.current) ?? speechThreshold
-        if (normalized >= threshold) {
+        const state = onset(normalized >= threshold, now, heardSpeechRef.current)
+        if (state === 'hold') {
+          return
+        }
+        if (state === 'ready') {
           if (!heardSpeechRef.current) {
             heardSpeechRef.current = true
             options.onSpeechStart?.()
@@ -338,7 +362,6 @@ export function useMicRecorder(copy: MicRecorderErrorCopy): {
 
           return
         }
-
         silenceStartedAtRef.current ??= now
         const speechHold = typeof options.silenceMs === 'function' ? options.silenceMs() : options.silenceMs
         const silenceMs = (heardSpeechRef.current ? speechHold : options.idleSilenceMs) ?? 0

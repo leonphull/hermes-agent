@@ -793,6 +793,8 @@ export function useVoiceConversation({
       // desktop's tuned 1.25 s.
       await handle.start({
         adaptiveSilence: true,
+        isSpeechSuppressed: handsFree?.isTypingSuppressed,
+        minSpeechOnsetMs: handsFree ? 150 : 0,
         mic,
         silenceLevel: () => 0.075 * (handsFree?.speechThresholdMultiplier?.() ?? 1),
         silenceMs: take.holdMs,
@@ -1649,7 +1651,7 @@ export function useVoiceConversation({
   // They wait for the acknowledgement's decision and never follow a spoken one:
   // "Checking that now." then blips would be two fillers for one wait.
   useEffect(() => {
-    if (!enabled || muted || (status !== 'thinking' && status !== 'speaking')) {
+    if (!enabled || muted || Boolean(handsFree) || (status !== 'thinking' && status !== 'speaking')) {
       stopThinkingSound()
 
       return undefined
@@ -1670,7 +1672,7 @@ export function useVoiceConversation({
       unsubscribePhase()
       stopThinkingSound()
     }
-  }, [$ackPhase, enabled, muted, status])
+  }, [$ackPhase, enabled, handsFree, muted, status])
 
   // A card the turn is blocked on is asked out loud once, between other speech.
   // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- records which card was asked (a key), not an atom mirror

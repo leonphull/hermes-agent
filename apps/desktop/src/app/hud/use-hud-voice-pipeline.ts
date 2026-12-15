@@ -1,3 +1,5 @@
+let orbitTypingSuppressedUntil = 0
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { translateNow } from '@/i18n'
@@ -119,12 +121,23 @@ export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive
       return
     }
 
+    const markTyping = () => {
+      orbitTypingSuppressedUntil = performance.now() + 500
+    }
     const onInput = (event: Event) => {
-      if (isOrbitComposerInput(event.target) && orbitSpeaksReplies(callActive)) {
-        $orbitSpeechPaused.set(true)
+      if (isOrbitComposerInput(event.target)) {
+        markTyping()
+        if (orbitSpeaksReplies(callActive)) {
+          $orbitSpeechPaused.set(true)
+        }
       }
     }
-    const onKey = (event: KeyboardEvent) => { pipeline.handleKeyDown(event) }
+    const onKey = (event: KeyboardEvent) => {
+      if (isOrbitComposerInput(event.target) && event.key !== 'Escape') {
+        markTyping()
+      }
+      pipeline.handleKeyDown(event)
+    }
     window.addEventListener('input', onInput)
     window.addEventListener('keydown', onKey)
     let activeSince: number
@@ -213,6 +226,7 @@ export function useHudVoicePipeline({ enabled, agentNames, sessionId, callActive
     : onTranscribeAudio
   const handsFree = useMemo<HandsFreeVoiceIngress | undefined>(() => enabled ? {
     admitFinal,
+    isTypingSuppressed: () => performance.now() < orbitTypingSuppressedUntil,
     onIgnoredAmbient: () => {
       if (latest.current.openPanel === false) {
         showIgnoredOrbitSpeech()

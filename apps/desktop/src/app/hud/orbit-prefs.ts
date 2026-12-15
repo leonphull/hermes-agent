@@ -57,10 +57,11 @@ export function orbitMicThresholdMultiplier(sensitivity: OrbitMicSensitivity): n
 export const $orbitSpeechPaused = atom(false)
 export const $orbitClearCards = atom(0)
 
-export function orbitSpeaksReplies(callActive: boolean): boolean {
+export function orbitSpeaksReplies(_callActive: boolean): boolean {
   const mode = $orbitReplyMode.get()
+  // Text-first by default in Orbit (faster, Skydive-style); speak only when explicitly enabled.
   return (
     !$orbitSpeechPaused.get() &&
-    (mode === 'speech-and-text' || (mode === null && (callActive || $autoSpeakReplies.get())))
+    (mode === 'speech-and-text' || (mode === null && $autoSpeakReplies.get()))
   )
 }

@@ -214,6 +214,7 @@ export interface HandsFreeVoiceIngress {
   onIgnoredAmbient?: () => void
   runLocalCommand: (originalText: string) => boolean | Promise<boolean>
   silencePauseMs: () => number
+  isTypingSuppressed?: () => boolean
   speechThresholdMultiplier?: () => number
   speaks: () => boolean
 }

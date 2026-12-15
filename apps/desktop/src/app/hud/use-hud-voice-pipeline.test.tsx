@@ -50,6 +50,7 @@ describe('HUD production voice lifecycle seam', () => {
       expect(options.source).toBe('voice-conversation')
       return new Promise<void>(() => {})
     })
+    $orbitReplyMode.set('speech-and-text')
     const { result, unmount } = mount()
     act(() => messages.set([reply('a', 'First sentence is ready to speak now. More')]))
     expect(mocks.speak).toHaveBeenCalledOnce()
@@ -67,6 +68,7 @@ describe('HUD production voice lifecycle seam', () => {
   })
 
   it('handles typing/Escape and disables output outside HUD or without voice output', async () => {
+    $orbitReplyMode.set('speech-and-text')
     const { result } = mount()
     act(() => messages.set([reply('a', 'A sentence long enough for playback to begin. ')]))
     fireEvent.input(window.document.body)
@@ -88,7 +90,8 @@ describe('HUD production voice lifecycle seam', () => {
     expect(result.current.phase).toBe('idle')
     cleanup()
     mocks.speak.mockClear()
-    mount(true, false)
+    $orbitReplyMode.set(null)
+    mount(true, true)
     act(() => messages.set([reply('c', 'Output is disabled so this sentence must remain silent. ')]))
     expect(mocks.speak).not.toHaveBeenCalled()
     cleanup()
