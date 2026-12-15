@@ -3,10 +3,14 @@ import { atom } from 'nanostores'
 import type { ResolvedOwner } from '@/api/client'
 import { persistBoolean, readKey, storedBoolean } from '@/lib/storage'
 import { DEFAULT_ENDPOINT_MAX_MS, DEFAULT_ENDPOINT_MS } from '@/lib/voice-endpointing'
+import { isHudWindow } from '@/store/windows'
 
 // Desktop read-aloud is local; voice.auto_tts belongs to the messaging gateway.
 const AUTO_SPEAK_KEY = 'hermes.desktop.autoSpeakReplies'
-export const $autoSpeakReplies = atom<boolean>(storedBoolean(AUTO_SPEAK_KEY, false))
+// The floating window owns an explicit, per-opening opt-in. Never inherit or
+// publish another window's read-aloud preference.
+const hud = isHudWindow()
+export const $autoSpeakReplies = atom<boolean>(!hud && storedBoolean(AUTO_SPEAK_KEY, false))
 // Best-effort persistence must not give config refresh authority again.
 let autoSpeakChosen = readKey(AUTO_SPEAK_KEY) !== null
 
@@ -15,7 +19,7 @@ let autoSpeakChosen = readKey(AUTO_SPEAK_KEY) !== null
  *  a fresh browser's migrated value must not replace one the user chose in
  *  native Desktop in the machine's shared preferences (#145213). */
 export function applyAutoSpeakFromConfig(config: { voice?: { auto_tts?: unknown } | null } | null | undefined) {
-  if (config != null && !autoSpeakChosen) {
+  if (!hud && config != null && !autoSpeakChosen) {
     storeAutoSpeak(Boolean(config.voice?.auto_tts), true)
   }
 }
@@ -29,7 +33,7 @@ function storeAutoSpeak(enabled: boolean, provisional: boolean) {
 // Follow the toggle in every open window. The preference sync announces another
 // window's change with a `storage` event; without this, turning read-aloud off
 // in one window left every other window still speaking.
-if (typeof window !== 'undefined') {
+if (!hud && typeof window !== 'undefined') {
   window.addEventListener('storage', event => {
     if (event.key === AUTO_SPEAK_KEY) {
       autoSpeakChosen = event.newValue !== null
@@ -238,5 +242,9 @@ export function applyThinkingSoundFromConfig(
 
 /** Persist even an unchanged value, so migrating false is also one-time. */
 export async function setAutoSpeakReplies(enabled: boolean): Promise<void> {
+  if (hud) {
+    $autoSpeakReplies.set(enabled)
+    return
+  }
   storeAutoSpeak(enabled, false)
 }

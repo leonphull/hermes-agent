@@ -938,3 +938,26 @@ describe('blocking-input guard for interrupted sessions', () => {
     expect(request.fail).not.toHaveBeenCalled()
   })
 })
+
+it('routes only the foreground tour card to the native annotation bridge', async () => {
+  const show = vi.fn(async () => ({ ok: true }))
+  const desktop = window.hermesDesktop
+  const card = { type: 'card', title: 'Title', body: 'Body', x: -2, y: 42 }
+  const params = { action: 'card', steps: [card], session_id: 'a', surface: 'app' }
+  try {
+    Object.assign(window, { hermesDesktop: { annotations: { show } } })
+    deliver('tour', params, 'b')
+    deliver('tour', params, 'a', true)
+    $toursEnabled.set(false)
+    deliver('tour', params, 'a')
+    $toursEnabled.set(true)
+    deliver('tour', { ...params, steps: [{ ...card, type: 'cursor' }] }, 'a')
+    expect(show).not.toHaveBeenCalled()
+    const { respond } = deliver('tour', params, 'a')
+    await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
+    expect(show).toHaveBeenCalledExactlyOnceWith({ items: [card] })
+    expect(JSON.parse(respond.mock.calls[0][0].value)).toMatchObject({ success: true })
+  } finally {
+    Object.assign(window, { hermesDesktop: desktop })
+  }
+})

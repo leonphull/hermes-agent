@@ -5,7 +5,7 @@ import { $activeGatewayProfile } from '@/store/profile'
 import { $sessions } from '@/store/session'
 import type { SessionInfo } from '@/types/hermes'
 
-import { $hudActive, $hudSession, openHud } from './hud'
+import { $hudActive, $hudSession, openHud, toggleHudShortcut } from './hud'
 
 const desktopWindow = window as unknown as { hermesDesktop?: Window['hermesDesktop'] }
 const initialHermesDesktop = desktopWindow.hermesDesktop
@@ -73,4 +73,23 @@ describe('openHud profile targeting (#82285)', () => {
 
     expect(open).toHaveBeenCalledWith({ sessionId: 'unknown-session', profile: 'work' })
   })
+})
+
+it('summons the active notch without closing the call or retargeting its session', () => {
+  const close = vi.fn()
+  Object.assign(window.hermesDesktop!.hud!, { close, setTucked: vi.fn() })
+  $hudActive.set(true)
+  $hudSession.set('calling')
+  toggleHudShortcut('other')
+  expect(open).toHaveBeenCalledExactlyOnceWith()
+  expect(close).not.toHaveBeenCalled()
+  expect($hudSession.get()).toBe('calling')
+})
+
+it('keeps the existing shortcut close action outside notch mode', () => {
+  const close = vi.fn()
+  Object.assign(window.hermesDesktop!.hud!, { close })
+  $hudActive.set(true)
+  toggleHudShortcut()
+  expect(close).toHaveBeenCalledOnce()
 })

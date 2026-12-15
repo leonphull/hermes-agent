@@ -36,6 +36,7 @@ export function hudIgnoresMouse(
   const overSomething = hit !== null && !hit.contains(root)
 
   const composerFocused =
+    !root.hasAttribute('data-native-notch') &&
     windowFocused &&
     active !== null &&
     root.contains(active) &&
@@ -79,12 +80,14 @@ export function hudIgnoresMouse(
  * as no-drag) and the compositor moves the window natively. That is also
  * the only move that works on Wayland, where `setBounds` position is a no-op.
  */
-export function useHudClickThrough(rootRef: RefObject<HTMLElement | null>): void {
+export function useHudClickThrough(rootRef: RefObject<HTMLElement | null>, nativeHandle = false): void {
   useEffect(() => {
     const root = rootRef.current
     const setIgnoreMouse = window.hermesDesktop?.hud?.setIgnoreMouse
 
-    if (!root || !setIgnoreMouse) {
+    // The entire collapsed native window is the wake target. Restart the
+    // hit test on expansion so a stale pre-tuck decision cannot strand it.
+    if (!root || !setIgnoreMouse || nativeHandle) {
       return
     }
 
@@ -155,5 +158,5 @@ export function useHudClickThrough(rootRef: RefObject<HTMLElement | null>): void
       document.removeEventListener('focusin', apply)
       document.removeEventListener('focusout', apply)
     }
-  }, [rootRef])
+  }, [nativeHandle, rootRef])
 }

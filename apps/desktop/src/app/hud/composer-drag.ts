@@ -75,7 +75,7 @@ function armGrab(state: PressState, workspaceTransfer: boolean): void {
  * HUD-only: press and hold the composer, then drag to move the window. On X11,
  * Ctrl+primary-button is an immediate grab that also works over selected text.
  *
- * The way to move the HUD on macOS/Windows. An `-webkit-app-region: drag`
+ * Only a freely positioned HUD can move. An `-webkit-app-region: drag`
  * handle is the obvious alternative and cannot work THERE: the window manager
  * takes a drag region's mouse input whole, which starves `useHudClickThrough`
  * of the moves it decides solidity from, so the window is already transparent
@@ -95,9 +95,10 @@ function armGrab(state: PressState, workspaceTransfer: boolean): void {
  * not end the grab, or the bar sticks on the first monitor.
  */
 export function useHudComposerDrag(
-  enabled: boolean,
+  requested: boolean,
   { controlDrag = false, workspaceTransfer = false }: HudComposerDragOptions = {}
 ) {
+  const enabled = requested && !window.hermesDesktop?.hud?.setTucked
   const [grabbing, setGrabbing] = useState(false)
   const stateRef = useRef<PressState | null>(null)
   const timerRef = useRef<number | null>(null)

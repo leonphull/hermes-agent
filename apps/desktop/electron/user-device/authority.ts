@@ -32,6 +32,7 @@ import {
 import {
   type CuaPoint,
   type CuaSafetyAction,
+  extractCuaPointerTarget,
   isCuaCaptureCommand,
   isCuaDriverCommand,
   isCuaInputCommand,
@@ -325,7 +326,7 @@ export class UserDeviceAuthority {
       this.deps.onCuaActivity?.()
     }
     if (pointerAction) {
-      this.deps.onCuaPointer?.(null)
+      this.deps.onCuaPointer?.(extractCuaPointerTarget(params.command))
     }
 
     const running = this.deps.run({

@@ -1,26 +1,28 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 
-import { app, type BrowserWindow, globalShortcut, ipcMain, screen, shell } from 'electron'
+import { app, type BrowserWindow, globalShortcut, ipcMain, shell } from 'electron'
 
 import { errorMessage } from './hardening'
-import { hudBoundsBelowPick } from './hud-geometry'
 import {
+  CURSOR_SPEED_MS,
   highlightOverlayBounds,
+  isCursorSpeed,
   POINT_AND_CHAT_EXTRA_HEIGHT,
+  type PointAndChatSettings,
   type PointedPick,
   quickEntryBoundsNearTarget,
   type QuickEntryPresentation,
   sanitizePointAndChatSettings
 } from './point-and-chat'
+import { createAnnotationOverlay } from './point-and-chat-annotation-overlay'
 import { PointAndChatInspector } from './point-and-chat-inspector'
 import { createPointAndChatOverlay } from './point-and-chat-overlay'
-import { createPointAndChatPicker } from './point-and-chat-pick-overlay'
+import { createPointAndChatPicker, extractMacWindowId } from './point-and-chat-pick-overlay'
 import {
   createQuickEntryShortcut,
   parseQuickEntryShortcut,
   QUICK_ENTRY_WINDOW_HEIGHT,
-  type QuickEntrySettings,
   quickEntryWindowBounds
 } from './quick-entry'
 
@@ -28,6 +30,8 @@ interface PointAndChatHostOptions {
   appRoot: string
   isMac: boolean
   dismissQuickEntry: () => void
+  getMainWindow: () => BrowserWindow | null
+  getHudWindow?: () => BrowserWindow | null
   getQuickEntryWindow: () => BrowserWindow | null
   getQuickEntryPresentation: () => QuickEntryPresentation | null
   openPointedHud: (pick: PointedPick, bounds: Electron.Rectangle) => void
@@ -39,14 +43,41 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
   const inspector = new PointAndChatInspector({ appPath: app.getAppPath() })
   let overlay: BrowserWindow | null = null
   let outline: Electron.Rectangle | null = null
+  let cursorSpeed = readSettings().cursorSpeed
+  let lastAgentCursor: { x: number; y: number } | null = null
+
+  const annotations = createAnnotationOverlay({
+    preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-annotation-preload.js'),
+    getCursorTransitionMs: () => CURSOR_SPEED_MS[cursorSpeed],
+    isAllowedSender: event =>
+      [options.getMainWindow(), options.getHudWindow?.()].some(win =>
+        Boolean(
+          win &&
+          !win.isDestroyed() &&
+          event.sender === win.webContents &&
+          event.senderFrame === win.webContents.mainFrame
+        )
+      )
+  })
+
+  const getExcludeWindowIds = (): number[] => {
+    const ids: number[] = [...annotations.getWindowIds()]
+    for (const win of [overlay, options.getHudWindow?.() ?? null, options.getQuickEntryWindow()]) {
+      if (win) {
+        const id = extractMacWindowId(win)
+        if (id !== null) {
+          ids.push(id)
+        }
+      }
+    }
+    return ids
+  }
 
   const picker = createPointAndChatPicker({
     inspector,
     preloadPath: path.join(options.appRoot, 'dist', 'point-and-chat-pick-preload.js'),
-    onPick(pick, bounds) {
-      const { workArea } = screen.getDisplayMatching(bounds)
-      options.openPointedHud(pick, hudBoundsBelowPick(bounds, workArea))
-    }
+    getExcludeWindowIds,
+    onPick: options.openPointedHud
   })
   const shortcut = createQuickEntryShortcut(globalShortcut, () => {
     options.dismissQuickEntry()
@@ -61,10 +92,10 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
     }
   }
 
-  function applySettings(settings: QuickEntrySettings) {
+  function applySettings(settings: PointAndChatSettings) {
     picker.cancel()
     const registration = shortcut.apply({ ...settings, enabled: options.isMac && settings.enabled })
-    return { ...registration, enabled: settings.enabled }
+    return { ...registration, ...settings }
   }
 
   function clearHighlight() {
@@ -77,20 +108,32 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
 
   function registerIpc() {
     ipcMain.handle('hermes:point-and-chat:settings:get', () => ({ ...shortcut.current(), ...readSettings() }))
-    ipcMain.handle('hermes:point-and-chat:settings:set', (_event, patch) => {
+    ipcMain.handle('hermes:point-and-chat:settings:set', (event, patch) => {
       const current = readSettings()
       const parsed = parseQuickEntryShortcut(patch?.shortcut ?? current.shortcut)
-      if (!parsed.ok) {
+      const speed = patch?.cursorSpeed
+      if (!parsed.ok || (speed !== undefined && !isCursorSpeed(speed))) {
         return { ...shortcut.current(), ...current, error: 'invalid' }
       }
 
-      const next = {
+      // Speed changes from the dock must come from the actual HUD main frame.
+      if (speed !== undefined) {
+        const hud = options.getHudWindow?.()
+        if (!hud || hud.isDestroyed() || event.sender !== hud.webContents || event.senderFrame !== hud.webContents.mainFrame) {
+          return { ...shortcut.current(), ...current, error: 'invalid' }
+        }
+      }
+      const next: PointAndChatSettings = {
+        cursorSpeed: speed ?? current.cursorSpeed,
         enabled: typeof patch?.enabled === 'boolean' ? patch.enabled : current.enabled,
         shortcut: parsed.accelerator
       }
       fs.mkdirSync(path.dirname(configPath), { recursive: true })
       fs.writeFileSync(configPath, JSON.stringify(next, null, 2), 'utf8')
-      return applySettings(next)
+      cursorSpeed = next.cursorSpeed
+      return next.enabled === current.enabled && next.shortcut === current.shortcut
+        ? { ...shortcut.current(), ...next }
+        : applySettings(next)
     })
 
     ipcMain.handle('hermes:point-and-chat:open-accessibility-settings', async () => {
@@ -115,14 +158,44 @@ export function createPointAndChatHost(options: PointAndChatHostOptions) {
       // Shrink the transparent hit area without moving the card's center.
       win.setBounds({ ...bounds, height, y: bounds.y + Math.floor((bounds.height - height) / 2) })
     })
+
+    annotations.registerIpc()
+  }
+
+  function emitAgentCursor(point: { x: number; y: number; clicking?: boolean } | null) {
+    if (!point) {
+      if (lastAgentCursor) {
+        lastAgentCursor = null
+        annotations.clear()
+      }
+      return
+    }
+    const fromX = lastAgentCursor?.x ?? point.x
+    const fromY = lastAgentCursor?.y ?? point.y
+    lastAgentCursor = { x: point.x, y: point.y }
+    annotations.show({
+      items: [
+        {
+          type: 'cursor',
+          x: point.x,
+          y: point.y,
+          fromX,
+          fromY,
+          clicking: point.clicking === true
+        }
+      ]
+    })
   }
 
   return {
+    annotations,
+    emitAgentCursor,
     cancelPicker: picker.cancel,
     clearHighlight,
     dispose() {
       shortcut.dispose()
       picker.cancel()
+      annotations.dispose()
     },
     placeQuickEntry(presentation: QuickEntryPresentation, workArea: Electron.Rectangle) {
       const base = quickEntryWindowBounds(workArea, Object.keys(presentation).length ? POINT_AND_CHAT_EXTRA_HEIGHT : 0)

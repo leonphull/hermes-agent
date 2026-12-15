@@ -234,7 +234,9 @@ function ComposerPrimaryAction({
 }: ComposerPrimaryActionProps) {
   const { t } = useI18n()
 
-  if (!redesigned && !busy && !hasComposerPayload) {
+  const hudMode = useStore($hudMode)
+
+  if (!hudMode && !redesigned && !busy && !hasComposerPayload) {
     return <StartVoiceButton disabled={disabled} label={t.composer.startVoice} onStart={onStartConversation} />
   }
 

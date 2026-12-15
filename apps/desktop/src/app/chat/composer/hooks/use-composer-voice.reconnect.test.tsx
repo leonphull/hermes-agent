@@ -47,7 +47,7 @@ vi.mock('@/i18n', () => ({
     t: {
       assistant: { thread: { readAloudFailed: '' } },
       notifications: { voice: { liveUnavailable: () => '', sayStopToEnd: () => '' } },
-      settings: { config: { autosaveFailed: '' } }
+      settings: { config: { autosaveFailed: '' }, pointAndChat: { voiceUnavailable: 'Unavailable' } }
     }
   })
 }))
@@ -73,6 +73,7 @@ vi.mock('@/store/notifications', () => ({ notify: vi.fn(), notifyError: vi.fn() 
 
 vi.mock('@/store/voice-live', () => ({
   $voiceLiveStatus: { get: () => mocks.status },
+  hudCallReady: (status: null | VoiceLiveStatus) => Boolean(status?.available),
   engineStatusFor: (status: null | VoiceLiveStatus, mode: LiveEngineMode) => status?.engines[mode] ?? null,
   liveEngineToStart: (status: null | VoiceLiveStatus) => {
     const mode = status?.mode ?? 'chained'
@@ -145,11 +146,12 @@ function statusFor(mode: 'chained' | LiveEngineMode): VoiceLiveStatus {
   }
 }
 
-function renderVoice() {
+function renderVoice(hudMode = false) {
   return renderHook(
     ({ disabled }: { disabled: boolean }) =>
       useComposerVoice({
         busy: false,
+        hudMode,
         clearDraft: vi.fn(),
         disabled,
         focusInput: vi.fn(),
@@ -199,6 +201,21 @@ describe('useComposerVoice "Call again"', () => {
     cleanup()
     mocks.liveRenders.length = 0
     mocks.status = null
+  })
+
+  it('leaves HUD voice idle through readiness changes until an explicit call and stops on End', () => {
+    const hook = renderVoice(true)
+    expect(hook.result.current.voiceConversationActive).toBe(false)
+    act(() => hook.result.current.startConversation())
+    expect(hook.result.current.voiceConversationActive).toBe(false)
+    mocks.status = statusFor('elevenlabs-live')
+    hook.rerender({ disabled: false })
+    expect(mocks.liveRenders.some(render => render.enabled)).toBe(false)
+    act(() => hook.result.current.startConversation())
+    expect(mocks.liveRenders.at(-1)).toMatchObject({ enabled: true, mode: 'elevenlabs-live' })
+    act(() => hook.result.current.endConversation())
+    expect(hook.result.current.voiceConversationActive).toBe(false)
+    expect(mocks.liveRenders.at(-1)?.enabled).toBe(false)
   })
 
   it('starts the engine selected now, never the live call that just ended', () => {

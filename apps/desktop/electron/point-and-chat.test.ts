@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  combinePointedPicks,
+  CURSOR_SPEED_MS,
+  flattenPointedPicks,
+  formatMultiPointAndChatPrompt,
   formatPointAndChatPrompt,
   highlightOverlayBounds,
   type PointedContext,
@@ -26,13 +30,21 @@ const context: PointedContext = {
 
 describe('Point and Chat settings', () => {
   it('uses platform defaults, canonicalizes valid chords, and rejects reserved ones', () => {
-    expect(sanitizePointAndChatSettings(null, 'darwin')).toEqual({ enabled: true, shortcut: 'Option+Space' })
-    expect(sanitizePointAndChatSettings(null, 'linux')).toEqual({ enabled: true, shortcut: 'Alt+Space' })
+    expect(sanitizePointAndChatSettings(null, 'darwin')).toEqual({ cursorSpeed: 'balanced', enabled: true, shortcut: 'Option+Space' })
+    expect(sanitizePointAndChatSettings(null, 'linux')).toEqual({ cursorSpeed: 'balanced', enabled: true, shortcut: 'Alt+Space' })
     expect(sanitizePointAndChatSettings({ enabled: false, shortcut: ' shift + ctrl + k ' }, 'darwin')).toEqual({
+      cursorSpeed: 'balanced',
       enabled: false,
       shortcut: 'Control+Shift+K'
     })
     expect(sanitizePointAndChatSettings({ shortcut: 'Option+Escape' }, 'darwin').shortcut).toBe('Option+Space')
+  })
+
+  it('accepts only the three cursor speeds and maps them to durations', () => {
+    for (const [cursorSpeed, ms] of [['deliberate', 480], ['balanced', 260], ['fast', 90]] as const) {
+      expect(CURSOR_SPEED_MS[sanitizePointAndChatSettings({ cursorSpeed }).cursorSpeed]).toBe(ms)
+    }
+    expect(sanitizePointAndChatSettings({ cursorSpeed: '__proto__' }).cursorSpeed).toBe('balanced')
   })
 })
 
@@ -112,5 +124,51 @@ describe('Point and Chat prompt', () => {
     expect(act).toContain('snapshot(page, { interactive: true })')
     expect(act).toContain('annotatedScreenshot(page)')
     expect(act).toContain('"window_id":88')
+  })
+
+  it('routes each act target in order when Aside Browser is picked after a native window', () => {
+    const aside = { ...context, bundleId: 'at.studio.AsideBrowser', windowTitle: 'Research', windowId: 88, pid: 81 }
+    const contexts = [{ ...context, windowId: 504 }, aside, { ...context, windowTitle: 'Unresolved' }]
+    const act = formatMultiPointAndChatPrompt('Compare both windows', contexts, 'act')
+    expect(act).toMatch(/Target 1: .*exact window in background mode/)
+    expect(act).toMatch(/Target 2: .*snapshot\(page, \{ interactive: true \}\).*annotatedScreenshot\(page\)/)
+    expect(act).toMatch(/Target 3: .*Do not guess/)
+    expect(JSON.parse(act.split('CuaDriver target handles:\n')[1].split('\n')[0])).toMatchObject([
+      { target: 1, bundleId: 'com.apple.TextEdit', window_id: 504 },
+      { target: 2, bundleId: 'at.studio.AsideBrowser', window_id: 88, pid: 81 },
+      { target: 3, window_id: null }
+    ])
+    expect(formatMultiPointAndChatPrompt('Compare', contexts, 'ask')).not.toMatch(/snapshot\(page|window_id/)
+    const noAsideHandle = formatMultiPointAndChatPrompt('Compare', [contexts[0], { ...aside, windowId: undefined }], 'act')
+    expect(noAsideHandle).toMatch(/Target 2: .*snapshot\(page.*For native OS UI outside the DOM: No exact window ID/)
+    expect(noAsideHandle).not.toContain('Fall back to computer_use')
+  })
+
+  it('combines, flattens, and formats multi-pick targets cleanly', () => {
+    const second: PointedContext = {
+      ...context,
+      appName: 'Safari',
+      bundleId: 'com.apple.Safari',
+      windowTitle: 'Docs',
+      windowId: 77,
+      text: 'Second target'
+    }
+    const combined = combinePointedPicks([
+      { context: { ...context, windowId: 504 }, jpeg: 'data:image/jpeg;base64,/9j/2Q==' },
+      { context: second, jpeg: null }
+    ])
+    expect(combined?.extraPicks).toHaveLength(1)
+    expect(flattenPointedPicks(combined!)).toHaveLength(2)
+
+    const ask = formatMultiPointAndChatPrompt('Compare both', [context, second], 'ask')
+    expect(ask).toContain('2 picked targets')
+    expect(ask).toContain('TextEdit')
+    expect(ask).toContain('Safari')
+    expect(ask).not.toContain('CuaDriver target handles')
+
+    const act = formatMultiPointAndChatPrompt('Copy from first to second', [{ ...context, windowId: 504 }, second], 'act')
+    expect(act).toContain('CuaDriver target handles:')
+    expect(act).toContain('"window_id":504')
+    expect(act).toContain('"window_id":77')
   })
 })

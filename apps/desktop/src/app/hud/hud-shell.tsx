@@ -9,6 +9,7 @@ import { $cuaControl } from '@/store/cua-control'
 import { $activeSessionAwaitingInput } from '@/store/prompts'
 import { $busy, $messages } from '@/store/session'
 
+import { requestComposerFocus } from '../chat/composer/focus'
 import { RICH_INPUT_SLOT } from '../chat/composer/rich-editor'
 import { WiredPane } from '../contrib/wiring'
 
@@ -19,6 +20,7 @@ import { useHudGlass } from './glass'
 import { openHudSessionInChat, useHudGoto, useReportHudSession } from './handoff'
 import { HudControlsProvider } from './pointed-context'
 import { hudResizeDirections, useHudResizeHandle } from './resize-handle'
+import { SkydiveVoiceOrb } from './skydive-voice-orb'
 import { useHudThreadFocus } from './thread-focus'
 import { useHudTranscriptBand } from './transcript-band'
 
@@ -210,14 +212,49 @@ export function HudShell() {
   const gameUnder = useHudGameOverlay()
   const activityHeld = useHudHeld(gameUnder)
   const [pinned, setPinned] = useState(false)
+  const [compactOrb, setCompactOrb] = useState(false)
+  const tuckRequest = useRef(0)
+  const setTucked = useCallback((value: boolean) => {
+    const request = ++tuckRequest.current
+    setCompactOrb(value)
+    const rollback = () => {
+      if (request === tuckRequest.current) {
+        setCompactOrb(!value)
+      }
+    }
+    void window.hermesDesktop?.hud?.setTucked?.(value).then(ok => {
+      if (!ok) {
+        rollback()
+      }
+    }, rollback)
+  }, [])
+  const expand = useCallback(() => {
+    setTucked(false)
+    holdBand()
+  }, [holdBand, setTucked])
+  const tuck = useCallback(() => setTucked(true), [setTucked])
+
+  // Main has already placed the window on the requested display. Invalidate
+  // any outstanding tuck reply without issuing a second native resize.
+  const revealPlacedHud = useCallback(() => {
+    tuckRequest.current += 1
+    setCompactOrb(false)
+    holdBand()
+    if (document.hasFocus()) {
+      requestComposerFocus('main')
+    }
+  }, [holdBand])
+
+  useEffect(() => window.hermesDesktop?.hud?.onExpand?.(revealPlacedHud), [revealPlacedHud])
   const held = pinned || activityHeld
   const controls = useMemo(
     () => ({
+      expand: revealPlacedHud,
       pinned,
       togglePin: () => setPinned(value => !value),
       openInChat: openHudSessionInChat
     }),
-    [pinned]
+    [pinned, revealPlacedHud]
   )
 
   // Clicking away to another APP is the most common way the HUD is let go of,
@@ -304,8 +341,8 @@ export function HudShell() {
   // which is correct, and asking anything looser paints the slab back.
   const filled = useHudTranscriptBand(rootRef)
 
-  useHudGlass(rootRef, filled)
-  useHudClickThrough(rootRef)
+  useHudGlass(rootRef, filled && !compactOrb)
+  useHudClickThrough(rootRef, compactOrb && Boolean(window.hermesDesktop?.hud?.setTucked))
   useHudThreadFocus(rootRef)
 
   // Edge/corner resize frame. The window is created non-resizable so dragging can
@@ -314,7 +351,9 @@ export function HudShell() {
   // the same flip-resizable-for-the-call pattern the pet overlay uses.
   const { resizing: hudResizing, onPointerDown: onHudResizePointerDown } = useHudResizeHandle()
   const hudWindowing = window.hermesDesktop?.hud?.windowing
-  const resizeDirections = hudResizeDirections(hudWindowing?.clientPlacement !== false)
+  const resizeDirections = compactOrb || window.hermesDesktop?.hud?.setTucked
+    ? []
+    : hudResizeDirections(hudWindowing?.clientPlacement !== false)
   // Linux X11 cannot ignore-mouse; a visible band that also ignores the
   // pointer just eats the click. The stylesheet keys off this.
   const hudInput = hudWindowing?.solid ? 'solid' : 'click-through'
@@ -345,9 +384,12 @@ export function HudShell() {
       data-hud-game={gameUnder ? '' : undefined}
       data-hud-held={held ? '' : undefined}
       data-hud-input={hudInput}
+      data-hud-mode={compactOrb ? 'orb' : 'chat'}
       data-hud-pinned={pinned ? '' : undefined}
       data-hud-recent={recent || held ? '' : undefined}
       data-hud-shell
+      data-native-notch={window.hermesDesktop?.hud?.setTucked ? '' : undefined}
+      data-notch-tucked={compactOrb ? '' : undefined}
       // Letting go of the composer re-arms the hold, so the transcript steps
       // down to its glanceable opacity and lingers there instead of jumping
       // straight from full to gone.
@@ -362,18 +404,18 @@ export function HudShell() {
         } as CSSProperties
       }
     >
-      {/* The band's sheet, on a layer of its own so it can carry the fade
-          without the app's chat surface having to know about it. FIRST child so
-          it paints behind the transcript. */}
-      <div aria-hidden data-hud-glass />
+      <SkydiveVoiceOrb compactOrb={compactOrb} onToggleCompactOrb={compactOrb ? expand : tuck} />
 
       <CuaControlBar />
 
-      <HudControlsProvider value={controls}>
-        <WiredPane part="chatRoutes" />
-      </HudControlsProvider>
+      <div className={compactOrb ? 'hidden' : 'relative flex min-h-0 flex-1 flex-col'} data-hud-chat-pane>
+        <div aria-hidden data-hud-glass />
+        <HudControlsProvider value={controls}>
+          <WiredPane part="chatRoutes" />
+        </HudControlsProvider>
+      </div>
 
-      {/* CanvasTTY-style resize frame. Windows/macOS/X11 get every edge and
+      {/* CanvasTTY-style resize frame. Windows/X11 get every edge and
           corner; native Wayland gets the right/bottom handles it can honour
           without forbidden global positioning. The handles are invisible
           chrome with native cursors. `data-hud-grabbing` keeps click-through

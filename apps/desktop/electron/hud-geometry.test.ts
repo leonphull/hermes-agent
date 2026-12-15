@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 
 import { test } from 'vitest'
 
-import { applyHudResetBounds, defaultHudBounds, HUD_HEIGHT, HUD_WIDTH, hudBoundsBelowPick, normalizeHudResizeBounds } from './hud-geometry'
+import { applyHudResetBounds, defaultHudBounds, HUD_HEIGHT, HUD_WIDTH, hudBoundsBelowPick, normalizeHudResizeBounds, notchBounds } from './hud-geometry'
 
 test('defaultHudBounds restores the standard size, centered near the bottom of the work area', () => {
   const area = { x: 0, y: 25, width: 1440, height: 875 }
@@ -87,4 +87,10 @@ test('normalizeHudResizeBounds rejects incomplete or non-finite native geometry'
   assert.equal(normalizeHudResizeBounds(null), null)
   assert.equal(normalizeHudResizeBounds({ x: 0, y: 0, width: Number.NaN, height: 320 }), null)
   assert.equal(normalizeHudResizeBounds({ x: 0, y: 0, width: 620 }), null)
+})
+
+test('notch follows the work area on a raised secondary display and shrinks its native hit box', () => {
+  const area = { x: -1280, y: -775, width: 1200, height: 750 }
+  assert.deepEqual(notchBounds(area, true), { x: -752, y: -775, width: 144, height: 24 })
+  assert.deepEqual(notchBounds(area, false), { x: -990, y: -775, width: 620, height: 480 })
 })

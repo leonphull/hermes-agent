@@ -328,7 +328,7 @@ import { applyHudResetBounds, defaultHudBounds } from './hud-geometry'
 import { registerHudIpc } from './hud-ipc'
 import { installHudModifierTap } from './hud-modifier'
 import { applyHudElectronOverlay, promoteHudOverlay } from './hud-overlay'
-import { snapHudBounds } from './hud-snap'
+import { bindNotchDisplay, hudLaunchBounds, placeOpenHud, snapHudToPointer } from './hud-placement'
 import { createHudSnapShortcut } from './hud-snap-shortcut'
 import { buildHudWindowUrl } from './hud-url'
 import { linuxOzoneBackend, resolveHudWindowing } from './hud-windowing'
@@ -12102,6 +12102,9 @@ function resetHudWindowLayout(): boolean {
   }
 
   const win = hudWindow
+  if (IS_MAC) {
+    return placeOpenHud(win, IS_MAC)
+  }
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const bounds = defaultHudBounds(display?.workArea)
 
@@ -12130,30 +12133,7 @@ function applyHudSnapToPointer() {
     return
   }
 
-  const cursor = screen.getCursorScreenPoint()
-  const bounds = hudWindow.getBounds()
-  const display = screen.getDisplayNearestPoint(cursor)
-  const workArea = display?.workArea ?? bounds
-  const anchor = { x: Math.round(bounds.width / 2), y: HUD_SNAP_ANCHOR_Y }
-
-  const origin = snapHudBounds(
-    cursor,
-    anchor,
-    { width: bounds.width, height: bounds.height },
-    hudWindow.webContents.getZoomFactor(),
-    workArea
-  )
-
-  // setBounds — NOT setPosition alone: on Windows, a transparent frameless
-  // window silently grows ~1px per setPosition call (see move-by handler).
-  // On native Wayland the compositor ignores the position half; the snap
-  // shortcut is therefore a documented no-op there.
-  hudWindow.setBounds({
-    x: origin.x,
-    y: origin.y,
-    width: bounds.width,
-    height: bounds.height
-  })
+  snapHudToPointer(hudWindow, IS_MAC)
 }
 
 const hudSnapShortcut = createHudSnapShortcut(globalShortcut, applyHudSnapToPointer)
@@ -12225,34 +12205,6 @@ function startHudGameOverlayFeed(win: BrowserWindow) {
   win.on('closed', dispose)
 }
 
-function hudBounds() {
-  // Remembered spot first — validated against the LIVE displays so a HUD
-  // parked on an unplugged monitor comes back on-screen instead of lost.
-  const saved = readHudState()
-
-  if (saved) {
-    const onScreen = screen.getAllDisplays().some(d => {
-      const a = d.workArea
-
-      return (
-        saved.x < a.x + a.width - 40 &&
-        saved.x + saved.width > a.x + 40 &&
-        saved.y < a.y + a.height - 40 &&
-        saved.y + saved.height > a.y + 40
-      )
-    })
-
-    if (onScreen) {
-      return saved
-    }
-  }
-
-  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-  const area = display?.workArea
-
-  return defaultHudBounds(area)
-}
-
 function hudUrl(sessionId, profile) {
   // The profile rides the query string next to `win=hud` (BEFORE the '#', so
   // HashRouter never sees it). The HUD renderer's gateway boot reads it and
@@ -12280,11 +12232,12 @@ function broadcastHudState(open) {
   }
 }
 
-function spawnHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
+function spawnHudWindow(sessionId, profile, target?: ScreenBounds, summon = false) {
   const win = new BrowserWindow({
-    ...(pointedBounds ?? hudBounds()),
-    minWidth: 380,
-    minHeight: 160,
+    ...hudLaunchBounds(IS_MAC, readHudState, target),
+    minWidth: IS_MAC ? 1 : 380,
+    minHeight: IS_MAC ? 1 : 160,
+    acceptFirstMouse: IS_MAC,
     title: HUD_WINDOW_TITLE,
     frame: false,
     transparent: true,
@@ -12297,10 +12250,7 @@ function spawnHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
     // `hermes:hud:set-bounds`, which flips resizable on for the call — the
     // same pattern the pet overlay uses for its wheel-scale.
     resizable: false,
-    // macOS AppKit's constrainFrameRect clamps setBounds to the current
-    // display unless this is on. The HUD is moved by renderer-driven
-    // setBounds (not a native titlebar drag), so without it the bar cannot
-    // be dragged onto another monitor. No-op on Windows/Linux.
+    // Allow AppKit to move the notch to a pick on another display.
     enableLargerThanScreen: true,
     movable: true,
     minimizable: false,
@@ -12342,15 +12292,24 @@ function spawnHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
   hudWindows.add(win)
   wireCommonWindowHandlers(win, zoomWiringForWindowKind('chat'))
 
-  // Remember where the user parks and sizes it (debounced — these fire many
-  // times mid-drag).
-  bindGeometryPersistence(win, schedulePersistHudState)
+  if (IS_MAC) {
+    bindNotchDisplay(win)
+  } else {
+    bindGeometryPersistence(win, schedulePersistHudState)
+  }
 
   startHudCursorFeed(win)
   startHudGameOverlayFeed(win)
 
   wireWindowReveal(win, {
     show: () => {
+      if (IS_MAC) {
+        win.showInactive()
+        if (sessionId || target || summon) {
+          win.focus()
+        }
+        return
+      }
       win.show()
       win.focus()
     },
@@ -12438,7 +12397,7 @@ function destroyHudWindow(win: BrowserWindow) {
   requestHudClose(win)
 }
 
-function openHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
+function openHudWindow(sessionId, profile, target?: ScreenBounds, summon = false) {
   const profileKey = typeof profile === 'string' && profile.trim() ? profile.trim() : null
 
   if (hudWindow && !hudWindow.isDestroyed()) {
@@ -12448,12 +12407,13 @@ function openHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
     // (the #82285 fallback). Respawn against the right one. The old window's
     // 'closed' handler sees `hudWindow` already pointing at the replacement,
     // so it neither restores main nor broadcasts a false "closed".
-    if (profileKey && hudProfile !== profileKey) {
+    if (profileKey && (hudProfile !== profileKey || !sessionId)) {
       const previous = hudWindow
 
       hudSessionId = sessionId || null
       hudProfile = profileKey
-      hudWindow = spawnHudWindow(sessionId, profileKey)
+      hudWindow = spawnHudWindow(sessionId, profileKey, target, summon)
+      pointAndChatHost.annotations.clear()
       previous.destroy()
       broadcastHudState(true)
       registerHudSnapShortcut()
@@ -12472,10 +12432,9 @@ function openHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
       broadcastHudState(true)
     }
 
-    if (pointedBounds) {
-      applyHudResetBounds(hudWindow, pointedBounds)
+    if (!placeOpenHud(hudWindow, IS_MAC, target, focusWindow)) {
+      rememberLog('[hud] native placement failed')
     }
-    focusWindow(hudWindow)
 
     return hudWindow
   }
@@ -12483,7 +12442,7 @@ function openHudWindow(sessionId, profile, pointedBounds?: ScreenBounds) {
   hudRestoreMainWindow = Boolean(mainWindow && !mainWindow.isDestroyed())
   hudSessionId = sessionId || null
   hudProfile = profileKey
-  hudWindow = spawnHudWindow(sessionId, profileKey, pointedBounds)
+  hudWindow = spawnHudWindow(sessionId, profileKey, target, summon)
   broadcastHudState(true)
   registerHudSnapShortcut()
 
@@ -12530,6 +12489,8 @@ const pointAndChatHost = createPointAndChatHost({
       hideQuickEntryWindow()
     }
   },
+  getMainWindow: () => mainWindow,
+  getHudWindow: () => hudWindow,
   getQuickEntryWindow: () => quickEntryWindow,
   getQuickEntryPresentation: () => quickEntryPresentation,
   openPointedHud: (pick, bounds) => {
@@ -16193,6 +16154,9 @@ const cuaKillSwitch = new CuaKillSwitchController({
   cursor: () => screen.getCursorScreenPoint(),
   apply: action => userDeviceIpc.setCuaSafetyAction(action),
   notify: action => {
+    if (action === 'pause' || action === 'stop') {
+      pointAndChatHost.emitAgentCursor(null)
+    }
     hudWindow?.webContents.send('hermes:hud:cua-safety-changed', action)
   }
 })
@@ -16203,7 +16167,10 @@ const userDeviceIpc = registerUserDeviceIpc({
   findOnPath,
   hermesHome: HERMES_HOME,
   onCuaActivity: () => cuaKillSwitch.applySafety('start'),
-  onCuaPointer: point => cuaKillSwitch.expectedPointer(point),
+  onCuaPointer: point => {
+    cuaKillSwitch.expectedPointer(point)
+    pointAndChatHost.emitAgentCursor(point)
+  },
   rememberLog
 })
 if (fs.existsSync(path.join(HERMES_HOME, 'cua-killswitch.json'))) {
@@ -16997,7 +16964,7 @@ app.whenReady().then(async () => {
     rendererUrl: bootRendererUrl,
     summon: () => {
       if (!isQuittingForHandoff && !backendShutdown.hasStarted()) {
-        openHudWindow(null, null)
+        openHudWindow(null, null, undefined, true)
       }
     }
   })

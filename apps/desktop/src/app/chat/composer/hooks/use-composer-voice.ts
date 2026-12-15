@@ -38,6 +38,8 @@ import {
   autoFallbackMode,
   configuredVoiceChatMode,
   engineStatusFor,
+  hudCallReady,
+  hudVoiceStatusCurrent,
   liveEngineToStart,
   refreshVoiceLiveStatus,
   selectedVoiceChatMode,
@@ -365,6 +367,11 @@ export function useComposerVoice({
    *  that connects (and bills), never the call that just ended. */
   const activateConversation = useCallback(() => {
     const status = $voiceLiveStatus.get()
+    if (hudMode && !hudCallReady(status)) {
+      void refreshVoiceLiveStatus().catch(() => undefined)
+      notify({ id: 'hud-voice-unavailable', kind: 'warning', message: t.settings.pointAndChat.voiceUnavailable })
+      return
+    }
     const mode = selectedVoiceChatMode(status)
     const liveMode = hudMode ? null : liveEngineToStart(status)
 
@@ -474,7 +481,8 @@ export function useComposerVoice({
    *  voice not in the plan): say so in the user's words and offer the API key, switching this
    *  engine to it in one click when a key exists. Anything else keeps the hook's own toast. */
   const reportRefusedSubscription = (error: unknown, refused: LiveEngineMode): boolean => {
-    const engine = engineStatusFor($voiceLiveStatus.get(), refused)
+    const status = $voiceLiveStatus.get()
+    const engine = engineStatusFor(status, refused)
     const signIn = LIVE_ENGINE_SIGN_IN[refused]
 
     // auto with a key or Nous credits: those were tried after the plan, so the failure is theirs (the
@@ -493,10 +501,13 @@ export function useComposerVoice({
       action: hasKey
         ? {
             label: t.notifications.voice.useApiKey(LIVE_ENGINE_VENDOR[refused]),
-            onClick: () =>
-              void setLiveEngineAuth(refused, 'api_key').catch(err =>
-                notifyError(err, t.composer.voiceEngineChangeFailed)
-              )
+            onClick: () => {
+              if (!hudMode || hudVoiceStatusCurrent(status)) {
+                void setLiveEngineAuth(refused, 'api_key').catch(err =>
+                  notifyError(err, t.composer.voiceEngineChangeFailed)
+                )
+              }
+            }
           }
         : {
             label: t.notifications.actions.openKeys,
@@ -657,10 +668,13 @@ export function useComposerVoice({
   )
 
   useEffect(() => {
+    if (hudMode) {
+      return
+    }
     if (target === 'main' && !disabled && takeVoiceConversationStart(voiceStartRequest) && !voiceConversationActive) {
       startCall()
     }
-  }, [disabled, startCall, target, voiceConversationActive, voiceStartRequest])
+  }, [disabled, hudMode, startCall, target, voiceConversationActive, voiceStartRequest])
 
   const resumeWakeIfPaused = useCallback(() => {
     if (!wakePausedRef.current) {
@@ -802,6 +816,7 @@ export function useComposerVoice({
 
   const hudVoicePhase = useHudCapturePhase(hudMode, hud.pipeline, hud.phase, voiceConversationActive, conversation.status, voiceStatus)
   return {
+    activeLiveMode,
     hudPipeline: hud.pipeline,
     hudVoicePhase,
     cancelDictation,

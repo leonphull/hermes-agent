@@ -13,7 +13,7 @@ import {
 import { clipboardMediaDrops } from '@/app/chat/hooks/use-composer-actions'
 import { useTourMarker } from '@/app/chat/tour-marker'
 import { useHudComposerDrag } from '@/app/hud/composer-drag'
-import { HudComposerChrome, usePointedComposer } from '@/app/hud/pointed-context'
+import { HudComposerChrome, hudVoiceControls, usePointedComposer } from '@/app/hud/pointed-context'
 import { hudBusyInputMode, useHudInput } from '@/app/hud/use-hud-input'
 import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
 import { resolveHudVoiceStop } from '@/app/hud/voice-indicator'
@@ -95,6 +95,7 @@ import { useComposerUndo } from './hooks/use-composer-undo'
 import { useComposerUrlDialog } from './hooks/use-composer-url-dialog'
 import { useComposerVoice } from './hooks/use-composer-voice'
 import { useEmojiCompletions } from './hooks/use-emoji-completions'
+import { useHudComposerShortcuts } from './hooks/use-hud-composer-shortcuts'
 import { useComposerMicroActions } from './hooks/use-micro-actions'
 import { useMiddlewareSubmit } from './hooks/use-middleware-submit'
 import { useSlashCompletions } from './hooks/use-slash-completions'
@@ -1018,6 +1019,29 @@ export function ChatBar({
     scheduleFlushEditorToDraft(event.currentTarget)
   }
 
+  const handleEditorEscape = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape') {
+      return
+    }
+    // Keep unsent HUD text intact; explicit Stop and the native emergency stop are separate.
+    if (hudMode && liveComposerDraft(event.currentTarget, draftRef.current).trim()) {
+      event.preventDefault()
+      event.stopPropagation()
+      return
+    }
+    if (queueEdit) {
+      event.preventDefault()
+      exitQueuedEdit('cancel')
+      return
+    }
+    // Leave parked approval and clarification prompts alone.
+    if (canEscapeHaltTurn(sessionLoading, awaitingInput, busy, voiceStatus)) {
+      event.preventDefault()
+      triggerHaptic('cancel')
+      void Promise.resolve(haltRun())
+    }
+  }
+
   const handleEditorKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Self-heal a stale composition flag before the guard below reads it.
     // compositionend can be missed (focus jumps, input-source switches, or a
@@ -1385,24 +1409,7 @@ export function ChatBar({
       return
     }
 
-    if (event.key === 'Escape') {
-      // Editing a queued turn → Esc cancels the edit, restoring the prior draft.
-      if (queueEdit) {
-        event.preventDefault()
-        exitQueuedEdit('cancel')
-
-        return
-      }
-
-      // Otherwise Esc interrupts the running turn (Stop-button parity) — unless
-      // the turn is parked waiting on the user, where Esc must not discard the
-      // pending prompt. An explicit halt, so it parks the queue too.
-      if (canEscapeHaltTurn(sessionLoading, awaitingInput, busy, voiceStatus)) {
-        event.preventDefault()
-        triggerHaptic('cancel')
-        void Promise.resolve(haltRun())
-      }
-    }
+    handleEditorEscape(event)
   }
 
   const handleEditorKeyUp = triggerKeyUpHandler(triggerKeyConsumedRef, refreshTrigger)
@@ -1417,20 +1424,8 @@ export function ChatBar({
     handleInputDrop
   } = useComposerDrop({ cwd, insertInlineRefs, onAttachDroppedItems, recordUndoPoint, requestMainFocus, sessionId })
 
-  const {
-    cancelDictation,
-    conversation,
-    dictate,
-    endConversation,
-    handleToggleAutoSpeak,
-    startConversation,
-    stopAndSend,
-    voiceActivityState,
-    voiceConversationActive,
-    voiceStatus,
-    hudVoicePhase,
-    hudPipeline
-  } = useComposerVoice({
+  const voiceRef = useRef<ReturnType<typeof useComposerVoice> | null>(null)
+  const voice = useComposerVoice({
     hudMode,
     dispatchHudTranscript: event => hudInput.dispatch(event, { voiceTurn: true }).then(result => result.decision),
     busy,
@@ -1438,7 +1433,7 @@ export function ChatBar({
     disabled: composerControlsDisabled,
     focusInput,
     insertText,
-    // Voice barge-in mid-generation halts the run like the Stop button.
+    // An explicit cancellation halts the run. Mid-turn asides use onSteerHidden.
     onInterrupt: haltRun,
     onSteer,
     onSteerHidden,
@@ -1450,7 +1445,7 @@ export function ChatBar({
     // draft, which mid-run cancels the turn and idle drains the queue.
     onTranscriptAndSend: text => {
       if (hudMode) {
-        void hudPipeline.pushTranscript({ text, isFinal: true, source: 'whisper-clip' }).catch(error =>
+        void voiceRef.current?.hudPipeline.pushTranscript({ text, isFinal: true, source: 'whisper-clip' }).catch(error =>
           reportHudVoiceError(error)
         )
         return
@@ -1477,7 +1472,33 @@ export function ChatBar({
     target: scope.target
   })
 
+  voiceRef.current = voice
+  const {
+    cancelDictation,
+    conversation,
+    dictate,
+    endConversation,
+    handleToggleAutoSpeak,
+    hudPipeline,
+    hudVoicePhase,
+    startConversation,
+    stopAndSend,
+    voiceActivityState,
+    voiceConversationActive,
+    voiceStatus
+  } = voice
+
   hudBargeInRef.current = () => hudPipeline.bargeIn('typing')
+
+  useHudComposerShortcuts({
+    active: voiceConversationActive,
+    disabled: composerControlsDisabled,
+    enabled: hudMode,
+    focusInput,
+    onEnd: endConversation,
+    onStart: startConversation,
+    target: scope.target
+  })
 
   // Global Esc-to-cancel when the chat (not the composer input) has focus. A recording
   // dictation owns Escape first; otherwise this is the Stop-button halt (parks the queue).
@@ -1814,6 +1835,7 @@ export function ChatBar({
                       resolveHudVoiceStop(voiceConversationActive, voiceStatus, endConversation, cancelDictation)?.()
                     }}
                     pointed={pointed}
+                    voice={hudVoiceControls(voice, autoSpeak, composerControlsDisabled)}
                     voicePhase={hudVoicePhase}
                   />
                   {/* Contribution seams: banners above, a row below, inline

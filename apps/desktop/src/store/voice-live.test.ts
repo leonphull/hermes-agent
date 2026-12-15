@@ -47,6 +47,8 @@ const {
   liveEngineToStart,
   configuredVoiceChatMode,
   engineStatusFor,
+  hudCallReady,
+  hudVoiceStatusCurrent,
   refreshVoiceLiveStatus,
   selectedVoiceChatMode,
   setVoiceChatMode,
@@ -80,6 +82,31 @@ beforeEach(async () => {
   route.connectionId = 'conn-a'
   route.profile = 'work'
   $voiceLiveStatus.set(null)
+})
+
+describe('HUD readiness', () => {
+  it('rejects stale profile status, including a same-name agent on another machine', async () => {
+    const pending = refreshVoiceLiveStatus()
+    fetches[0].resolve(status('chained', { available: false }))
+    const loaded = await pending
+    expect(hudCallReady(loaded)).toBe(true)
+    route.profile = 'other'
+    expect(hudVoiceStatusCurrent(loaded)).toBe(false)
+    route.profile = 'work'
+    route.connectionId = 'conn-b'
+    expect(hudCallReady(loaded)).toBe(false)
+  })
+
+  it.each(['elevenlabs-live', 'gpt-live', 'gemini-live', 'grok-live'] as const)(
+    'only enables %s with a ready provider on this route', async mode => {
+      const first = refreshVoiceLiveStatus()
+      fetches.shift()!.resolve(status(mode))
+      expect(hudCallReady(await first)).toBe(false)
+      const second = refreshVoiceLiveStatus()
+      fetches.shift()!.resolve(status(mode, { engines: { [mode]: { ...status(mode), source: null } } }))
+      expect(hudCallReady(await second)).toBe(true)
+    }
+  )
 })
 
 describe('setVoiceChatMode', () => {

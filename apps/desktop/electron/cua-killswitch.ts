@@ -23,6 +23,7 @@ export type CuaSafetyAction = 'pause' | 'reset' | 'resume' | 'stop' | 'start' | 
 export interface CuaPoint {
   x: number
   y: number
+  clicking?: boolean
 }
 
 export interface CuaControlSnapshot {
@@ -69,6 +70,33 @@ export function isCuaInputCommand(command: string): boolean {
 /** Only pointer actions can justify rebasing the physical cursor watcher. */
 export function isCuaPointerCommand(command: string): boolean {
   return /\bcua-driver(?:\.exe)?"?\s+call\s+['"]?(?:click|double_click|drag|scroll)\b/i.test(command)
+}
+
+/** Extract screen coordinates and click flag from a `cua-driver call` pointer command. */
+export function extractCuaPointerTarget(command: string): CuaPoint | null {
+  const match = /\bcua-driver(?:\.exe)?"?\s+call\s+['"]?(click|double_click|drag|scroll)\b['"]?([\s\S]*)/i.exec(
+    command
+  )
+  if (!match) {
+    return null
+  }
+  const tool = match[1].toLowerCase()
+  const tail = match[2] || ''
+  const clicking = tool === 'click' || tool === 'double_click'
+  const num = (key: string): number | null => {
+    const jsonMatch = new RegExp(String.raw`["']?` + key + String.raw`["']?\s*[:=]\s*(-?\d+(?:\.\d+)?)`, 'i').exec(tail)
+    if (!jsonMatch) {
+      return null
+    }
+    const val = Number(jsonMatch[1])
+    return Number.isFinite(val) && Math.abs(val) <= 100_000 ? val : null
+  }
+  const x = tool === 'drag' ? (num('end_x') ?? num('to_x') ?? num('x')) : num('x')
+  const y = tool === 'drag' ? (num('end_y') ?? num('to_y') ?? num('y')) : num('y')
+  if (x === null || y === null) {
+    return null
+  }
+  return { clicking, x, y }
 }
 
 export class CuaKillSwitch {

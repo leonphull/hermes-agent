@@ -12,6 +12,7 @@ vi.mock('electron', () => ({ ipcMain: { on: vi.fn(), handle: vi.fn() }, screen: 
 import {
   CuaKillSwitch,
   DOUBLE_ESC_WINDOW_MS,
+  extractCuaPointerTarget,
   isCuaCaptureCommand,
   isCuaDriverCommand,
   isCuaInputCommand,
@@ -307,5 +308,31 @@ describe('HUD safety IPC sender authentication', () => {
     expect(onCuaSafetyAction).not.toHaveBeenCalled()
     handler({ sender: webContents, senderFrame: mainFrame } as Electron.IpcMainEvent, 'pause')
     expect(onCuaSafetyAction).toHaveBeenCalledWith('pause')
+  })
+})
+
+describe('extractCuaPointerTarget', () => {
+  it('extracts coordinates and clicking state from cua-driver click/drag/scroll commands', () => {
+    expect(extractCuaPointerTarget(`cua-driver call click '{"x": 420, "y": 310}'`)).toEqual({
+      clicking: true,
+      x: 420,
+      y: 310
+    })
+    expect(extractCuaPointerTarget(`cua-driver call double_click '{"x": 120.5, "y": 80}'`)).toEqual({
+      clicking: true,
+      x: 120.5,
+      y: 80
+    })
+    expect(extractCuaPointerTarget(`cua-driver call drag '{"x": 10, "y": 20, "end_x": 300, "end_y": 250}'`)).toEqual({
+      clicking: false,
+      x: 300,
+      y: 250
+    })
+    expect(extractCuaPointerTarget(`cua-driver call scroll '{"x": 500, "y": 400, "delta_y": -120}'`)).toEqual({
+      clicking: false,
+      x: 500,
+      y: 400
+    })
+    expect(extractCuaPointerTarget(`cua-driver call screenshot '{}'`)).toBeNull()
   })
 })
