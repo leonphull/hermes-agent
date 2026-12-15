@@ -17,7 +17,7 @@ import { OrbitActions } from '@/app/hud/orbit-actions'
 import { OrbitReply } from '@/app/hud/orbit-reply'
 import { HudComposerChrome, useOrbitOpenPanel, usePointedComposer } from '@/app/hud/pointed-context'
 import { useHudAgentNames } from '@/app/hud/use-hud-agent-names'
-import { hudBusyInputMode, useHudInput } from '@/app/hud/use-hud-input'
+import { createHudStopHandler, hudBusyInputMode, hudSessionStillBusy, isOrbitReflexReadOnly, resolveHudStopAction, useHudInput } from '@/app/hud/use-hud-input'
 import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
 import { resolveHudVoiceStop } from '@/app/hud/voice-indicator'
 import { ComposerSurfaceBacking } from '@/app/redesign/composer-surface-backing'
@@ -507,17 +507,14 @@ export function ChatBar({
   const activeQueueSessionKey = useComposerQueueScopeKey(queueSessionKey, sessionId, freshDraftKey)
   const hudInput = useHudInput({
     enabled: hudMode, agentNames, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
+    // A pointed pick in Ask mode is read-only; Act (or no pick) lets desktop reflexes run.
+    readOnly: isOrbitReflexReadOnly(pointed),
     onAttachImageBlob,
     readAttachments: () => scope.attachments.$attachments.get(),
     onRemoveAttachment,
     onBargeIn: () => hudBargeInRef.current(),
-    onStop: async (): Promise<boolean> => {
-      if (awaitingInput || sessionLoading) {
-        return false
-      }
-      await haltRun()
-      return true
-    }
+    // `haltRun` is declared further down; read it lazily, at stop time.
+    onStop: createHudStopHandler({ awaitingInput, sessionLoading, haltRun: () => haltRun(), isBusyAfterStop: () => hudSessionStillBusy(sessionId) })
   })
   const { submit: onSubmit, steer: onSteer } = hudInput
   const guidedChat = useSetupChatView()
@@ -699,6 +696,7 @@ export function ChatBar({
 
     return onCancel()
   }, [activeQueueSessionKeyRef, announceComposer, onCancel, sessionLoading, t.composer.stopAnnouncement])
+  const stopRun = resolveHudStopAction(hudMode, hudInput.stop, haltRun)
 
   const { compactPill, foldVoice, minimal, stacked, singleColumn } = useComposerMetrics({
     composerDockRef,
@@ -757,7 +755,7 @@ export function ChatBar({
     loadIntoComposer,
     // The submit engine's only cancel call is the Stop-button branch (busy +
     // empty composer) — an explicit halt, so it parks the queue.
-    onCancel: haltRun,
+    onCancel: stopRun,
     onSteer,
     onSteerHidden,
     onSessionCreated: sessionCreated,
@@ -1052,7 +1050,7 @@ export function ChatBar({
     if (canEscapeHaltTurn(sessionLoading, awaitingInput, busy, voiceStatus)) {
       event.preventDefault()
       triggerHaptic('cancel')
-      void Promise.resolve(haltRun())
+      void Promise.resolve(stopRun())
     }
   }
 
@@ -1451,7 +1449,7 @@ export function ChatBar({
     focusInput,
     insertText,
     // An explicit cancellation halts the run. Mid-turn asides use onSteerHidden.
-    onInterrupt: haltRun,
+    onInterrupt: stopRun,
     onSteer,
     onSteerHidden,
     onStartVoiceChat,
@@ -1522,7 +1520,7 @@ export function ChatBar({
     awaitingInput,
     busy: activeSwitchBusy(busy, sessionLoading),
     dictating: voiceStatus !== 'idle',
-    onCancel: haltRun,
+    onCancel: stopRun,
     target: scope.target
   })
 
@@ -1552,7 +1550,7 @@ export function ChatBar({
       disabled={composerControlsDisabled}
       hasComposerPayload={hasComposerPayload}
       onListen={startConversation}
-      onStopRun={() => { hudPipeline.bargeIn('escape'); void haltRun() }}
+      onStopRun={() => { hudPipeline.bargeIn('escape'); void stopRun() }}
       onStopVoice={() => {
         hudPipeline.bargeIn('escape')
         resolveHudVoiceStop(voiceConversationActive, voiceStatus, endConversation, cancelDictation)?.()
@@ -1893,7 +1891,7 @@ export function ChatBar({
                       onRemoveAttachment={onRemoveAttachment}
                       onStartConversation={startConversation}
                       onSteer={() => steerDraft('steer')}
-                      onStop={haltRun}
+                      onStop={stopRun}
                       onToggleAutoSpeak={handleToggleAutoSpeak}
                       profile={profile}
                       queuedOverlapsDrawer={!statusDrawerCollapsed}

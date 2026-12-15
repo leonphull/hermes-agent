@@ -1,5 +1,8 @@
+import { isOrbitReflexAppName, type OrbitReflexAction } from '../../../electron/orbit-reflex-action'
+
 import type { OrbitSpeedMode } from './fast-voice-pipeline'
 
+export type { OrbitReflexAction }
 export type OrbitReasoning = 'low' | 'medium' | 'high' | 'xhigh'
 export type OrbitReplyMode = 'text-only' | 'speech-and-text'
 export type OrbitControl = 'stop' | 'pause' | 'resume' | 'retry' | 'independent-review' | 'clear-overlay'
@@ -10,6 +13,7 @@ export type OrbitLocalCommand =
   | { type: 'set_speed_mode'; mode: OrbitSpeedMode }
   | { type: 'set_reply_mode'; mode: OrbitReplyMode }
   | { type: 'control'; action: OrbitControl }
+  | { type: 'reflex'; action: OrbitReflexAction }
 
 const MODELS = new Map([
   ['neon', 'gemini-4-neon'], ['astra', 'gpt-6.3-astra'], ['sol', 'gpt-6.2-sol'],
@@ -32,6 +36,28 @@ const CONTROLS: ReadonlyArray<readonly [RegExp, OrbitControl]> = [
   [/^(?:hol(?:e)? (?:dir )?(?:einen|['’]?nen) (?:unabhängigen )?reviewer|independent review|get an independent reviewer)$/, 'independent-review'],
   [/^(?:blende (?:die )?karten aus|karten ausblenden|clear (?:the )?overlay)$/, 'clear-overlay']
 ]
+// Whole-utterance matches only: anything longer is a sentence for the agent, not a reflex.
+const REFLEXES: ReadonlyArray<readonly [RegExp, OrbitReflexAction]> = [
+  [/^(?:scroll runter|seite runter|runter scrollen|scroll down|page down)$/, { kind: 'scroll', direction: 'down' }],
+  [/^(?:scroll hoch|seite hoch|hoch scrollen|scroll up|page up)$/, { kind: 'scroll', direction: 'up' }],
+  [/^(?:nächster tab|next tab)$/, { kind: 'tab', direction: 'next' }],
+  [/^(?:vorheriger tab|previous tab|prev tab)$/, { kind: 'tab', direction: 'previous' }],
+  [/^(?:zoom rein|zoom in)$/, { kind: 'zoom', direction: 'in' }],
+  [/^(?:zoom raus|zoom out)$/, { kind: 'zoom', direction: 'out' }],
+  [/^(?:zoom zurück|zoom zurueck|reset zoom)$/, { kind: 'zoom', direction: 'reset' }],
+  [/^(?:(?:gehe? )?zurück|(?:gehe? )?zurueck|go back)$/, { kind: 'nav', direction: 'back' }],
+  [/^(?:vorwärts|vorwaerts|go forward)$/, { kind: 'nav', direction: 'forward' }]
+]
+const OPEN_APP = /^(?:öffne|oeffne|open) (.+)$/i
+
+function parseReflex(original: string, text: string): OrbitReflexAction | null {
+  const reflex = REFLEXES.find(([phrase]) => phrase.test(text))
+  if (reflex) {
+    return { ...reflex[1] }
+  }
+  const app = OPEN_APP.exec(original)?.[1]
+  return app && isOrbitReflexAppName(app) ? { kind: 'open_app', app } : null
+}
 
 export function orbitCommandText(input: string): string {
   return input.normalize('NFC').trim().replace(/[.!?]+$/, '').trimEnd().replace(/\s+/gu, ' ')
@@ -157,7 +183,11 @@ export function parseOrbitCommand(input: string, agentNames?: readonly string[])
     return { type: 'control', action: 'pause' }
   }
   const control = CONTROLS.find(([phrase]) => phrase.test(text))
-  return control ? { type: 'control', action: control[1] } : null
+  if (control) {
+    return { type: 'control', action: control[1] }
+  }
+  const reflex = parseReflex(original, text)
+  return reflex ? { type: 'reflex', action: reflex } : null
 }
 
 const VISUAL_CONTEXT = /(?<!\p{L})(?:bildschir\p{L}*|fenster|webseite|seite|screenshot\p{L}*|screen\p{L}*|window|page|anzeige|sichtbar\p{L}*|visible|vor mir|on display|ausgewähl\p{L}*|markier\p{L}*|highlight\p{L}*|select\p{L}*|cursor|pointer|mauszeiger|bild|image|photo|grafik|chart|zeile|tab|button|hier oben|hier unten)(?!\p{L})/iu

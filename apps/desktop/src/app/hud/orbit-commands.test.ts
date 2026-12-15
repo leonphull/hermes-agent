@@ -53,6 +53,68 @@ describe('Orbit local commands', () => {
     expect(parseOrbitCommand(input)).toBeNull()
   })
 
+  it.each([
+    ['scroll runter', { kind: 'scroll', direction: 'down' }], ['Seite runter.', { kind: 'scroll', direction: 'down' }],
+    ['runter scrollen', { kind: 'scroll', direction: 'down' }], ['scroll down', { kind: 'scroll', direction: 'down' }],
+    ['page down', { kind: 'scroll', direction: 'down' }], ['scroll hoch', { kind: 'scroll', direction: 'up' }],
+    ['seite hoch', { kind: 'scroll', direction: 'up' }], ['hoch scrollen', { kind: 'scroll', direction: 'up' }],
+    ['scroll up', { kind: 'scroll', direction: 'up' }], ['page up', { kind: 'scroll', direction: 'up' }],
+    ['nächster Tab', { kind: 'tab', direction: 'next' }], ['next tab', { kind: 'tab', direction: 'next' }],
+    ['vorheriger tab', { kind: 'tab', direction: 'previous' }], ['previous tab', { kind: 'tab', direction: 'previous' }],
+    ['prev tab', { kind: 'tab', direction: 'previous' }], ['zoom rein', { kind: 'zoom', direction: 'in' }],
+    ['zoom in', { kind: 'zoom', direction: 'in' }], ['zoom raus', { kind: 'zoom', direction: 'out' }],
+    ['zoom out', { kind: 'zoom', direction: 'out' }], ['zoom zurück', { kind: 'zoom', direction: 'reset' }],
+    ['zoom zurueck', { kind: 'zoom', direction: 'reset' }], ['reset zoom', { kind: 'zoom', direction: 'reset' }],
+    ['geh zurück', { kind: 'nav', direction: 'back' }], ['gehe zurück', { kind: 'nav', direction: 'back' }],
+    ['geh zurueck', { kind: 'nav', direction: 'back' }], ['gehe zurueck', { kind: 'nav', direction: 'back' }],
+    ['go back', { kind: 'nav', direction: 'back' }], ['vorwärts', { kind: 'nav', direction: 'forward' }],
+    ['vorwaerts', { kind: 'nav', direction: 'forward' }], ['go forward', { kind: 'nav', direction: 'forward' }],
+    ['Hey Orbit, scroll runter!', { kind: 'scroll', direction: 'down' }],
+    ['zurück', { kind: 'nav', direction: 'back' }], ['zurueck', { kind: 'nav', direction: 'back' }],
+    ['Zurück.', { kind: 'nav', direction: 'back' }], ['Hey Hermes, zurück', { kind: 'nav', direction: 'back' }]
+  ])('maps %s to a 0-LLM desktop reflex', (input, action) => {
+    expect(parseOrbitCommand(input)).toEqual({ type: 'reflex', action })
+  })
+
+  it.each([
+    ['öffne Safari', 'Safari'], ['oeffne Notes', 'Notes'], ['open Visual Studio Code', 'Visual Studio Code'],
+    ['Hey Orbit, open Google Chrome.', 'Google Chrome'], ['öffne Notion+', 'Notion+'], ['open Safari', 'Safari'],
+    ['open safari', 'safari'], ['öffne Google Chrome', 'Google Chrome'], ['öffne 1Password', '1Password'],
+    ['open Activity Monitor', 'Activity Monitor'], ['open visual studio code', 'visual studio code'],
+    ['open VS Code', 'VS Code'], ['open iTerm 2', 'iTerm 2'], ['open google chrome', 'google chrome']
+  ])('maps %s to an allowlisted app launch', (input, app) => {
+    expect(parseOrbitCommand(input)).toEqual({ type: 'reflex', action: { kind: 'open_app', app } })
+  })
+
+  it.each([
+    'open Safari search X', 'open Chrome find pricing', 'öffne Safari such nach Wetter', 'open Notes write hello',
+    'open Safari go', 'open Mail send', 'öffne Chrome suche', 'open Notes for me', 'open Finder in Downloads',
+    'open Slack to Max', 'öffne Mail mit Anhang', 'open Safari pricing', 'open Chrome tab', 'zurück?', 'zurueck?'
+  ])('rejects the compound or questioning command %s', input => {
+    expect(parseOrbitCommand(input)).toBeNull()
+  })
+
+  // Codex re-review: a multi-word name is an app only when it is a known app, whatever its casing.
+  it.each([
+    'open chrome tab', 'open Chrome tab', 'open CHROME TAB', 'open safari pricing', 'open 1Password settings',
+    'open Safari search X', 'öffne Chrome such nach Y', 'open tab', 'open settings', 'open it', 'öffne das',
+    'open 1Password 8', 'öffne Notion+ 2'
+  ])('lets the agent handle %s instead of launching an app', input => {
+    expect(parseOrbitCommand(input)).toBeNull()
+  })
+
+  it.each([
+    'open Safari and search for X', 'öffne Safari und suche nach X', 'open Safari and Mail', 'open Safari then Mail',
+    'open ../etc/passwd', 'open /Applications/Calculator.app', 'open C:\\Windows\\cmd', 'open "Safari"', "open 'Safari'",
+    'open Safari; rm -rf ~', 'open $(whoami)', 'open `id`', 'open Safari | tee', 'open Safari && ls', 'open a b c d',
+    'open the settings', 'öffne die Datei', 'open .hidden', 'open Safari..app', 'open https://example.com',
+    'open ' + 'a'.repeat(50), 'open Safari?', 'scroll down?', 'kannst du runter scrollen?',
+    'close tab', 'tab schließen', 'delete', 'delete the file', 'send', 'send it', 'quit', 'shutdown', 'open delete',
+    'scroll down and delete everything', 'zoom in on the chart'
+  ])('never treats %s as a desktop reflex', input => {
+    expect(parseOrbitCommand(input)?.type).not.toBe('reflex')
+  })
+
   it.each(['erklär das kurz', 'fasse zusammen', 'please explain this briefly', 'Hey Orbit, switch to Sol.', 'clear overlay'])('skips capture for %s', input => {
     expect(shouldSkipScreenshot(input)).toBe(true)
   })

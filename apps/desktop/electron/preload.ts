@@ -5,6 +5,8 @@ import { unwrapCloudSignInIpc } from '../../shared/src/cloud-signin-ipc'
 import type { DesktopDefaultProfileChange, DesktopProfileRoute } from './desktop-profile'
 import type { GatewayServiceBridge, GatewayServiceStatus } from './gateway-service-types'
 import type { HudModifierApi, HudModifierStatus } from './hud-modifier-types'
+import type { OrbitClocksBridge } from './orbit-clocks'
+import type { OrbitReflexBridge } from './orbit-reflex'
 import type { OrbitVisionBridge } from './orbit-vision-ipc'
 import { customWindowControlsEnabled } from './window-controls'
 
@@ -334,6 +336,14 @@ contextBridge.exposeInMainWorld('hermesDesktop', {
     getAmbientVisualContext: options => ipcRenderer.invoke('orbit-vision:get-context', options),
     clear: () => ipcRenderer.invoke('orbit-vision:clear')
   } satisfies OrbitVisionBridge,
+  orbitReflex: {
+    run: (action, options) => ipcRenderer.invoke('orbit-reflex:run', action, options)
+  } satisfies OrbitReflexBridge,
+  orbitClocks: {
+    record: entry => ipcRenderer.invoke('orbit-clocks:record', entry),
+    recent: limit => ipcRenderer.invoke('orbit-clocks:recent', limit),
+    clear: () => ipcRenderer.invoke('orbit-clocks:clear')
+  } satisfies OrbitClocksBridge,
   pointAndChat: {
     getPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:get'),
     verifyPermissions: () => ipcRenderer.invoke('hermes:point-and-chat:permissions:verify'),

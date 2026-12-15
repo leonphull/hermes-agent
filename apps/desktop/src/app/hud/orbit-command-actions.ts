@@ -10,7 +10,7 @@ import { $sessionStates, knownOwnerForSession } from '@/store/session-states'
 
 import type { ChatBarProps } from '../chat/composer/types'
 
-import type { OrbitControl, OrbitLocalCommand } from './orbit-commands'
+import type { OrbitControl, OrbitLocalCommand, OrbitReflexAction } from './orbit-commands'
 import { $orbitClearCards, $orbitReplyMode, $orbitSpeechPaused, $orbitSpeedMode } from './orbit-prefs'
 
 interface CommandContext {
@@ -18,6 +18,8 @@ interface CommandContext {
   onSubmit: ChatBarProps['onSubmit']
   busy: boolean
   onStop?: () => boolean | Promise<boolean>
+  /** Ask mode: desktop reflexes are refused in Electron. Fail-closed: only an explicit `false` unlocks them. */
+  readOnly?: boolean
 }
 
 interface CommandStatus {
@@ -168,10 +170,35 @@ async function controlOrbit(action: OrbitControl, context: CommandContext): Prom
   }
 }
 
+async function runReflex(action: OrbitReflexAction, readOnly: boolean): Promise<CommandStatus> {
+  const bridge = window.hermesDesktop?.orbitReflex
+  if (!bridge) {
+    return status(say('Desktop actions are unavailable here.', 'Desktop-Aktionen sind hier nicht verfügbar.'), 'warning')
+  }
+  // Electron records the Six-Clocks entry for every reflex, including refusals.
+  const result = await bridge.run(action, { readOnly })
+  if (result.ok) {
+    return status(say('Done.', 'Erledigt.'))
+  }
+  switch (result.blocked) {
+    case 'read_only_mode':
+      return status(say('Ask mode: desktop actions are off.', 'Fragemodus: Desktop-Aktionen sind aus.'), 'info')
+    case 'safety_paused':
+      return status(say('Computer control is paused.', 'Computersteuerung ist pausiert.'), 'warning')
+    case 'safety_stopped':
+      return status(say('Computer control is stopped.', 'Computersteuerung ist gestoppt.'), 'warning')
+    case 'hud_focused':
+      return status(say('Hermes has the keyboard focus. Click the target app, then try again.', 'Hermes hat den Tastaturfokus. Klicke die Ziel-App an und versuche es erneut.'), 'warning')
+    default:
+      return status(say('Desktop action failed.', 'Desktop-Aktion fehlgeschlagen.'), 'warning')
+  }
+}
+
 export async function executeOrbitCommand(command: OrbitLocalCommand, context: CommandContext): Promise<CommandStatus> {
   try {
     switch (command.type) {
       case 'control': return await controlOrbit(command.action, context)
+      case 'reflex': return await runReflex(command.action, context.readOnly !== false)
       case 'set_reply_mode':
         $orbitReplyMode.set(command.mode)
         $orbitSpeechPaused.set(false)
