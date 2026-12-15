@@ -24,8 +24,8 @@ export function isOrbitReflexReadOnly(pointed: { pick: unknown; mode: string }):
 export function resolveHudStopAction(
   hudMode: boolean,
   hudStop: (() => Promise<boolean>) | undefined,
-  haltRun: () => unknown
-): () => unknown {
+  haltRun: () => void | Promise<void>
+): () => void | Promise<void> {
   return hudMode && hudStop ? () => { void hudStop() } : haltRun
 }
 
