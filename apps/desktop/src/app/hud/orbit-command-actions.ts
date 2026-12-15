@@ -46,30 +46,81 @@ function say(en: string, de: string): string {
 const status = (message: string, kind: CommandStatus['kind'] = 'success'): CommandStatus => ({ message, kind })
 const needsChat = () => status(say('Open a chat first.', 'Öffne zuerst einen Chat.'), 'warning')
 
-async function switchOrbitModel(model: string, route: NonNullable<ReturnType<typeof sessionCommandRoute>>): Promise<CommandStatus> {
+type CommandRoute = NonNullable<ReturnType<typeof sessionCommandRoute>>
+
+const configWrites = new Map<string, Promise<void>>()
+const modelIntents = new Map<string, symbol>()
+
+function routeKey({ owner, sessionId }: CommandRoute): string {
+  return JSON.stringify([owner.connectionId, owner.profile, sessionId])
+}
+
+// Model and reasoning writes share a session. Preserve gesture order across text and voice,
+// but never hold the lane while a model confirmation is waiting for the user.
+function queueConfigWrite<T>(key: string, write: () => Promise<T>): Promise<T> {
+  const previous = configWrites.get(key)
+  const result = previous ? previous.then(write) : write()
+  const settled = result.then(() => {}, () => {})
+  configWrites.set(key, settled)
+  void settled.then(() => {
+    if (configWrites.get(key) === settled) {
+      configWrites.delete(key)
+    }
+  })
+  return result
+}
+
+async function switchOrbitModel(model: string, route: CommandRoute): Promise<CommandStatus> {
   const { owner, sessionId } = route
-  const before = $sessionStates.get()[sessionId]
+  const key = routeKey(route)
+  const intent = Symbol()
+  modelIntents.set(key, intent)
+  const superseded = () => modelIntents.get(key) !== intent
+  const clearIntent = () => {
+    if (!superseded()) {
+      modelIntents.delete(key)
+    }
+  }
   const slash = model.indexOf('/')
   const value = slash === -1 ? `${model} --session` : `${model.slice(slash + 1)} --provider ${model.slice(0, slash)} --session`
   const request = (confirmed = false) => requestGatewayForAgent<ModelReceipt>(owner.connectionId, owner.profile, 'config.set', {
     session_id: sessionId, key: 'model', value, confirm_expensive_model: confirmed
   })
-  const applied = await request()
-  if (applied?.confirm_required) {
-    void surfaceModelSwitchConfirm({
+  let waitingForConfirm = false
+  try {
+    const { before, applied } = await queueConfigWrite(key, async () => ({ before: $sessionStates.get()[sessionId], applied: await request() }))
+    if (!applied?.confirm_required) {
+      return modelResult(applied, model)
+    }
+    if (superseded()) {
+      return status(translateNow('desktop.modelSwitchStaleNotice'), 'info')
+    }
+    const isStale = () => {
+      const current = $sessionStates.get()[sessionId]
+      return superseded() || $activeSessionId.get() !== sessionId ||
+        current?.model !== before?.model || current?.provider !== before?.provider
+    }
+    const confirm = surfaceModelSwitchConfirm({
       model,
       confirmMessage: applied.confirm_message,
       failureMessage: translateNow('desktop.modelSwitchFailed'),
-      isStale: () => {
-        const current = $sessionStates.get()[sessionId]
-        return $activeSessionId.get() !== sessionId || current?.model !== before?.model || current?.provider !== before?.provider
-      },
-      requestConfirmed: () => request(true),
+      isStale,
+      requestConfirmed: () => queueConfigWrite(key, async () => {
+        if (isStale()) {
+          throw new Error(translateNow('desktop.modelSwitchStaleNotice'))
+        }
+        return request(true)
+      }),
       finish: receipt => { notify(modelResult(receipt, model)) }
     })
+    waitingForConfirm = true
+    void confirm.then(clearIntent, clearIntent)
     return status(say('Confirm the model switch on screen.', 'Bestätige den Modellwechsel am Bildschirm.'), 'info')
+  } finally {
+    if (!waitingForConfirm) {
+      clearIntent()
+    }
   }
-  return modelResult(applied, model)
 }
 
 function modelResult(receipt: ModelReceipt | undefined, model: string): CommandStatus {
@@ -134,9 +185,11 @@ export async function executeOrbitCommand(command: OrbitLocalCommand, context: C
           return needsChat()
         }
         const { owner, sessionId } = route
-        const receipt = await requestGatewayForAgent<{ value?: string }>(owner.connectionId, owner.profile, 'config.set', {
-          session_id: sessionId, key: 'reasoning', scope: 'session', value: command.effort
-        })
+        const receipt = await queueConfigWrite(routeKey(route), () =>
+          requestGatewayForAgent<{ value?: string }>(owner.connectionId, owner.profile, 'config.set', {
+            session_id: sessionId, key: 'reasoning', scope: 'session', value: command.effort
+          })
+        )
         return receipt?.value === command.effort
           ? status(`Reasoning: ${command.effort}.`)
           : status(say('Reasoning not changed.', 'Reasoning nicht geändert.'), 'warning')

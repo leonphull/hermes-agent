@@ -14,6 +14,7 @@ import { clipboardMediaDrops } from '@/app/chat/hooks/use-composer-actions'
 import { useTourMarker } from '@/app/chat/tour-marker'
 import { useHudComposerDrag } from '@/app/hud/composer-drag'
 import { HudComposerChrome, hudVoiceControls, usePointedComposer } from '@/app/hud/pointed-context'
+import { useHudAgentNames } from '@/app/hud/use-hud-agent-names'
 import { hudBusyInputMode, useHudInput } from '@/app/hud/use-hud-input'
 import { reportHudVoiceError } from '@/app/hud/use-hud-voice-pipeline'
 import { resolveHudVoiceStop } from '@/app/hud/voice-indicator'
@@ -476,6 +477,7 @@ export function ChatBar({
   // Which live composer this instance IS (main | tile) — its attachment set,
   // focus-bus key, and awaiting-input edge. Main scope = the legacy globals.
   const scope = useComposerScope()
+  const agentNames = useHudAgentNames(hudMode, scope, profile)
   const attachments = useStore(scope.attachments.$attachments)
   const pointed = usePointedComposer({
     hudMode,
@@ -502,7 +504,7 @@ export function ChatBar({
   const blockingPrompt = useStore(useMemo(() => sessionBlockingPrompt(sessionId ?? null), [sessionId]))
   const activeQueueSessionKey = useComposerQueueScopeKey(queueSessionKey, sessionId, freshDraftKey)
   const hudInput = useHudInput({
-    enabled: hudMode, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
+    enabled: hudMode, agentNames, busy, sessionId, queueKey: activeQueueSessionKey, onSubmit: middlewareSubmit, onSteer: onSteerProp,
     onBargeIn: () => hudBargeInRef.current(),
     onStop: async (): Promise<boolean> => {
       if (awaitingInput || sessionLoading) {
@@ -1434,6 +1436,7 @@ export function ChatBar({
   const voiceRef = useRef<ReturnType<typeof useComposerVoice> | null>(null)
   const voice = useComposerVoice({
     hudMode,
+    agentNames,
     dispatchHudTranscript: event => hudInput.dispatch(event, { voiceTurn: true }).then(result => result.decision),
     busy,
     clearDraft,

@@ -338,7 +338,7 @@ export function createFastVoicePipeline(
       setPhase('thinking')
 
       try {
-        const decision = await deps.dispatchUtterance({ ...event, text })
+        const decision = await deps.dispatchUtterance({ ...event, text, ...(text !== event.text && { originalText: event.text }) })
         if (ownGeneration === generation && (decision.route.startsWith('ignore-') || decision.route === 'local-command')) {
           setPhase('idle')
         }

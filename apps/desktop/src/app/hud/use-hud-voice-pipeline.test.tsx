@@ -182,7 +182,7 @@ describe('HUD addressing and output', () => {
       expect(mocks.stop).not.toHaveBeenCalled()
       expect(dispatch).not.toHaveBeenCalled()
       await act(async () => { await push('Hey Orbit, tell me the options.') })
-      expect(dispatch).toHaveBeenCalledExactlyOnceWith({ text: 'tell me the options.', isFinal: true, alwaysOn: true })
+      expect(dispatch).toHaveBeenCalledExactlyOnceWith({ text: 'tell me the options.', originalText: 'Hey Orbit, tell me the options.', isFinal: true, alwaysOn: true })
       expect(result.current.admitFinal('ja', true)).toBe('ja')
       expect(result.current.admitFinal('ja')).toBe('')
       act(() => messages.set([reply('live', 'Here are the options.', true)]))

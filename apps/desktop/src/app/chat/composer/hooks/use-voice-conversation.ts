@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { OwnerScope } from '@/api/client'
+import { isOrbitConfirmation } from '@/app/hud/orbit-addressing-gate'
+import { isOrbitQuestion } from '@/app/hud/orbit-commands'
 import { type ResolvedOwner, resolveOwnerNow } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { IncrementalSpeechSentenceBuffer } from '@/lib/speech-text'
@@ -80,7 +82,14 @@ function useVoicePromptResponses(voicePrompts: VoicePrompts | undefined, handsFr
 
     return prompts.answer(prompt, voiceApprovalReply(prompt, transcript, handsFree)).catch(() => false)
   }, [handsFree])
-  return { answerAskedPrompt, askedPromptKey, askedPromptRef, voicePromptsRef }
+  const isConversationStop = useCallback((transcript: string): boolean => {
+    // In Orbit, "stop?" is a question, and "cancel" can answer the current card.
+    if (handsFree && (isOrbitQuestion(transcript) || (askedPromptKey() && isOrbitConfirmation(transcript)))) {
+      return false
+    }
+    return isVoiceStopCommand(transcript)
+  }, [askedPromptKey, handsFree])
+  return { answerAskedPrompt, askedPromptKey, askedPromptRef, isConversationStop, voicePromptsRef }
 }
 
 function cancelHudPlaybackForAcceptedVoice(handsFree: HandsFreeVoiceIngress | undefined, onUserSpeech?: () => void): void {
@@ -311,8 +320,7 @@ export function useVoiceConversation({
   const voiceCopy = t.notifications.voice
   const { handle, levelStore } = useMicRecorder(voiceCopy)
   // What is spoken of the reply, and the answer an aside's follow-up may say again (useSpokenReply).
-  const spokenSources = { activeToolLabel, asideRows, busy, pendingReply, voiceCopy }
-  const { held, holdForAside, pendingResponse } = useSpokenReply(spokenSources)
+  const { held, holdForAside, pendingResponse } = useSpokenReply({ activeToolLabel, asideRows, busy, pendingReply, voiceCopy })
   // One shared mic + live-STT plumbing for the hook's lifetime; each
   // conversation opens the mic on its first listen and releases it at End.
   const listenerRef = useRef<ConversationListener | null>(null)
@@ -367,7 +375,7 @@ export function useVoiceConversation({
   const onSubmitRef = useRef(onSubmit)
   const onAsideRef = useRef(onAside)
   onAsideRef.current = onAside
-  const { answerAskedPrompt, askedPromptKey, askedPromptRef, voicePromptsRef } = useVoicePromptResponses(voicePrompts, handsFree)
+  const { answerAskedPrompt, askedPromptKey, askedPromptRef, isConversationStop, voicePromptsRef } = useVoicePromptResponses(voicePrompts, handsFree)
   // The barge capture tripped while the turn was still running: its words go to that turn.
   const bargedMidTurnRef = useRef(false)
   const owedRef = useRef(owedNothing())
@@ -515,7 +523,7 @@ export function useVoiceConversation({
    */
   const consumeStopPhrase = useCallback(
     (transcript: string): boolean => {
-      if (!isVoiceStopCommand(transcript)) {
+      if (!isConversationStop(transcript)) {
         stopPendingRef.current = false
 
         return false
@@ -536,7 +544,7 @@ export function useVoiceConversation({
 
       return true
     },
-    [consumePendingResponse]
+    [consumePendingResponse, isConversationStop]
   )
 
   /** The take's transcript: the live-STT final when it streamed, else the
@@ -1005,7 +1013,7 @@ export function useVoiceConversation({
         }
 
         // A stop command said mid-task stops the task even when it also ends the chat.
-        if (isVoiceStopCommand(transcript)) {
+        if (isConversationStop(transcript)) {
           interruptTurn()
         }
 
@@ -1090,6 +1098,7 @@ export function useVoiceConversation({
       focusInput,
       handsFree,
       holdForAside,
+      isConversationStop,
       onTranscribeAudio,
       onUserSpeech,
       parkText,

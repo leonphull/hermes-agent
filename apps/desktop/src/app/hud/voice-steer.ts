@@ -13,6 +13,10 @@ export interface TranscriptEvent {
   isFinal: boolean
   /** An ungated hands-free final. Omitted for explicit input or an admitted recorder final. */
   alwaysOn?: boolean
+  /** Original words when admission removed a wake name. Commands still need that evidence. */
+  originalText?: string
+  /** The recorder already handled local commands before routing the cleaned prompt. */
+  localCommandsChecked?: boolean
   confidence?: number
   source?: 'manual' | 'stt-stream' | 'whisper-clip'
 }

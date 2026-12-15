@@ -15,8 +15,9 @@ export function hudBusyInputMode(hudMode: boolean, mode: BusyInputMode | null): 
 }
 
 /** Each gesture captures its submit options; concurrent voice/text cannot exchange payloads. */
-export function useHudInput({ enabled, busy, sessionId, queueKey = sessionId, onSubmit, onSteer, onBargeIn, onStop }: {
+export function useHudInput({ enabled, agentNames, busy, sessionId, queueKey = sessionId, onSubmit, onSteer, onBargeIn, onStop }: {
   enabled: boolean
+  agentNames?: readonly string[]
   busy: boolean
   sessionId: ChatBarProps['sessionId']
   queueKey?: string | null
@@ -28,7 +29,8 @@ export function useHudInput({ enabled, busy, sessionId, queueKey = sessionId, on
   const dispatch = useCallback(async (input: string | TranscriptEvent, options?: Parameters<ChatBarProps['onSubmit']>[1]) => {
     const typed = typeof input === 'string'
     const text = typed ? input : input.text
-    const command = enabled && (typed || input.isFinal === true) ? parseOrbitCommand(text) : null
+    const shouldParse = enabled && (typed || (input.isFinal && !input.localCommandsChecked))
+    const command = shouldParse ? parseOrbitCommand(typed ? text : input.originalText ?? text, agentNames) : null
     if (command) {
       if (typed && command.type === 'control' && command.action === 'stop') {
         onBargeIn?.()
@@ -59,15 +61,15 @@ export function useHudInput({ enabled, busy, sessionId, queueKey = sessionId, on
       ? await controller.handleTypedInput(input)
       : await controller.handleTranscript(input)
     return { accepted: accepted ?? (decision.route === 'session.redirect'), decision }
-  }, [busy, enabled, onBargeIn, onSteer, onStop, onSubmit, queueKey, sessionId])
+  }, [agentNames, busy, enabled, onBargeIn, onSteer, onStop, onSubmit, queueKey, sessionId])
 
   const submit = useCallback<ChatBarProps['onSubmit']>(async (text, options) => {
     // Send attachments normally, but never send a local command (or clear its draft attachments).
-    if (!enabled || options?.fromQueue || (options?.attachments?.length && !parseOrbitCommand(text))) {
+    if (!enabled || options?.fromQueue || (options?.attachments?.length && !parseOrbitCommand(text, agentNames))) {
       return onSubmit(text, options)
     }
     return (await dispatch(text, options)).accepted
-  }, [dispatch, enabled, onSubmit])
+  }, [agentNames, dispatch, enabled, onSubmit])
 
   const steer = useCallback<NonNullable<ChatBarProps['onSteer']>>(async (text, mode, aside) => {
     if (!enabled) {

@@ -17,53 +17,99 @@ const MODELS = new Map([
 ])
 const CANONICAL_MODELS = new Set(MODELS.values())
 const MODEL_TOKEN = /^[a-z\d][a-z\d-]*(?:\/[a-z\d][a-z\d._:-]*)+(?:\[\d+[km]\])?$/i
-const MODEL_COMMAND = /^(?:(?:wechs(?:el|le)|stell(?:e)?) (?:auf|(?:dein )?modell (?:von [\w.-]+ )?auf)|switch (?:to|(?:your )?model (?:from [\w.-]+ )?to)) (\S+)$/i
-const REASONING_COMMAND = /^(?:reasoning |(?:wechsel von reasoning (?:minimal|low|medium|high|xhigh|extra high) auf|(?:set|switch) reasoning to) )(minimal|low|medium|high|xhigh|extra[ -]high)$/
-const SPEED_COMMAND = /^(?:(?:geh(?:e)? auf|switch to|set speed to) )?(deliberate|balanced|fast|ultrafast)(?: (?:mode|modus))?$/
-const VOICE_ONLY = /^(?:nur text|text only|leise)$/
-const VOICE_AND_TEXT = /^(?:text und sprache|sprache und text|voice and text|text and voice)$/
+const DE_SWITCH = '(?:wechsel(?:e)?|wechsle|stell(?:e)?|geh(?:e)?) (?:mal |bitte ){0,2}'
+const MODEL_COMMAND = new RegExp(`^(?:${DE_SWITCH}(?:(?:dein )?modell (?:von [\\w.-]+ )?)?auf|switch (?:(?:your )?model (?:from [\\w.-]+ )?)?to) (?:(gemini) )?(\\S+)$`, 'i')
+const EFFORT = 'minimal|low|medium|high|xhigh|extra[ -]high'
+const REASONING_COMMAND = new RegExp(`^(?:reasoning |mach (?:mal |bitte ){0,2}reasoning |${DE_SWITCH}(?:auf reasoning |reasoning auf |von reasoning (?:${EFFORT}) auf )|(?:set|switch) reasoning to )(${EFFORT})$`)
+const SPEED_COMMAND = new RegExp(`^(?:${DE_SWITCH}auf |switch to |set speed to )?(deliberate|balanced|fast|ultrafast)(?: (?:mode|modus))?$`)
+const TEXT_ONLY = /^(?:nur text|text only|leise)$/
+const VOICE_AND_TEXT = /^(?:text und sprache|sprache und text|mit sprache|sprich wieder|voice and text|text and voice|speak again)$/
 const CONTROLS: ReadonlyArray<readonly [RegExp, OrbitControl]> = [
-  [/^(?:stop|stopp|stoppe)$/, 'stop'],
+  [/^(?:stop|stopp|stoppe|halt|halt an|abbrechen)$/, 'stop'],
   [/^(?:pause|pausier(?:e)?)$/, 'pause'],
   [/^(?:weiter|mach weiter|resume|continue)$/, 'resume'],
-  [/^(?:mach das noch ?mal|retry|try again)$/, 'retry'],
-  [/^(?:hol(?:e)? einen unabhängigen reviewer|independent review)$/, 'independent-review'],
-  [/^(?:blende (?:die )?karten aus|clear (?:the )?overlay)$/, 'clear-overlay']
+  [/^(?:mach das (?:ganze )?noch ?mal|nochmal|retry|try again)$/, 'retry'],
+  [/^(?:hol(?:e)? (?:dir )?(?:einen|['’]?nen) (?:unabhängigen )?reviewer|independent review|get an independent reviewer)$/, 'independent-review'],
+  [/^(?:blende (?:die )?karten aus|karten ausblenden|clear (?:the )?overlay)$/, 'clear-overlay']
 ]
 
 export function orbitCommandText(input: string): string {
   return input.normalize('NFC').trim().replace(/[.!?]+$/, '').trimEnd().replace(/\s+/gu, ' ')
 }
 
-// Bare names inside a sentence are mentions unless set off as a vocative.
-const WAKE_PREFIX = /^(?:hey[\s,]+(?:hermes|orbit)(?![\p{L}\p{N}_-])|(?:hermes|orbit)(?=\s*[,;:.!?–—]|\s*$))[\s,;:.!?–—-]*/iu
-const WAKE_VOCATIVE = /[,;:]\s*(?:hey\s+)?(?:hermes|orbit)(?=\s*[,;:.!?–—]|\s*$)[\s,;:.!?–—-]*/iu
+const BUILTIN_NAMES = ['hermes', 'orbit'] as const
+const GENERIC_NAMES = new Set(['default', 'all', '__all__', 'local', 'agent', 'assistant', 'profile'])
+const VOCATIVE_END = String.raw`(?=\s*[,;:.!?？؟–—]|\s*$)`
+const WAKE_SEPARATOR = String.raw`[\s,;:.!–—-]*`
 
-export function orbitWakePrefix(input: string): string | null {
-  const text = input.trim()
-  return WAKE_PREFIX.test(text) ? text.replace(WAKE_PREFIX, '').trim() : null
+function wakeNamesPattern(agentNames: readonly string[]): string {
+  const names = new Set<string>(BUILTIN_NAMES)
+  for (const raw of agentNames) {
+    const name = raw.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase()
+    if ([...name].length >= 2 && /\p{L}/u.test(name) && !GENERIC_NAMES.has(name)) {
+      names.add(name)
+    }
+  }
+  return `(?:${[...names].sort((a, b) => b.length - a.length).map(name =>
+    name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replaceAll(' ', String.raw`\s+`)
+  ).join('|')})`
 }
 
-export function orbitWakeAddress(input: string): string | null {
-  const prefix = orbitWakePrefix(input)
+// Bare names inside a sentence are mentions unless set off as a vocative.
+function wakePrefixPattern(names: string): RegExp {
+  return new RegExp(String.raw`^(?:hey[\s,]+${names}(?![\p{L}\p{M}\p{N}_-])|${names}${VOCATIVE_END})${WAKE_SEPARATOR}`, 'iu')
+}
+
+function wakeVocativePattern(names: string): RegExp {
+  return new RegExp(String.raw`[,;:]\s*(?:hey\s+)?${names}${VOCATIVE_END}${WAKE_SEPARATOR}`, 'iu')
+}
+
+const BUILTIN_PREFIX = wakePrefixPattern(wakeNamesPattern([]))
+const BUILTIN_VOCATIVE = wakeVocativePattern(wakeNamesPattern([]))
+
+export function orbitWakePrefix(input: string, agentNames?: readonly string[]): string | null {
+  const text = input.normalize('NFC').trim()
+  const wake = agentNames?.length ? wakePrefixPattern(wakeNamesPattern(agentNames)) : BUILTIN_PREFIX
+  const found = wake.exec(text)
+  return found ? text.slice(found[0].length).trim() : null
+}
+
+export function orbitWakeAddress(input: string, agentNames?: readonly string[]): string | null {
+  const text = input.normalize('NFC').trim()
+  const prefix = orbitWakePrefix(text, agentNames)
   if (prefix !== null) {
     return prefix
   }
-  const wake = WAKE_VOCATIVE.exec(input)
-  return wake ? [input.slice(0, wake.index).trim(), input.slice(wake.index + wake[0].length).trim()].filter(Boolean).join(' ') : null
+  const wake = (agentNames?.length ? wakeVocativePattern(wakeNamesPattern(agentNames)) : BUILTIN_VOCATIVE).exec(text)
+  return wake ? [text.slice(0, wake.index).trim(), text.slice(wake.index + wake[0].length).trim()].filter(Boolean).join(' ').replace(/\s+(?=[?？؟])/gu, '') : null
 }
 
-export function parseOrbitCommand(input: string): OrbitLocalCommand | null {
-  if (/[?？؟]\s*$/u.test(input)) {
+function parseModelTarget(input: string): string | null {
+  const [, gemini, target] = MODEL_COMMAND.exec(input) ?? []
+  if (!target) {
     return null
   }
-  const original = orbitCommandText(orbitWakeAddress(input) ?? input)
+  const lower = target.toLowerCase()
+  const model = MODELS.get(lower) ?? (CANONICAL_MODELS.has(lower) ? lower : null)
+  if (gemini) {
+    return model === MODELS.get('neon') ? model : null
+  }
+  return model ?? (MODEL_TOKEN.test(target) ? target : null)
+}
+
+export const isOrbitQuestion = (text: string): boolean => /[?？؟]/u.test(text)
+
+export function parseOrbitCommand(input: string, agentNames?: readonly string[]): OrbitLocalCommand | null {
+  const addressed = orbitWakeAddress(input, agentNames)
+  const body = addressed ?? input
+  if (isOrbitQuestion(body)) {
+    return null
+  }
+  const original = orbitCommandText(body)
   const text = original.toLowerCase()
-  const target = MODEL_COMMAND.exec(original)?.[1]
-  if (target) {
-    const alias = MODELS.get(target.toLowerCase())
-    const model = alias ?? (CANONICAL_MODELS.has(target.toLowerCase()) ? target.toLowerCase() : null)
-    return model || MODEL_TOKEN.test(target) ? { type: 'switch_model', model: model ?? target } : null
+  const model = parseModelTarget(original)
+  if (model) {
+    return { type: 'switch_model', model }
   }
 
   const effort = REASONING_COMMAND.exec(text)?.[1]
@@ -74,8 +120,11 @@ export function parseOrbitCommand(input: string): OrbitLocalCommand | null {
   if (mode && (mode === 'ultrafast' || text !== mode)) {
     return { type: 'set_speed_mode', mode: mode as OrbitSpeedMode }
   }
-  if (VOICE_ONLY.test(text) || VOICE_AND_TEXT.test(text)) {
-    return { type: 'set_reply_mode', mode: VOICE_ONLY.test(text) ? 'text-only' : 'speech-and-text' }
+  if (TEXT_ONLY.test(text) || VOICE_AND_TEXT.test(text)) {
+    return { type: 'set_reply_mode', mode: TEXT_ONLY.test(text) ? 'text-only' : 'speech-and-text' }
+  }
+  if (addressed !== null && text === 'warte kurz') {
+    return { type: 'control', action: 'pause' }
   }
   const control = CONTROLS.find(([phrase]) => phrase.test(text))
   return control ? { type: 'control', action: control[1] } : null
@@ -84,10 +133,10 @@ export function parseOrbitCommand(input: string): OrbitLocalCommand | null {
 const VISUAL_CONTEXT = /(?<!\p{L})(?:bildschir\p{L}*|fenster|webseite|seite|screenshot\p{L}*|screen\p{L}*|window|page|anzeige|sichtbar\p{L}*|visible|vor mir|on display|ausgewähl\p{L}*|markier\p{L}*|highlight\p{L}*|select\p{L}*|cursor|pointer|mauszeiger|bild|image|photo|grafik|chart|zeile|tab|button|hier oben|hier unten)(?!\p{L})/iu
 const CONVERSATIONAL = /^(?:bitte |please )?(?:erklär(?:e)?|erläutere|explain|fasse? (?:das )?zusammen|fass (?:das )?zusammen|summari[sz]e|kannst du (?:das )?(?:erklären|zusammenfassen)|can you (?:explain|summari[sz]e)|warum|why|was meinst du|what do you mean)(?:$|\s)/iu
 
-export function shouldSkipScreenshot(input: string): boolean {
-  if (parseOrbitCommand(input)) {
+export function shouldSkipScreenshot(input: string, agentNames?: readonly string[]): boolean {
+  if (parseOrbitCommand(input, agentNames)) {
     return true
   }
-  const text = orbitCommandText(orbitWakePrefix(input) ?? input)
+  const text = orbitCommandText(orbitWakeAddress(input, agentNames) ?? input)
   return !VISUAL_CONTEXT.test(text) && CONVERSATIONAL.test(text)
 }
